@@ -74,8 +74,24 @@ namespace {
             && frames.getStatistics().freeFrames==reserved,"reject reap while APs execute in address space");
         Require(!ProtectFromProcess(space,base+4096) && space.GetLastError()==memory::ProcessMemoryActive,
                 "reject leaf protection change while APs execute in address space");
+        Require(!GtosWorkResumeUserProbe(apics[0]) && GtosWorkPauseUserProbe(apics[0]),
+                "send asynchronous stop only to a running AP probe");
+        while (!GtosWorkUserProbePaused(apics[0])) {
+            Require(workSmokeTicks-start<200,"AP left user mode after the stop interrupt");
+            asm volatile("pause");
+        }
         const uint32_t release=1;
         Require(space.CopyToUser(base+4096+8,&release,sizeof(release)),"release APs from shared barrier");
+        CpuWorkUserObservation stopped;
+        if (count==2) {
+            while (!GtosWorkReadUserProbe(apics[1],stopped)) {
+                Require(workSmokeTicks-start<200,"peer completed while first AP remained paused");
+                asm volatile("pause");
+            }
+        }
+        Require(!GtosWorkReadUserProbe(apics[0],stopped) && !space.Destroy()
+            && space.GetLastError()==memory::ProcessMemoryActive,"a saved user frame keeps its address space alive");
+        Require(GtosWorkResumeUserProbe(apics[0]),"resume the interrupted AP instruction and registers");
         for (uint32_t index=0;index<count;++index) {
             CpuWorkUserObservation result;
             while (!GtosWorkReadUserProbe(apics[index],result)) {
@@ -89,10 +105,13 @@ namespace {
             Value("USER PROBE CS ",result.codeSelector);
             Value("USER PROBE STACK ",result.stack);
         }
+        Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
+                "interrupted AP resumed without restarting its entry point");
         Require(ProtectFromProcess(space,base+4096),"allow leaf protection change after AP CR3 returns");
         Require(space.Destroy() && frames.getStatistics().freeFrames==before,"AP probe reclaimed after both CR3 returns");
         Value("USER PROBE BARRIER ",arrived);
         Print("AP USER MAPPING LEASE PASS\n");
+        Print("AP USER INTERRUPT RESUME PASS\n");
         Print("AP USER EXECUTION PASS\n");
     }
 }

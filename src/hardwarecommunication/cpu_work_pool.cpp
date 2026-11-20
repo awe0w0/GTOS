@@ -26,9 +26,11 @@ extern "C" {
     void gtos_work_spurious_interrupt();
     void gtos_work_unexpected_interrupt();
 #ifdef GTOS_CPU_WORK_POOL_TEST
+    void gtos_work_user_probe_resume(uint32_t* savedStack, uint32_t directory, const void* frame);
     void gtos_work_user_probe_enter(uint32_t* savedStack, uint32_t directory,
                                     uint32_t entry, uint32_t userStack);
     void gtos_work_user_probe_interrupt();
+    void gtos_work_user_probe_preempt_interrupt();
 #endif
 }
 namespace {
@@ -37,8 +39,10 @@ namespace {
     struct Idtr { uint16_t limit; uint32_t base; } __attribute__((packed));
     struct InterruptFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,vector,error,eip,cs,eflags; };
 #ifdef GTOS_CPU_WORK_POOL_TEST
-    enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning, UserProbeComplete };
+    enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning,
+                          UserProbePaused, UserProbeResumeRequested, UserProbeComplete };
     struct UserProbeFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,eip,cs,flags,userEsp,userSs; };
+    static_assert(sizeof(UserProbeFrame)==13*sizeof(uint32_t),"AP register frame matches diagnostic assembly");
 #endif
     struct Worker {
         CpuWorkQueue queue;
@@ -62,6 +66,8 @@ namespace {
         memory::ProcessAddressSpace* userProbeSpace;
         memory::ProcessAddressSpace::RemoteExecution userProbeExecution;
         CpuWorkUserObservation userProbeObservation;
+        UserProbeFrame userProbeResumeFrame;
+        bool userProbePreempted;
         // The ring transition must leave the parked kernel continuation stack intact.
         uint8_t userProbeTrapStack[4096] __attribute__((aligned(16)));
 #endif
@@ -233,16 +239,16 @@ namespace {
         if(!activePool)return 0;
         uint32_t id=Identity();return id<256?activePool->byApic[id]:0;
     }
-    bool SendWake(CpuWorkPoolShared* pool,uint32_t apicId) {
+    bool SendWake(CpuWorkPoolShared* pool,uint32_t apicId,uint8_t vector=0xF0) {
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
-        (void)pool; (void)apicId;
+        (void)pool; (void)apicId; (void)vector;
         ++gtos_host_wake_calls;
         return gtos_host_wake_result != 0;
 #else
         if(!pool||apicId>=255)return false;
         volatile uint32_t* lapic=(volatile uint32_t*)pool->localApic;
         if(!WaitIcr(lapic))return false;
-        lapic[0x310/4]=apicId<<24;lapic[0x300/4]=0x40F0; // physical fixed IPI, assert.
+        lapic[0x310/4]=apicId<<24;lapic[0x300/4]=0x4000U|vector; // physical fixed IPI, assert.
         (void)lapic[0x20/4];return WaitIcr(lapic);
 #endif
     }
@@ -319,6 +325,7 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
 #ifdef GTOS_CPU_WORK_POOL_TEST
         SetGate(worker->idt[0x80],(uint32_t)&gtos_work_user_probe_interrupt);
         worker->idt[0x80].access=0xEE;
+        SetGate(worker->idt[0xF1],(uint32_t)&gtos_work_user_probe_preempt_interrupt);
 #endif
         Store(worker->faultVector,0xFFFFFFFFU);SetState(*worker,CpuWorkerPrepared);
         shared->workers[shared->count++]=worker;shared->byApic[cpu.apicId]=worker;
@@ -397,14 +404,23 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
     for(;;){
         asm volatile("cli":::"memory");
 #ifdef GTOS_CPU_WORK_POOL_TEST
-        if (__atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbeRequested) {
+        const uint32_t request=__atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE);
+        if (request==UserProbeRequested || request==UserProbeResumeRequested) {
             SetState(*worker,CpuWorkerBusy);
             descriptors.SetKernelStack((uint32_t)(worker->userProbeTrapStack+sizeof(worker->userProbeTrapStack)));
+            worker->userProbePreempted=false;
             __atomic_store_n(&worker->userProbeState,UserProbeRunning,__ATOMIC_RELEASE);
-            gtos_work_user_probe_enter(&worker->userProbeSavedStack,worker->userProbeDirectory,
-                                      worker->userProbeEntry,worker->userProbeStack);
+            if (request==UserProbeRequested) {
+                gtos_work_user_probe_enter(&worker->userProbeSavedStack,worker->userProbeDirectory,
+                                          worker->userProbeEntry,worker->userProbeStack);
+            } else {
+                gtos_work_user_probe_resume(&worker->userProbeSavedStack,worker->userProbeDirectory,
+                                           &worker->userProbeResumeFrame);
+            }
             descriptors.SetKernelStack(stackTop);
-            __atomic_store_n(&worker->userProbeState,UserProbeComplete,__ATOMIC_RELEASE);
+            if (Cr3()!=pool->directory) for (;;) asm volatile("cli; hlt");
+            __atomic_store_n(&worker->userProbeState,
+                worker->userProbePreempted?UserProbePaused:UserProbeComplete,__ATOMIC_RELEASE);
         }
         if (__atomic_load_n(&worker->testHold,__ATOMIC_ACQUIRE)) {
             SetState(*worker,CpuWorkerBusy);
@@ -679,28 +695,45 @@ const char* CpuWorkPool::ErrorName(CpuWorkPoolError error){switch(error){
     case CpuWorkPoolClosed:return "worker pool closed";}return "unknown worker error";}
 
 #ifdef GTOS_CPU_WORK_POOL_TEST
+namespace {
+    Worker* UserProbeWorker(uint32_t apicId) {
+        if (!activePool || Identity()!=activePool->bspApicId || apicId>=255) return 0;
+        return activePool->byApic[apicId];
+    }
+
+    bool MatchesUserFrame(const Worker& worker,const UserProbeFrame* frame) {
+        const uint32_t trapTop=(uint32_t)(worker.userProbeTrapStack+sizeof(worker.userProbeTrapStack));
+        return __atomic_load_n(&worker.userProbeState,__ATOMIC_ACQUIRE)==UserProbeRunning
+            && (uint32_t)frame==trapTop-sizeof(UserProbeFrame) && Cr3()==worker.userProbeDirectory
+            && frame->cs==0x23 && frame->userSs==0x2b;
+    }
+}
 extern "C" uint32_t gtos_work_user_probe_return(const UserProbeFrame* frame) {
-    CpuWorkPoolShared* pool=activePool;
-    const uint32_t apicId=Identity();
-    Worker* worker=pool?pool->byApic[apicId]:0;
-    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeRunning)
-        for (;;) asm volatile("cli; hlt");
-    const uint32_t trapBase=(uint32_t)worker->userProbeTrapStack;
-    const uint32_t frameAddress=(uint32_t)frame;
-    if (frameAddress!=trapBase+sizeof(worker->userProbeTrapStack)-sizeof(UserProbeFrame))
-        for (;;) asm volatile("cli; hlt");
-    worker->userProbeObservation={apicId,Cr3(),frame->cs,frame->userEsp,frame->eax};
-    asm volatile("movl %0,%%cr3" :: "r"(pool->directory) : "memory");
+    Worker* worker=CurrentWorker();
+    if (!worker || !MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
+    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->userEsp,frame->eax};
+    asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
+    return worker->userProbeSavedStack;
+}
+extern "C" uint32_t gtos_work_user_probe_preempt(const UserProbeFrame* frame) {
+    Worker* worker=CurrentWorker();
+    if (!worker) for (;;) asm volatile("cli; hlt");
+    ((volatile uint32_t*)activePool->localApic)[0xB0/4]=0;
+    if ((frame->cs&3)==0) return 0;
+    if (!MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
+    worker->userProbeResumeFrame=*frame;
+    worker->userProbeResumeFrame.flags=(frame->flags&0xCD5U)|0x202U;
+    worker->userProbePreempted=true;
+    asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
     return worker->userProbeSavedStack;
 }
 extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,memory::ProcessAddressSpace& space,
                                        uint32_t entry,uint32_t stack) {
     Guard guard;
     const uint32_t directory=space.DirectoryAddress();
-    if (!activePool || Identity()!=activePool->bspApicId || apicId>=255 || !directory
-        || directory==activePool->directory || (directory&4095U)) return false;
-    Worker* worker=activePool->byApic[apicId];
-    if (!worker || !Ready(State(*worker))
+    Worker* worker=UserProbeWorker(apicId);
+    if (!worker || !directory || directory==activePool->directory || (directory&4095U)
+        || !Ready(State(*worker))
         || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeIdle) return false;
     if (stack<16 || !space.ValidateUserRange(entry,1,false)
         || !space.ValidateUserRange(stack-16,16,true)
@@ -714,8 +747,7 @@ extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,memory::ProcessAddressSpa
 }
 extern "C" bool GtosWorkReadUserProbe(uint32_t apicId,CpuWorkUserObservation& result) {
     Guard guard;
-    if (!activePool || Identity()!=activePool->bspApicId || apicId>=255) return false;
-    Worker* worker=activePool->byApic[apicId];
+    Worker* worker=UserProbeWorker(apicId);
     if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeComplete) return false;
     if (worker->userProbeSpace) {
         if (!worker->userProbeSpace->ReleaseRemoteExecution(worker->userProbeExecution)) return false;
@@ -723,6 +755,24 @@ extern "C" bool GtosWorkReadUserProbe(uint32_t apicId,CpuWorkUserObservation& re
     }
     result=worker->userProbeObservation;
     return true;
+}
+extern "C" bool GtosWorkPauseUserProbe(uint32_t apicId) {
+    Guard guard;
+    Worker* worker=UserProbeWorker(apicId);
+    return worker && __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbeRunning
+        && SendWake(activePool,apicId,0xF1);
+}
+extern "C" bool GtosWorkUserProbePaused(uint32_t apicId) {
+    Guard guard;
+    Worker* worker=UserProbeWorker(apicId);
+    return worker && __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbePaused;
+}
+extern "C" bool GtosWorkResumeUserProbe(uint32_t apicId) {
+    Guard guard;
+    Worker* worker=UserProbeWorker(apicId);
+    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbePaused) return false;
+    __atomic_store_n(&worker->userProbeState,UserProbeResumeRequested,__ATOMIC_RELEASE);
+    return SendWake(activePool,apicId);
 }
 extern "C" bool GtosWorkHoldForTest(uint32_t apicId) {
     Guard guard;

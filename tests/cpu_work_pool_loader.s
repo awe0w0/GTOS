@@ -57,9 +57,34 @@ gtos_work_user_probe_enter:
     movw %ax,%gs
     pushl $0x2b
     pushl %ecx
-    pushl $0x02
+    pushl $0x202
     pushl $0x23
     pushl %edx
+    iret
+
+# Restore the saved pushal/iret frame instead of restarting the entry point.
+.global gtos_work_user_probe_resume
+gtos_work_user_probe_resume:
+    pushl %ebp
+    pushl %ebx
+    pushl %esi
+    pushl %edi
+    movl 20(%esp),%eax
+    movl %esp,(%eax)
+    movl 24(%esp),%eax
+    movl %eax,%cr3
+    movl 28(%esp),%esi
+    subl $52,%esp
+    movl %esp,%edi
+    movl $13,%ecx
+    cld
+    rep movsl
+    movw $0x2b,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    popal
     iret
 
 .global gtos_work_user_probe_interrupt
@@ -77,6 +102,30 @@ gtos_work_user_probe_interrupt:
     subl $12,%esp
     pushl %eax
     call gtos_work_user_probe_return
+    jmp .Lprobe_leave_user
+
+.global gtos_work_user_probe_preempt_interrupt
+.extern gtos_work_user_probe_preempt
+gtos_work_user_probe_preempt_interrupt:
+    pushal
+    cld
+    movw $0x18,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    movl %esp,%ebp
+    andl $-16,%esp
+    subl $12,%esp
+    pushl %ebp
+    call gtos_work_user_probe_preempt
+    testl %eax,%eax
+    jnz .Lprobe_leave_user
+    movl %ebp,%esp
+    popal
+    iret
+
+.Lprobe_leave_user:
     movl %eax,%esp
     popl %edi
     popl %esi
@@ -89,6 +138,11 @@ gtos_work_user_probe_interrupt:
 WorkSmokeUserStart:
     pushl $0x43504c33
     popl %edx
+    movl $0x11111111,%ebx
+    movl $0x22222222,%ecx
+    movl $0x33333333,%ebp
+    movl $0x44444444,%esi
+    movl $0x55555555,%edi
     lock incl 0x40001000
 2:  movl 0x40001000,%eax
     cmpl 0x40001004,%eax
@@ -97,6 +151,19 @@ WorkSmokeUserStart:
     cmpl $0,0x40001008
     je 3b
     movl %edx,%eax
+    cmpl $0x11111111,%ebx
+    jne 4f
+    cmpl $0x22222222,%ecx
+    jne 4f
+    cmpl $0x33333333,%ebp
+    jne 4f
+    cmpl $0x44444444,%esi
+    jne 4f
+    cmpl $0x55555555,%edi
+    jne 4f
+    jmp 5f
+4:  xorl %eax,%eax
+5:
     int $0x80
     ud2
 WorkSmokeUserEnd:

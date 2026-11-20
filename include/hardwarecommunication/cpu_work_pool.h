@@ -66,6 +66,9 @@ namespace gtos { namespace hardwarecommunication {
     extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, memory::ProcessAddressSpace& space,
                                        uint32_t entry, uint32_t stack);
     extern "C" bool GtosWorkReadUserProbe(uint32_t apicId, CpuWorkUserObservation& result);
+    extern "C" bool GtosWorkPauseUserProbe(uint32_t apicId);
+    extern "C" bool GtosWorkUserProbePaused(uint32_t apicId);
+    extern "C" bool GtosWorkResumeUserProbe(uint32_t apicId);
 #endif
 
     // A pool ticket bound to the pool, worker and queue it was issued on. The raw WorkTicket is queue-local, so two
