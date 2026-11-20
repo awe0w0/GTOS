@@ -35,6 +35,68 @@ WorkSmokeUnexpectedEntry:
     andl $-16,%esp
     call WorkSmokeUnexpected
     jmp 1b
+
+# The diagnostic AP enters a sealed native address space, then a CPL3 trap
+# restores its parked ring-0 continuation on a separate supervisor stack.
+.global gtos_work_user_probe_enter
+gtos_work_user_probe_enter:
+    pushl %ebp
+    pushl %ebx
+    pushl %esi
+    pushl %edi
+    movl 20(%esp),%eax
+    movl %esp,(%eax)
+    movl 24(%esp),%eax
+    movl %eax,%cr3
+    movl 28(%esp),%edx
+    movl 32(%esp),%ecx
+    movw $0x2b,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    pushl $0x2b
+    pushl %ecx
+    pushl $0x02
+    pushl $0x23
+    pushl %edx
+    iret
+
+.global gtos_work_user_probe_interrupt
+.extern gtos_work_user_probe_return
+gtos_work_user_probe_interrupt:
+    pushal
+    cld
+    movw $0x18,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    movl %esp,%eax
+    andl $-16,%esp
+    subl $12,%esp
+    pushl %eax
+    call gtos_work_user_probe_return
+    movl %eax,%esp
+    popl %edi
+    popl %esi
+    popl %ebx
+    popl %ebp
+    ret
+
+.section .rodata
+.global WorkSmokeUserStart,WorkSmokeUserEnd
+WorkSmokeUserStart:
+    pushl $0x43504c33
+    popl %edx
+    lock incl 0x40001000
+2:  movl 0x40001000,%eax
+    cmpl 0x40001004,%eax
+    jne 2b
+    movl %edx,%eax
+    int $0x80
+    ud2
+WorkSmokeUserEnd:
 .section .bss
 .balign 16
 .space 1024 * 1024

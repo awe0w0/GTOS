@@ -1,9 +1,11 @@
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <gdt.h>
+#include <memory/process_address_space.h>
 using namespace gtos;
 using namespace gtos::hardwarecommunication;
 extern "C" uint8_t kernel_start,kernel_end,kernel_readonly_start,kernel_readonly_end;
 extern "C" void WorkSmokeTimerEntry(),WorkSmokeUnexpectedEntry();
+extern "C" uint8_t WorkSmokeUserStart[],WorkSmokeUserEnd[];
 extern "C" { volatile uint32_t workSmokeTicks=0; }
 extern "C" bool GtosWorkInjectNullFault(uint32_t apicId);
 extern "C" bool GtosWorkHoldForTest(uint32_t apicId);
@@ -25,6 +27,51 @@ namespace {
     void StartTimer(){Out(0x20,0x11);Out(0xA0,0x11);Out(0x21,0x20);Out(0xA1,0x28);Out(0x21,4);Out(0xA1,2);Out(0x21,1);Out(0xA1,1);Out(0x21,0xFE);Out(0xA1,0xFF);Out(0x43,0x36);Out(0x40,11931&255);Out(0x40,11931>>8);asm volatile("sti":::"memory");}
     uint32_t Reference(const WorkRequest& job){uint32_t value=job.seed;for(uint32_t i=0;i<job.iterations;++i){if(job.kind==WorkIntegerHash){value=(value^(i+0x9E3779B9U))*16777619U;value^=value>>13;}else value+=i+1;}return value;}
     void WaitCollect(CpuWorkPool& pool,const CpuWorkTicket& ticket,WorkResult& result){uint32_t before=workSmokeTicks;for(;;){CpuWorkCollectStatus status=pool.Collect(ticket,result);if(status==CpuWorkComplete)return;Require(status==CpuWorkPending,"ticket pending or complete");Require(workSmokeTicks-before<200,"job bounded completion");asm volatile("pause");}}
+
+    void VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
+                             memory::PhysicalMemoryManager& frames,uint32_t ready) {
+        if (!ready) return;
+        const uint32_t count=ready>=2?2:1;
+        const uint32_t base=memory::ProcessAddressSpace::UserBase;
+        const uint32_t before=frames.getStatistics().freeFrames;
+        static memory::ProcessAddressSpace space;
+        Require(space.Prepare(paging,frames),"prepare AP probe address space");
+        const uint32_t codeBytes=(uint32_t)WorkSmokeUserEnd-(uint32_t)WorkSmokeUserStart;
+        const uint32_t barrier[]={0,count};
+        Require(codeBytes && codeBytes<=4096 && space.MapNewRange(base,(2+count)*4096,true)
+            && space.CopyToUser(base,WorkSmokeUserStart,codeBytes)
+            && space.CopyToUser(base+4096,barrier,sizeof(barrier))
+            && space.ProtectPage(base,false) && space.Seal(),"seal AP probe image and private stacks");
+        const uint32_t directory=space.DirectoryAddress();
+        uint32_t apics[2],stacks[2];
+        for (uint32_t index=0;index<count;++index) {
+            CpuWorkerSnapshot worker;
+            Require(pool.GetWorker(index,worker),"identify user probe AP");
+            apics[index]=worker.apicId;
+            stacks[index]=base+(3+index)*4096-16;
+            Require(GtosWorkStartUserProbe(apics[index],directory,base,stacks[index]),"dispatch sealed AP probe");
+        }
+        const uint32_t start=workSmokeTicks;
+        for (uint32_t index=0;index<count;++index) {
+            CpuWorkUserObservation result;
+            while (!GtosWorkReadUserProbe(apics[index],result)) {
+                Require(workSmokeTicks-start<200,"AP user-mode barrier and trap completed");
+                asm volatile("pause");
+            }
+            Require(result.apicId==apics[index] && result.directory==directory && result.codeSelector==0x23
+                && result.stack==stacks[index] && result.value==0x43504c33,"actual AP CPL3, CR3 and distinct user stack");
+            Value("USER PROBE APIC ",result.apicId);
+            Value("USER PROBE DIRECTORY ",result.directory);
+            Value("USER PROBE CS ",result.codeSelector);
+            Value("USER PROBE STACK ",result.stack);
+        }
+        uint32_t arrived=0;
+        Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
+                "native AP threads reached their shared barrier");
+        Require(space.Destroy() && frames.getStatistics().freeFrames==before,"AP probe reclaimed after both CR3 returns");
+        Value("USER PROBE BARRIER ",arrived);
+        Print("AP USER EXECUTION PASS\n");
+    }
 }
 extern "C" void WorkSmokeUnexpected(){Print("BSP UNEXPECTED EXCEPTION\n");Finish(false);}
 extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
@@ -34,18 +81,19 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     const char* command=(mbi->flags&4)?(const char*)mbi->commandLine:0;
     uint32_t expected=Expected(command);bool checksumTest=Contains(command,"bad-checksum");
     bool memoryRejectTest=Contains(command,"memory-compatibility");
+    const bool pae=Contains(command,"pae-probe");
     uint32_t limit=((mbi->memUpper+2047)/1024)*1024*1024;
     CpuManager cpu;cpu.Detect(limit);Value("DETECTED ",cpu.DetectedLogicalProcessors());
     Require(!expected||expected==cpu.DetectedLogicalProcessors(),"expected firmware count");
     CpuStartup startup;CpuWorkPool pool;
     Require(!pool.Prepare(startup,frames),"reject unprepared AP resources");
     Require(startup.Prepare(cpu.GetInfo(),frames,limit),"AP resource preparation");
-    Require(pool.Prepare(startup,frames),"worker preparation retries successfully");
+    Require(pool.Prepare(startup,frames,Contains(command,"tcg-reset-mtrrs")),"worker preparation retries successfully");
     memory::KernelPaging unprepared;
     Require(!pool.Start(unprepared)&&pool.GetReport().error==CpuWorkPoolBadPaging,"reject unprepared page tables");
     memory::KernelPaging paging;memory::PagingDeviceRange devices[]={{0xA0000,0x20000},{0xFEE00000,4096}};
     memory::PagingConfig config={(uint32_t)&kernel_start,(uint32_t)&kernel_end,(uint32_t)&kernel_readonly_start,(uint32_t)&kernel_readonly_end,mbi,devices,2};
-    Require(paging.prepareIdentity(frames,config),"prepare shared identity CR3");
+    Require(paging.prepareIdentity(frames,config,pae),"prepare shared identity CR3");
     if(checksumTest){CpuWorkerSnapshot first;Require(pool.GetWorker(0,first)&&GtosCpuCorruptChecksum(first.apicId),"inject corrupted AP expectation");}
     bool started=pool.Start(paging);Print(CpuWorkPool::ErrorName(pool.GetReport().error));Print("\n");
     CpuWorkPoolReport report=pool.GetReport();Value("WORKERS READY ",report.readyWorkers);Value("WORKERS CONFIGURED ",report.configuredWorkers);
@@ -64,13 +112,17 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     Require(started&&report.readyWorkers+1==cpu.DetectedLogicalProcessors(),"every AP worker ready after paging retry");
     Require(!report.configuredWorkers||(paging.getStatistics().sealedForSharing&&!paging.abandon()),"shared page tables sealed before BSP PG");
     Require(paging.enable(),"BSP shared paging activation");StartTimer();
+    VerifyUserExecution(pool,paging,frames,report.readyWorkers);
     uint32_t beginTicks=workSmokeTicks;
     static CpuWorkTicket tickets[256][16];
     static uint32_t identities[256];
     static uint32_t descriptorTables[256], taskStates[256], kernelStacks[256];
     for(uint32_t worker=0;worker<report.readyWorkers;++worker){
         CpuWorkerSnapshot snapshot;Require(pool.GetWorker(worker,snapshot),"worker snapshot");identities[worker]=snapshot.apicId;
-        Require(snapshot.observedCr3==paging.getStatistics().directoryAddress&&(snapshot.observedCr0&0x80010001U)==0x80010001U,"AP shared paging and WP");
+        Require(snapshot.observedCr3==report.sharedPageDirectory
+            && (snapshot.observedCr0&0x80010001U)==0x80010001U
+            && ((snapshot.observedCr4&0x20)!=0)==pae,"AP shared paging, PAE mode and WP");
+        Value("WORKER CR4 ",snapshot.observedCr4);
         Require(snapshot.observedTaskSelector==gdt.TaskStateSelector() && snapshot.observedGdt
             && snapshot.observedGdt!=gdt.DescriptorTableBase() && snapshot.observedTss
             && snapshot.observedTss!=gdt.TaskStateBase() && snapshot.observedKernelStackTop,

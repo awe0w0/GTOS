@@ -22,12 +22,21 @@ extern "C" {
     void gtos_work_wake_interrupt();
     void gtos_work_spurious_interrupt();
     void gtos_work_unexpected_interrupt();
+#ifdef GTOS_CPU_WORK_POOL_TEST
+    void gtos_work_user_probe_enter(uint32_t* savedStack, uint32_t directory,
+                                    uint32_t entry, uint32_t userStack);
+    void gtos_work_user_probe_interrupt();
+#endif
 }
 namespace {
     const uint32_t Cr4Pae = 1U << 5;
     struct Gate { uint16_t low, selector; uint8_t reserved, access; uint16_t high; } __attribute__((packed));
     struct Idtr { uint16_t limit; uint32_t base; } __attribute__((packed));
     struct InterruptFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,vector,error,eip,cs,eflags; };
+#ifdef GTOS_CPU_WORK_POOL_TEST
+    enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning, UserProbeComplete };
+    struct UserProbeFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,eip,cs,flags,userEsp,userSs; };
+#endif
     struct Worker {
         CpuWorkQueue queue;
         uint32_t apicId, stackBase, stackPages;
@@ -43,6 +52,13 @@ namespace {
         volatile uint32_t injectedFault, testHold, testHoldAck;
         // The real-step pause. Test-only; the step itself is production code.
         volatile uint32_t stepGate, stepReached;
+#endif
+#ifdef GTOS_CPU_WORK_POOL_TEST
+        volatile uint32_t userProbeState;
+        uint32_t userProbeDirectory, userProbeEntry, userProbeStack, userProbeSavedStack;
+        CpuWorkUserObservation userProbeObservation;
+        // The ring transition must leave the parked kernel continuation stack intact.
+        uint8_t userProbeTrapStack[4096] __attribute__((aligned(16)));
 #endif
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
         GlobalDescriptorTable descriptors{GlobalDescriptorTable::Processor::Application};
@@ -295,6 +311,10 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
         for(uint32_t vector=0;vector<32;++vector)SetGate(worker->idt[vector],gtos_work_exception_table[vector]);
         SetGate(worker->idt[0xF0],(uint32_t)&gtos_work_wake_interrupt);
         SetGate(worker->idt[0xFF],(uint32_t)&gtos_work_spurious_interrupt);
+#ifdef GTOS_CPU_WORK_POOL_TEST
+        SetGate(worker->idt[0x80],(uint32_t)&gtos_work_user_probe_interrupt);
+        worker->idt[0x80].access=0xEE;
+#endif
         Store(worker->faultVector,0xFFFFFFFFU);SetState(*worker,CpuWorkerPrepared);
         shared->workers[shared->count++]=worker;shared->byApic[cpu.apicId]=worker;
     }
@@ -372,6 +392,15 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
     for(;;){
         asm volatile("cli":::"memory");
 #ifdef GTOS_CPU_WORK_POOL_TEST
+        if (__atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbeRequested) {
+            SetState(*worker,CpuWorkerBusy);
+            descriptors.SetKernelStack((uint32_t)(worker->userProbeTrapStack+sizeof(worker->userProbeTrapStack)));
+            __atomic_store_n(&worker->userProbeState,UserProbeRunning,__ATOMIC_RELEASE);
+            gtos_work_user_probe_enter(&worker->userProbeSavedStack,worker->userProbeDirectory,
+                                      worker->userProbeEntry,worker->userProbeStack);
+            descriptors.SetKernelStack(stackTop);
+            __atomic_store_n(&worker->userProbeState,UserProbeComplete,__ATOMIC_RELEASE);
+        }
         if (__atomic_load_n(&worker->testHold,__ATOMIC_ACQUIRE)) {
             SetState(*worker,CpuWorkerBusy);
             __atomic_store_n(&worker->testHoldAck,1U,__ATOMIC_RELEASE);
@@ -645,6 +674,41 @@ const char* CpuWorkPool::ErrorName(CpuWorkPoolError error){switch(error){
     case CpuWorkPoolClosed:return "worker pool closed";}return "unknown worker error";}
 
 #ifdef GTOS_CPU_WORK_POOL_TEST
+extern "C" uint32_t gtos_work_user_probe_return(const UserProbeFrame* frame) {
+    CpuWorkPoolShared* pool=activePool;
+    const uint32_t apicId=Identity();
+    Worker* worker=pool?pool->byApic[apicId]:0;
+    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeRunning)
+        for (;;) asm volatile("cli; hlt");
+    const uint32_t trapBase=(uint32_t)worker->userProbeTrapStack;
+    const uint32_t frameAddress=(uint32_t)frame;
+    if (frameAddress!=trapBase+sizeof(worker->userProbeTrapStack)-sizeof(UserProbeFrame))
+        for (;;) asm volatile("cli; hlt");
+    worker->userProbeObservation={apicId,Cr3(),frame->cs,frame->userEsp,frame->eax};
+    asm volatile("movl %0,%%cr3" :: "r"(pool->directory) : "memory");
+    return worker->userProbeSavedStack;
+}
+extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,uint32_t directory,uint32_t entry,uint32_t stack) {
+    Guard guard;
+    if (!activePool || Identity()!=activePool->bspApicId || apicId>=255 || !directory
+        || directory==activePool->directory || (directory&4095U)) return false;
+    Worker* worker=activePool->byApic[apicId];
+    if (!worker || !Ready(State(*worker))
+        || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeIdle) return false;
+    worker->userProbeDirectory=directory;
+    worker->userProbeEntry=entry;
+    worker->userProbeStack=stack;
+    __atomic_store_n(&worker->userProbeState,UserProbeRequested,__ATOMIC_RELEASE);
+    return SendWake(activePool,apicId);
+}
+extern "C" bool GtosWorkReadUserProbe(uint32_t apicId,CpuWorkUserObservation& result) {
+    Guard guard;
+    if (!activePool || Identity()!=activePool->bspApicId || apicId>=255) return false;
+    const Worker* worker=activePool->byApic[apicId];
+    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeComplete) return false;
+    result=worker->userProbeObservation;
+    return true;
+}
 extern "C" bool GtosWorkHoldForTest(uint32_t apicId) {
     Guard guard;
     if (!activePool || Identity()!=activePool->bspApicId || apicId>=255

@@ -56,6 +56,15 @@ namespace gtos { namespace hardwarecommunication {
     };
     struct CpuWorkPoolShared;
 
+#ifdef GTOS_CPU_WORK_POOL_TEST
+    struct CpuWorkUserObservation {
+        uint32_t apicId, directory, codeSelector, stack, value;
+    };
+    extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, uint32_t directory,
+                                       uint32_t entry, uint32_t stack);
+    extern "C" bool GtosWorkReadUserProbe(uint32_t apicId, CpuWorkUserObservation& result);
+#endif
+
     // A pool ticket bound to the pool, worker and queue it was issued on. The raw WorkTicket is queue-local, so two
     // workers can hold tickets that compare equal; a holder that carries this identity cannot address the wrong queue
     // and cannot read a result that belongs to another worker. The handle is only meaningful while the pool is alive,
