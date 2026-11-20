@@ -9,7 +9,14 @@
 
 #include "base/compiler_specific.h"
 
-extern "C" int GtosContentShellMain(int argc, const char** argv);
+#ifndef GTOS_EXECUTABLE_MAIN
+#define GTOS_EXECUTABLE_MAIN GtosContentShellMain
+#endif
+#ifndef GTOS_EXECUTABLE_NAME
+#define GTOS_EXECUTABLE_NAME "content_shell"
+#endif
+
+extern "C" int GTOS_EXECUTABLE_MAIN(int argc, const char** argv);
 extern "C" int gtos_native_environment_initialize() noexcept;
 #if defined(GTOS_CONTENT_PARTITION_HEAP)
 extern "C" int gtos_content_heap_initialize() noexcept;
@@ -26,7 +33,7 @@ constexpr unsigned kMaximumExtraArguments = 16;
 using Arguments = std::array<const char*, kMaximumExtraArguments + 2>;
 
 int ReadLaunchArguments(Arguments& argv) {
-  argv[0] = "content_shell";
+  argv[0] = GTOS_EXECUTABLE_NAME;
   const char* count = getenv("GTOS_CONTENT_ARG_COUNT");
   if (!count) {
     return 1;
@@ -93,7 +100,7 @@ volatile unsigned native_v8_integration_result = 0xffffffffU;
   });
   native_v8_integration_stage = 2;
 
-  exit(GtosContentShellMain(argc, argv.data()));
+  exit(GTOS_EXECUTABLE_MAIN(argc, argv.data()));
 }
 
 }  // extern "C"
