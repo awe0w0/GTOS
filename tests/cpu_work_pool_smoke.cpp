@@ -40,7 +40,7 @@ namespace {
     }
 
     void VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
-                             memory::PhysicalMemoryManager& frames,uint32_t ready) {
+                             memory::PhysicalMemoryManager& frames,uint32_t ready,bool useFp) {
         if (!ready) return;
         const uint32_t count=ready>=2?2:1;
         const uint32_t base=memory::ProcessAddressSpace::UserBase;
@@ -48,7 +48,7 @@ namespace {
         static memory::ProcessAddressSpace space;
         Require(space.Prepare(paging,frames),"prepare AP probe address space");
         const uint32_t codeBytes=(uint32_t)WorkSmokeUserEnd-(uint32_t)WorkSmokeUserStart;
-        const uint32_t barrier[]={0,count,0};
+        const uint32_t barrier[]={0,count,0,(uint32_t)useFp};
         Require(codeBytes && codeBytes<=4096 && space.MapNewRange(base,(2+count)*4096,true)
             && space.CopyToUser(base,WorkSmokeUserStart,codeBytes)
             && space.CopyToUser(base+4096,barrier,sizeof(barrier))
@@ -60,7 +60,7 @@ namespace {
             Require(pool.GetWorker(index,worker),"identify user probe AP");
             apics[index]=worker.apicId;
             stacks[index]=base+(3+index)*4096-16;
-            Require(GtosWorkStartUserProbe(apics[index],space,base,stacks[index]),"dispatch sealed AP probe");
+            Require(GtosWorkStartUserProbe(apics[index],space,base,stacks[index],useFp),"dispatch sealed AP probe");
         }
         const uint32_t start=workSmokeTicks;
         uint32_t arrived=0;
@@ -100,10 +100,17 @@ namespace {
             }
             Require(result.apicId==apics[index] && result.directory==directory && result.codeSelector==0x23
                 && result.stack==stacks[index] && result.value==0x43504c33,"actual AP CPL3, CR3 and distinct user stack");
+            const uint32_t transitions=useFp?(index?1:2):0;
+            Require(result.fpSaves==transitions && result.fpRestores==transitions
+                && result.fpInvalidated==(uint32_t)useFp,"AP-local x87/SSE contexts saved, restored and retired");
             Value("USER PROBE APIC ",result.apicId);
             Value("USER PROBE DIRECTORY ",result.directory);
             Value("USER PROBE CS ",result.codeSelector);
             Value("USER PROBE STACK ",result.stack);
+            if (useFp) {
+                Value("USER PROBE FP SAVES ",result.fpSaves);
+                Value("USER PROBE FP RESTORES ",result.fpRestores);
+            }
         }
         Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
                 "interrupted AP resumed without restarting its entry point");
@@ -112,9 +119,11 @@ namespace {
         Value("USER PROBE BARRIER ",arrived);
         Print("AP USER MAPPING LEASE PASS\n");
         Print("AP USER INTERRUPT RESUME PASS\n");
+        if (useFp) Print("AP USER FP CONTEXT PASS\n");
         Print("AP USER EXECUTION PASS\n");
     }
 }
+void printf(char* text){Print(text);}
 extern "C" void WorkSmokeUnexpected(){Print("BSP UNEXPECTED EXCEPTION\n");Finish(false);}
 extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     Print("WORK POOL SMOKE BOOT\n");GlobalDescriptorTable gdt;InstallIdt(gdt.CodeSegmentSelector());
@@ -154,7 +163,7 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     Require(started&&report.readyWorkers+1==cpu.DetectedLogicalProcessors(),"every AP worker ready after paging retry");
     Require(!report.configuredWorkers||(paging.getStatistics().sealedForSharing&&!paging.abandon()),"shared page tables sealed before BSP PG");
     Require(paging.enable(),"BSP shared paging activation");StartTimer();
-    VerifyUserExecution(pool,paging,frames,report.readyWorkers);
+    VerifyUserExecution(pool,paging,frames,report.readyWorkers,pae);
     uint32_t beginTicks=workSmokeTicks;
     static CpuWorkTicket tickets[256][16];
     static uint32_t identities[256];

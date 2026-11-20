@@ -11,7 +11,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 qemu=${GTOS_QEMU_SYSTEM_I386:-qemu-system-i386}
 for optimization in ${GTOS_CPU_WORK_POOL_OPTIMIZATIONS:-0 2}; do
-    for source in src/gdt.cpp src/memorymanagement.cpp src/hardwarecommunication/cpu.cpp \
+    for source in src/gdt.cpp src/memorymanagement.cpp src/hardwarecommunication/cpu.cpp src/process/native_fp.cpp \
         src/memory/physical.cpp src/memory/bootstrap.cpp src/memory/paging.cpp src/memory/process_address_space.cpp \
         "$pool_source/cpu_startup.cpp" "$pool_source/cpu_work_pool.cpp" \
         "$pool_source/cpu_work_queue.cpp" "$pool_source/cpu_memory_types.cpp" \
@@ -25,6 +25,7 @@ for optimization in ${GTOS_CPU_WORK_POOL_OPTIMIZATIONS:-0 2}; do
     as --32 src/hardwarecommunication/cpu_startup_trampoline.s -o "$work/trampoline.o"
     as --32 "$pool_source/cpu_work_interrupts.s" -o "$work/interrupts.o"
     as --32 "$stage/tests/cpu_work_pool_loader.s" -o "$work/loader.o"
+    as --32 src/process/native_fp.s -o "$work/native_fp.asm.o"
     ld -melf_i386 -T "$stage/tests/cpu_work_pool_smoke.ld" -Map "$work/work-smoke.bin.map" -o "$work/work-smoke.bin" "$work"/*.o
     python3 tools/audit-kernel-instructions.py --map "$work/work-smoke.bin.map" "$work/work-smoke.bin"
     run() {

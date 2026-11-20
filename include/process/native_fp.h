@@ -128,8 +128,9 @@ namespace gtos { namespace memory { class KernelPaging; } namespace process {
         NativeFp& operator=(const NativeFp&);
     public:
         NativeFp();
-        // Caller has verified BSP, IF=0, sealed kernel CR3 and runtime lifetime.
-        bool PrepareBsp(NativeFpPolicy, memory::KernelPaging&, NativeFpRecord* const*, uint32_t count);
+        // A CPU owns this instance and its records. The caller verifies IF=0,
+        // a sealed kernel CR3 and the residency of the runtime for that CPU.
+        bool PrepareCpu(NativeFpPolicy, memory::KernelPaging&, NativeFpRecord* const*, uint32_t count);
         bool Initialize(NativeFpRecord&, uint32_t generation);
         void Invalidate(NativeFpRecord&);
         void EnterKernel(NativeFpRecord*, uint32_t slot, uint32_t generation, bool user, uint32_t vector);

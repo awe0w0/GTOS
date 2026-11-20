@@ -228,7 +228,7 @@ bool NativeRuntime::Activate(TaskManager& tasks, GlobalDescriptorTable& descript
     if (!DisableFastEntry()) return false;
     NativeFpRecord* records[GTOS_CONTENT_THREAD_SLOT_LIMIT];
     for (uint32_t i = 0; i < slotCount; ++i) records[i] = &slots[i].fp;
-    if (!fp.PrepareBsp(policy, kernel, records, slotCount)) return false;
+    if (!fp.PrepareCpu(policy, kernel, records, slotCount)) return false;
     scheduler = &tasks; gdt = &descriptors;
     tasks.nativeGdt = gdt; tasks.kernelDirectory = info.directoryAddress;
     tasks.nativeFpEnabled = fp.Enabled();

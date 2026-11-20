@@ -58,7 +58,7 @@ NativeFp::NativeFp() : count(0), mask(0), saves(0), initializations(0), invalida
     NativeFpScrub(&canonical, sizeof(canonical)); NativeFpScrub(&scratch, sizeof(scratch));
     for (auto& record : records) record = 0;
 }
-bool NativeFp::PrepareBsp(NativeFpPolicy requested, gtos::memory::KernelPaging& kernel,
+bool NativeFp::PrepareCpu(NativeFpPolicy requested, gtos::memory::KernelPaging& kernel,
                           NativeFpRecord* const* supplied, uint32_t suppliedCount) {
     if (transition.phase != NativeFpOff || !InterruptsOff()) { error = NativeFpBadContext; return false; }
     if (requested == NativeFpDisabled) return true; // Exact integer-only compatibility.

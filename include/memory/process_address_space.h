@@ -29,7 +29,8 @@ namespace gtos { namespace memory {
     // permanently sealed; it and its allocator must outlive every process.
     // No destructor tears mappings down. Before Destroy(), remove ALL runnable
     // references and deferred interrupt/return frames, then switch to kernel CR3.
-    // Interrupt masking is not an SMP lock: APs must never enter this directory.
+    // BSP owns mapping changes. APs can enter only with retained execution
+    // references and must leave before mappings can change.
     class ProcessAddressSpace {
     public:
         static const uint32_t UserBase = 0x40000000u;

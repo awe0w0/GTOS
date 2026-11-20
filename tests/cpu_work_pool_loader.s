@@ -39,6 +39,7 @@ WorkSmokeUnexpectedEntry:
 # The diagnostic AP enters a sealed native address space, then a CPL3 trap
 # restores its parked ring-0 continuation on a separate supervisor stack.
 .global gtos_work_user_probe_enter
+.extern native_fp_restore_asm
 gtos_work_user_probe_enter:
     pushl %ebp
     pushl %ebx
@@ -46,6 +47,13 @@ gtos_work_user_probe_enter:
     pushl %edi
     movl 20(%esp),%eax
     movl %esp,(%eax)
+    movl 36(%esp),%eax
+    testl %eax,%eax
+    jz .Lprobe_enter_integer
+    pushl %eax
+    call native_fp_restore_asm
+    addl $4,%esp
+.Lprobe_enter_integer:
     movl 24(%esp),%eax
     movl %eax,%cr3
     movl 28(%esp),%edx
@@ -71,6 +79,13 @@ gtos_work_user_probe_resume:
     pushl %edi
     movl 20(%esp),%eax
     movl %esp,(%eax)
+    movl 32(%esp),%eax
+    testl %eax,%eax
+    jz .Lprobe_resume_integer
+    pushl %eax
+    call native_fp_restore_asm
+    addl $4,%esp
+.Lprobe_resume_integer:
     movl 24(%esp),%eax
     movl %eax,%cr3
     movl 28(%esp),%esi
@@ -138,6 +153,18 @@ gtos_work_user_probe_preempt_interrupt:
 WorkSmokeUserStart:
     pushl $0x43504c33
     popl %edx
+    cmpl $0,0x4000100c
+    je .Lprobe_skip_fp_init
+    subl $4,%esp
+    stmxcsr (%esp)
+    popl %eax
+    cmpl $0x1f80,%eax
+    jne 4f
+    movd %esp,%xmm7
+    pushl %esp
+    fildl (%esp)
+    addl $4,%esp
+.Lprobe_skip_fp_init:
     movl $0x11111111,%ebx
     movl $0x22222222,%ecx
     movl $0x33333333,%ebp
@@ -150,6 +177,17 @@ WorkSmokeUserStart:
 3:  pause
     cmpl $0,0x40001008
     je 3b
+    cmpl $0,0x4000100c
+    je .Lprobe_skip_fp_check
+    movd %xmm7,%eax
+    cmpl %esp,%eax
+    jne 4f
+    subl $4,%esp
+    fistpl (%esp)
+    popl %eax
+    cmpl %esp,%eax
+    jne 4f
+.Lprobe_skip_fp_check:
     movl %edx,%eax
     cmpl $0x11111111,%ebx
     jne 4f
