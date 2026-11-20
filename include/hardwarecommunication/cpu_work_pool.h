@@ -10,7 +10,8 @@ namespace gtos { namespace hardwarecommunication {
     enum CpuWorkerState { CpuWorkerPrepared, CpuWorkerStarting, CpuWorkerIdle, CpuWorkerBusy, CpuWorkerFaulted,
         CpuWorkerParkRequested, CpuWorkerParked };
     enum CpuWorkerFailure { CpuWorkerNoFailure, CpuWorkerMemoryTypeMismatch, CpuWorkerApicMismatch,
-        CpuWorkerSelfTestMismatch, CpuWorkerException, CpuWorkerPagingMismatch };
+        CpuWorkerSelfTestMismatch, CpuWorkerException, CpuWorkerPagingMismatch,
+        CpuWorkerDescriptorMismatch };
     enum CpuWorkPoolError { CpuWorkPoolOk, CpuWorkPoolBadState, CpuWorkPoolWrongCpu,
         CpuWorkPoolNoMemory, CpuWorkPoolBadPaging, CpuWorkPoolStartupFailed,
         CpuWorkPoolReadyTimeout, CpuWorkPoolWakeFailed, CpuWorkPoolBadMemoryTypes, CpuWorkPoolWorkerSetupFailed,
@@ -35,6 +36,7 @@ namespace gtos { namespace hardwarecommunication {
         CpuWorkerFailure failure;
         CpuMemoryTypeFailure memoryTypeFailure;
         uint32_t observedCr3, observedCr0, observedCr4, wakeInterrupts, spuriousInterrupts;
+        uint32_t observedGdt, observedTss, observedTaskSelector, observedKernelStackTop;
         uint32_t faultVector, faultError, faultInstruction, faultAddress;
         WorkQueueStats queue;
         // The park protocol. `parkRequested` is written by the BSP; `parkAckedSession` is written by the AP itself

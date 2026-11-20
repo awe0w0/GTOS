@@ -3519,6 +3519,10 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
             LogValue("WORKER PAGING APIC ", worker.apicId);
             LogValue("WORKER PAGING CR3 ", worker.observedCr3);
             LogValue("WORKER PAGING CR4 ", worker.observedCr4);
+            LogValue("WORKER GDT ", worker.observedGdt);
+            LogValue("WORKER TSS ", worker.observedTss);
+            LogValue("WORKER TASK SELECTOR ", worker.observedTaskSelector);
+            LogValue("WORKER KERNEL STACK ", worker.observedKernelStackTop);
         }
     }
 

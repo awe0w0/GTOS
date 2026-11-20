@@ -1,4 +1,5 @@
 #include <hardwarecommunication/cpu_work_pool.h>
+#include <gdt.h>
 
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
 // Host-only seam. Every symbol below answers a question a real machine answers; nothing here decides admission,
@@ -31,6 +32,7 @@ namespace {
         CpuWorkQueue queue;
         uint32_t apicId, stackBase, stackPages;
         volatile uint32_t state, failure, observedCr3, observedCr0, observedCr4, wakes, spurious;
+        volatile uint32_t observedGdt, observedTss, observedTaskSelector, observedKernelStackTop;
         volatile uint32_t faultVector, faultError, faultInstruction, faultAddress;
         CpuMemoryTypeFailure memoryTypeFailure;
         // Park protocol: the BSP writes the request, the AP writes the acknowledgement after its last job access.
@@ -41,6 +43,9 @@ namespace {
         volatile uint32_t injectedFault, testHold, testHoldAck;
         // The real-step pause. Test-only; the step itself is production code.
         volatile uint32_t stepGate, stepReached;
+#endif
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        GlobalDescriptorTable descriptors{GlobalDescriptorTable::Processor::Application};
 #endif
         Idtr idtr;
         Gate idt[256];
@@ -284,6 +289,8 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
         // Unique within the pool, so a raw (slot, id) pair is addressable on exactly one worker.
         worker->queueTag=0x51540000U|(shared->session<<8)|(shared->count&0xFFU);
         worker->idtr.limit=sizeof(worker->idt)-1;worker->idtr.base=(uint32_t)worker->idt;
+        // The AP code selector 0x08 is valid in the trampoline table and in
+        // the AP's runtime table, including during the transition between them.
         for(uint32_t vector=0;vector<256;++vector)SetGate(worker->idt[vector],(uint32_t)&gtos_work_unexpected_interrupt);
         for(uint32_t vector=0;vector<32;++vector)SetGate(worker->idt[vector],gtos_work_exception_table[vector]);
         SetGate(worker->idt[0xF0],(uint32_t)&gtos_work_wake_interrupt);
@@ -333,6 +340,29 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
         Store(worker->failure,CpuWorkerApicMismatch); SetState(*worker,CpuWorkerFaulted);
         for (;;) asm volatile("cli; hlt");
     }
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    GlobalDescriptorTable& descriptors=worker->descriptors;
+    const uint32_t stackTop=worker->stackBase+worker->stackPages*4096;
+    descriptors.Activate();
+    descriptors.LoadTaskState(stackTop);
+    Idtr gdtr;
+    asm volatile("sgdt %0" : "=m"(gdtr) :: "memory");
+    GlobalDescriptorTable::TaskRegisterObservation taskState;
+    const char* failures[8];
+    uint32_t failureCount;
+    if (gdtr.base!=descriptors.DescriptorTableBase() || gdtr.limit!=descriptors.DescriptorTableLimit()
+        || descriptors.ObserveTaskRegister(taskState,descriptors.TaskStateSelector(),
+             descriptors.TaskStateBase(),descriptors.TaskStateLimit(),descriptors.TaskStateRing0Selector(),
+             descriptors.TaskStateIoMapBase(),failures,failureCount)
+        || taskState.tss_esp0!=stackTop) {
+        Store(worker->failure,CpuWorkerDescriptorMismatch); SetState(*worker,CpuWorkerFaulted);
+        for (;;) asm volatile("cli; hlt");
+    }
+    Store(worker->observedGdt,gdtr.base);
+    Store(worker->observedTss,taskState.descriptor_base);
+    Store(worker->observedTaskSelector,taskState.str_selector);
+    Store(worker->observedKernelStackTop,taskState.tss_esp0);
+#endif
     // AP-local masks: the PIC/BSP interrupt routing is never modified here.
     lapic[0x320/4]=1U<<16;lapic[0x350/4]=1U<<16;lapic[0x360/4]=1U<<16;lapic[0x370/4]=1U<<16;
     uint32_t maxLvt=(lapic[0x30/4]>>16)&0xFF;
@@ -596,6 +626,9 @@ bool CpuWorkPool::GetWorker(uint32_t index,CpuWorkerSnapshot& result)const{
     if(result.state==CpuWorkerFaulted && result.failure==CpuWorkerMemoryTypeMismatch)
         result.memoryTypeFailure=worker.memoryTypeFailure;
     result.observedCr3=Load(worker.observedCr3);result.observedCr0=Load(worker.observedCr0);result.observedCr4=Load(worker.observedCr4);
+    result.observedGdt=Load(worker.observedGdt);result.observedTss=Load(worker.observedTss);
+    result.observedTaskSelector=Load(worker.observedTaskSelector);
+    result.observedKernelStackTop=Load(worker.observedKernelStackTop);
     result.wakeInterrupts=Load(worker.wakes);result.spuriousInterrupts=Load(worker.spurious);
     result.faultVector=Load(worker.faultVector);result.faultError=Load(worker.faultError);
     result.faultInstruction=Load(worker.faultInstruction);result.faultAddress=Load(worker.faultAddress);

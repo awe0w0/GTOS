@@ -67,9 +67,24 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     uint32_t beginTicks=workSmokeTicks;
     static CpuWorkTicket tickets[256][16];
     static uint32_t identities[256];
+    static uint32_t descriptorTables[256], taskStates[256], kernelStacks[256];
     for(uint32_t worker=0;worker<report.readyWorkers;++worker){
         CpuWorkerSnapshot snapshot;Require(pool.GetWorker(worker,snapshot),"worker snapshot");identities[worker]=snapshot.apicId;
         Require(snapshot.observedCr3==paging.getStatistics().directoryAddress&&(snapshot.observedCr0&0x80010001U)==0x80010001U,"AP shared paging and WP");
+        Require(snapshot.observedTaskSelector==gdt.TaskStateSelector() && snapshot.observedGdt
+            && snapshot.observedGdt!=gdt.DescriptorTableBase() && snapshot.observedTss
+            && snapshot.observedTss!=gdt.TaskStateBase() && snapshot.observedKernelStackTop,
+            "AP has its own loaded GDT, TSS and kernel stack");
+        for(uint32_t previous=0;previous<worker;++previous)
+            Require(snapshot.observedGdt!=descriptorTables[previous] && snapshot.observedTss!=taskStates[previous]
+                && snapshot.observedKernelStackTop!=kernelStacks[previous],"AP descriptor state is CPU-local");
+        descriptorTables[worker]=snapshot.observedGdt;
+        taskStates[worker]=snapshot.observedTss;
+        kernelStacks[worker]=snapshot.observedKernelStackTop;
+        Value("WORKER GDT ",snapshot.observedGdt);
+        Value("WORKER TSS ",snapshot.observedTss);
+        Value("WORKER TASK SELECTOR ",snapshot.observedTaskSelector);
+        Value("WORKER KERNEL STACK ",snapshot.observedKernelStackTop);
         for(uint32_t job=0;job<16;++job){WorkRequest request(job&1?WorkModularSum:WorkIntegerHash,65536,worker*100+job);Require(pool.Submit(snapshot.apicId,request,tickets[worker][job])==CpuWorkAccepted,"submit bounded job");}
         CpuWorkTicket full;Require(pool.Submit(snapshot.apicId,WorkRequest(WorkIntegerHash,1,1),full)==CpuWorkFull&&!full.ticket.IsValid(),"completed but uncollected slots retain capacity");
     }

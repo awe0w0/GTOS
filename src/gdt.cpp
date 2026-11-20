@@ -2,8 +2,10 @@
 
 using namespace gtos;
 
-GlobalDescriptorTable::GlobalDescriptorTable()
-    : nullSegmentSelector(0, 0, 0), unusedSegmentSelector(0, 0, 0),
+GlobalDescriptorTable::GlobalDescriptorTable(Processor processor)
+    : nullSegmentSelector(0, 0, 0),
+      unusedSegmentSelector(0, processor == Processor::Application ? 0xFFFFFFFFU : 0U,
+                            processor == Processor::Application ? 0x9A : 0),
       codeSegmentSelector(0, 0xFFFFFFFF, 0x9A), dataSegmentSelector(0, 0xFFFFFFFF, 0x92),
       userCodeSegmentSelector(0, 0xFFFFFFFF, 0xFA),
       userDataSegmentSelector(0, 0xFFFFFFFF, 0xF2),
@@ -13,7 +15,10 @@ GlobalDescriptorTable::GlobalDescriptorTable()
     for (uint32_t i = 0; i < sizeof(taskState); ++i) ((uint8_t*)&taskState)[i] = 0;
     taskState.ss0 = 0x18;
     taskState.ioMapBase = sizeof(TaskStateSegment);
+    if (processor == Processor::Bootstrap) Activate();
+}
 
+void GlobalDescriptorTable::Activate() {
     struct __attribute__((packed)) {
         uint16_t limit;
         uint32_t base;

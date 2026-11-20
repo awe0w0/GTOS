@@ -45,8 +45,12 @@ namespace gtos {
             bool taskStateLoaded;
             bool taskRegisterLoaded;
         public:
-            GlobalDescriptorTable();
+            enum class Processor { Bootstrap, Application };
+            explicit GlobalDescriptorTable(Processor processor = Processor::Bootstrap);
             ~GlobalDescriptorTable();
+
+            // Install a deferred table on its owning processor with IF clear.
+            void Activate();
 
             uint16_t CodeSegmentSelector();
             uint16_t DataSegmentSelector();
