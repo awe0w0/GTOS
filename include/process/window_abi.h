@@ -14,6 +14,7 @@
 #define GTOS_SYS_INPUT_READ       0x4755U
 #define GTOS_SYS_WINDOW_CREATE_LARGE 0x4756U
 #define GTOS_SYS_WINDOW_FRAME        0x4757U
+#define GTOS_SYS_WINDOW_FRAME_REGION 0x4758U
 
 #define GTOS_WINDOW_FORMAT_RGBA8_PREMULTIPLIED 1U
 #define GTOS_WINDOW_MAX_WIDTH      32U
@@ -37,6 +38,7 @@
 #define GTOS_WINDOW_CREATE_REQUEST_BYTES   20U
 #define GTOS_WINDOW_SUBMIT_REQUEST_BYTES   20U
 #define GTOS_WINDOW_FRAME_REQUEST_BYTES    16U
+#define GTOS_WINDOW_FRAME_REGION_BYTES     28U
 #define GTOS_WINDOW_CONTROL_REQUEST_BYTES   8U
 #define GTOS_WINDOW_INFO_REQUEST_BYTES     12U
 #define GTOS_INPUT_READ_REQUEST_BYTES      16U
@@ -86,6 +88,11 @@ typedef struct GtosWindowFrameRequest {
     unsigned version, handle, source, length;
 } GtosWindowFrameRequest;
 
+// Replace a rectangle of an existing large frame with tightly packed RGBA8.
+typedef struct GtosWindowFrameRegionRequest {
+    unsigned version, handle, x, y, width, height, source;
+} GtosWindowFrameRegionRequest;
+
 typedef struct GtosWindowControlRequest {
     unsigned version, handle;
 } GtosWindowControlRequest;
@@ -129,6 +136,7 @@ static_assert(sizeof(int) == 4, "Window ABI requires 32-bit int");
 static_assert(sizeof(GtosWindowCreateRequest) == GTOS_WINDOW_CREATE_REQUEST_BYTES, "Window create ABI");
 static_assert(sizeof(GtosWindowSubmitRequest) == GTOS_WINDOW_SUBMIT_REQUEST_BYTES, "Window submit ABI");
 static_assert(sizeof(GtosWindowFrameRequest) == GTOS_WINDOW_FRAME_REQUEST_BYTES, "Window frame ABI");
+static_assert(sizeof(GtosWindowFrameRegionRequest) == GTOS_WINDOW_FRAME_REGION_BYTES, "Window frame region ABI");
 static_assert(sizeof(GtosWindowControlRequest) == GTOS_WINDOW_CONTROL_REQUEST_BYTES, "Window control ABI");
 static_assert(sizeof(GtosWindowInfoRequest) == GTOS_WINDOW_INFO_REQUEST_BYTES, "Window info ABI");
 static_assert(sizeof(GtosInputReadRequest) == GTOS_INPUT_READ_REQUEST_BYTES, "Input read ABI");
@@ -143,6 +151,7 @@ _Static_assert(sizeof(int) == 4, "Window ABI requires 32-bit int");
 _Static_assert(sizeof(GtosWindowCreateRequest) == GTOS_WINDOW_CREATE_REQUEST_BYTES, "Window create ABI");
 _Static_assert(sizeof(GtosWindowSubmitRequest) == GTOS_WINDOW_SUBMIT_REQUEST_BYTES, "Window submit ABI");
 _Static_assert(sizeof(GtosWindowFrameRequest) == GTOS_WINDOW_FRAME_REQUEST_BYTES, "Window frame ABI");
+_Static_assert(sizeof(GtosWindowFrameRegionRequest) == GTOS_WINDOW_FRAME_REGION_BYTES, "Window frame region ABI");
 _Static_assert(sizeof(GtosWindowControlRequest) == GTOS_WINDOW_CONTROL_REQUEST_BYTES, "Window control ABI");
 _Static_assert(sizeof(GtosWindowInfoRequest) == GTOS_WINDOW_INFO_REQUEST_BYTES, "Window info ABI");
 _Static_assert(sizeof(GtosInputReadRequest) == GTOS_INPUT_READ_REQUEST_BYTES, "Input read ABI");

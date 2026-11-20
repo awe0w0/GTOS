@@ -1090,6 +1090,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_WINDOW_CREATE_LARGE:
     case GTOS_SYS_WINDOW_SUBMIT:
     case GTOS_SYS_WINDOW_FRAME:
+    case GTOS_SYS_WINDOW_FRAME_REGION:
     case GTOS_SYS_WINDOW_PRESENT:
     case GTOS_SYS_WINDOW_CLOSE:
     case GTOS_SYS_WINDOW_INFO:

@@ -126,12 +126,12 @@ bool NativeWindows::PushNormal(Slot& slot, const GtosInputEvent& event) {
 }
 
 int NativeWindows::Create(unsigned ownerId, const GtosWindowCreateRequest& request) {
-    return CreateWindow(ownerId, request, false);
+    WindowGuard guard;
+    return CreateWindowLocked(ownerId, request, false);
 }
 
-int NativeWindows::CreateWindow(unsigned ownerId, const GtosWindowCreateRequest& request,
-                               bool large) {
-    WindowGuard guard;
+int NativeWindows::CreateWindowLocked(unsigned ownerId, const GtosWindowCreateRequest& request,
+                                     bool large) {
     if (!available) return GTOS_WINDOW_ERR_BAD_STATE;
     if (request.version != GTOS_WINDOW_ABI_VERSION) return GTOS_WINDOW_ERR_UNSUPPORTED_VERSION;
     if (!ownerId) return GTOS_WINDOW_ERR_BAD_STATE;
@@ -198,6 +198,17 @@ int NativeWindows::Submit(unsigned ownerId, const GtosWindowSubmitRequest& reque
     return (int)request.length;
 }
 
+int NativeWindows::StageLargePixels(UserMemory& memory, unsigned source, unsigned bytes) {
+    if (!memory.CopyFromUser(largeDraft, source, bytes))
+        return GTOS_WINDOW_ERR_BAD_ADDRESS;
+    for (unsigned at = 0; at < bytes; at += 4) {
+        const unsigned alpha = largeDraft[at + 3];
+        if (largeDraft[at] > alpha || largeDraft[at + 1] > alpha || largeDraft[at + 2] > alpha)
+            return GTOS_WINDOW_ERR_BAD_PIXELS;
+    }
+    return 0;
+}
+
 int NativeWindows::PublishLargeFrame(unsigned ownerId, UserMemory& memory,
                                     const GtosWindowFrameRequest& request) {
     Slot* slot = Find(ownerId, request.handle);
@@ -205,16 +216,34 @@ int NativeWindows::PublishLargeFrame(unsigned ownerId, UserMemory& memory,
     if (!slot->large || slot->lifecycle != GTOS_WINDOW_LIVE) return GTOS_WINDOW_ERR_BAD_STATE;
     if (request.length != slot->total) return GTOS_WINDOW_ERR_BAD_SIZE;
     if (slot->frameGeneration == 0xffffffffU) return GTOS_WINDOW_ERR_OVERFLOW;
-    if (!memory.CopyFromUser(largeDraft, request.source, request.length))
-        return GTOS_WINDOW_ERR_BAD_ADDRESS;
-    for (unsigned at = 0; at < request.length; at += 4) {
-        const unsigned alpha = largeDraft[at + 3];
-        if (largeDraft[at] > alpha || largeDraft[at + 1] > alpha || largeDraft[at + 2] > alpha)
-            return GTOS_WINDOW_ERR_BAD_PIXELS;
-    }
+    const int result = StageLargePixels(memory, request.source, request.length);
+    if (result) return result;
     unsigned char* previous = largeFront;
     largeFront = largeDraft;
     largeDraft = previous;
+    ++slot->frameGeneration;
+    return 0;
+}
+
+int NativeWindows::PublishLargeRegion(unsigned ownerId, UserMemory& memory,
+                                     const GtosWindowFrameRegionRequest& request) {
+    Slot* slot = Find(ownerId, request.handle);
+    if (!slot) return GTOS_WINDOW_ERR_BAD_HANDLE;
+    if (!slot->large || slot->lifecycle != GTOS_WINDOW_LIVE || !slot->frameGeneration)
+        return GTOS_WINDOW_ERR_BAD_STATE;
+    if (!request.width || !request.height || request.x >= slot->width || request.y >= slot->height
+        || request.width > slot->width - request.x || request.height > slot->height - request.y)
+        return GTOS_WINDOW_ERR_RANGE;
+    if (slot->frameGeneration == 0xffffffffU) return GTOS_WINDOW_ERR_OVERFLOW;
+    const unsigned rowBytes = request.width * 4U;
+    const int result = StageLargePixels(memory, request.source, rowBytes * request.height);
+    if (result) return result;
+
+    // Call holds the window guard for the complete publication. Readers see
+    // the old frame until the packed region has passed validation.
+    unsigned char* destination = largeFront + request.y * slot->stride + request.x * 4U;
+    for (unsigned row = 0; row < request.height; ++row)
+        CopyBytes(destination + row * slot->stride, largeDraft + row * rowBytes, rowBytes);
     ++slot->frameGeneration;
     return 0;
 }
@@ -353,7 +382,7 @@ int NativeWindows::Call(unsigned ownerId, UserMemory& memory, unsigned operation
             return GTOS_WINDOW_ERR_UNSUPPORTED_VERSION;
         const bool large = operation == GTOS_SYS_WINDOW_CREATE_LARGE;
         if (large && !allowLarge) return GTOS_WINDOW_ERR_BAD_STATE;
-        return CreateWindow(ownerId, request, large);
+        return CreateWindowLocked(ownerId, request, large);
     }
     if (operation == GTOS_SYS_WINDOW_FRAME) {
         if (bytes != GTOS_WINDOW_FRAME_REQUEST_BYTES) return GTOS_WINDOW_ERR_BAD_SIZE;
@@ -364,6 +393,16 @@ int NativeWindows::Call(unsigned ownerId, UserMemory& memory, unsigned operation
             return GTOS_WINDOW_ERR_UNSUPPORTED_VERSION;
         if (!allowLarge) return GTOS_WINDOW_ERR_BAD_STATE;
         return PublishLargeFrame(ownerId, memory, request);
+    }
+    if (operation == GTOS_SYS_WINDOW_FRAME_REGION) {
+        if (bytes != GTOS_WINDOW_FRAME_REGION_BYTES) return GTOS_WINDOW_ERR_BAD_SIZE;
+        GtosWindowFrameRegionRequest request;
+        if (!memory.CopyFromUser(&request, address, sizeof(request)))
+            return GTOS_WINDOW_ERR_BAD_ADDRESS;
+        if (request.version != GTOS_WINDOW_ABI_VERSION)
+            return GTOS_WINDOW_ERR_UNSUPPORTED_VERSION;
+        if (!allowLarge) return GTOS_WINDOW_ERR_BAD_STATE;
+        return PublishLargeRegion(ownerId, memory, request);
     }
     if (operation == GTOS_SYS_WINDOW_SUBMIT) {
         if (bytes != GTOS_WINDOW_SUBMIT_REQUEST_BYTES) return GTOS_WINDOW_ERR_BAD_SIZE;

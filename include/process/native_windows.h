@@ -58,9 +58,13 @@ class NativeWindows : public gui::NativeWindowProvider {
     // Returns true only when THIS delivery performed an overflow reset.
     bool PushNormal(Slot& slot, const GtosInputEvent& event);
     int ValidateSubmit(const Slot& slot, const GtosWindowSubmitRequest& request) const;
-    int CreateWindow(unsigned ownerId, const GtosWindowCreateRequest& request, bool large);
+    // Creation and publication helpers run under the caller's window guard.
+    int CreateWindowLocked(unsigned ownerId, const GtosWindowCreateRequest& request, bool large);
+    int StageLargePixels(UserMemory& memory, unsigned source, unsigned bytes);
     int PublishLargeFrame(unsigned ownerId, UserMemory& memory,
                           const GtosWindowFrameRequest& request);
+    int PublishLargeRegion(unsigned ownerId, UserMemory& memory,
+                           const GtosWindowFrameRegionRequest& request);
     void ScrubDraft(Slot& slot);
     // Locked helpers: only valid inside one Call() transaction.
     int SelectLocked(Slot& slot, unsigned count, unsigned& selected);

@@ -44,6 +44,13 @@ inline int PresentLargeNativeWindowFrame(unsigned handle, const void* pixels,
     return WindowCall(GTOS_SYS_WINDOW_FRAME, (unsigned)&request, sizeof(request));
 }
 
+inline int PresentLargeNativeWindowRegion(unsigned handle, unsigned x, unsigned y,
+                                          unsigned width, unsigned height, const void* pixels) {
+    const GtosWindowFrameRegionRequest request{
+        GTOS_WINDOW_ABI_VERSION, handle, x, y, width, height, (unsigned)pixels};
+    return WindowCall(GTOS_SYS_WINDOW_FRAME_REGION, (unsigned)&request, sizeof(request));
+}
+
 } // namespace process
 } // namespace gtos
 

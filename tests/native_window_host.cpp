@@ -297,6 +297,19 @@ void LargeFrames() {
     }
 
     const unsigned bytes = create.width * create.height * 4;
+    const unsigned regionSource = 256 + bytes;
+    const GtosWindowFrameRegionRequest region{
+        GTOS_WINDOW_ABI_VERSION, h, 9, 4, 3, 2, regionSource};
+    const unsigned rowBytes = region.width * 4U;
+    for (unsigned i = 0; i < rowBytes * region.height; ++i)
+        arena.bytes[regionSource + i] = (unsigned char)(60 + i);
+    const auto publishRegion = [&](unsigned owner, const GtosWindowFrameRegionRequest& request,
+                                   bool allowLarge) {
+        return windows.Call(owner, arena, GTOS_SYS_WINDOW_FRAME_REGION,
+                            PutRequest(&request, sizeof(request)), sizeof(request), allowLarge);
+    };
+    Check(publishRegion(41, region, true) == GTOS_WINDOW_ERR_BAD_STATE,
+          "region update requires a complete initial frame");
     for (unsigned i = 0; i < bytes; i += 4) {
         arena.bytes[256 + i] = (unsigned char)(i % 251);
         arena.bytes[256 + i + 1] = 12;
@@ -332,8 +345,39 @@ void LargeFrames() {
           !windows.CopyLargeFrame(h, 1, copied, bytes) &&
           windows.CopyLargeFrame(h, 2, copied, bytes) && copied[0] == 73,
           "republish advances the exact frame generation");
+    Check(publishRegion(42, region, true) == GTOS_WINDOW_ERR_BAD_HANDLE,
+          "foreign owner cannot update a region");
+    Check(publishRegion(41, region, false) == GTOS_WINDOW_ERR_BAD_STATE,
+          "ordinary endpoint cannot update a large region");
+    auto outside = region;
+    outside.x = create.width - 1;
+    Check(publishRegion(41, outside, true) == GTOS_WINDOW_ERR_RANGE,
+          "region extending past the right edge is refused");
+    const unsigned lastRegionByte = regionSource + rowBytes * region.height - 1;
+    arena.readableLimit = lastRegionByte;
+    Check(publishRegion(41, region, true) == GTOS_WINDOW_ERR_BAD_ADDRESS,
+          "a missing region byte refuses the complete update");
+    arena.readableLimit = sizeof(arena.bytes);
+    const unsigned char lastAlpha = arena.bytes[lastRegionByte];
+    arena.bytes[lastRegionByte] = 0;
+    Check(publishRegion(41, region, true) == GTOS_WINDOW_ERR_BAD_PIXELS &&
+          !windows.CopyLargeFrame(h, 3, copied, bytes) &&
+          windows.CopyLargeFrame(h, 2, copied, bytes) &&
+          WINMEMCMP(copied, arena.bytes + 256, bytes) == 0,
+          "bad region leaves every pixel and the generation unchanged");
+    arena.bytes[lastRegionByte] = lastAlpha;
+    Check(publishRegion(41, region, true) == 0 &&
+          windows.CopyLargeFrame(h, 3, copied, bytes),
+          "packed region updates one generation");
+    for (unsigned row = 0; row < region.height; ++row) {
+        const unsigned offset = (region.y + row) * create.stride + region.x * 4U;
+        WINMEMCPY(arena.bytes + 256 + offset, arena.bytes + regionSource + row * rowBytes,
+                  rowBytes);
+    }
+    Check(WINMEMCMP(copied, arena.bytes + 256, bytes) == 0,
+          "both changed rows and all surrounding pixels match");
     windows.ReclaimOwner(41);
-    Check(!windows.ContainsWindow(h) && !windows.CopyLargeFrame(h, 2, copied, bytes),
+    Check(!windows.ContainsWindow(h) && !windows.CopyLargeFrame(h, 3, copied, bytes),
           "reaping invalidates a large frame");
     Check(backing[0] == 0 && backing[bytes - 1] == 0 &&
           backing[GTOS_WINDOW_LARGE_BYTES] == 0 &&

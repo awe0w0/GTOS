@@ -12,6 +12,7 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
+#include "base/containers/span.h"
 #include "third_party/skia/include/core/SkCanvas.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkSurface.h"
@@ -32,6 +33,7 @@ class GtosCanvas : public SurfaceOzoneCanvas {
 
   void ResizeCanvas(const gfx::Size& viewport, float scale) override {
     surface_.reset();
+    frame_published_ = false;
     if (viewport.IsEmpty()) {
       return;
     }
@@ -48,8 +50,41 @@ class GtosCanvas : public SurfaceOzoneCanvas {
     if (!surface_) {
       return;
     }
-    const int result = gtos::process::PresentLargeNativeWindowFrame(
-        handle_, pixels_.data(), static_cast<unsigned>(pixels_.size()));
+    const gfx::Rect bounds(surface_->width(), surface_->height());
+    gfx::Rect region = damage;
+    region.Intersect(bounds);
+    if (frame_published_ && region.IsEmpty()) {
+      return;
+    }
+    bool use_region = frame_published_ && regions_available_ && region != bounds;
+    int result = 0;
+    if (use_region) {
+      const size_t row_bytes = static_cast<size_t>(region.width()) * 4;
+      const size_t stride = static_cast<size_t>(bounds.width()) * 4;
+      packed_region_.resize(row_bytes * region.height());
+      auto packed = base::span(packed_region_);
+      const auto canvas = base::span(pixels_);
+      for (int row = 0; row < region.height(); ++row) {
+        const size_t offset = (region.y() + row) * stride + region.x() * 4;
+        packed.subspan(row * row_bytes, row_bytes)
+            .copy_from(canvas.subspan(offset, row_bytes));
+      }
+      result = gtos::process::PresentLargeNativeWindowRegion(
+          handle_, region.x(), region.y(), region.width(), region.height(),
+          packed_region_.data());
+      if (result == GTOS_WINDOW_ERR_UNSUPPORTED_VERSION) {
+        // Old kernels retain the complete-frame path.
+        use_region = regions_available_ = false;
+      }
+    }
+    if (!use_region) {
+      result = gtos::process::PresentLargeNativeWindowFrame(
+          handle_, pixels_.data(), static_cast<unsigned>(pixels_.size()));
+    }
+    if (result == 0) {
+      frame_published_ = true;
+      return;
+    }
     if (result == GTOS_WINDOW_ERR_BAD_HANDLE) {
       return;
     }
@@ -73,7 +108,10 @@ class GtosCanvas : public SurfaceOzoneCanvas {
  private:
   const unsigned handle_;
   std::vector<unsigned char> pixels_;
+  std::vector<unsigned char> packed_region_;
   sk_sp<SkSurface> surface_;
+  bool frame_published_ = false;
+  bool regions_available_ = true;
 };
 
 }  // namespace
