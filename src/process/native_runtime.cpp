@@ -868,10 +868,21 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         if (cpu->ecx != GTOS_CLOCK_READ_REQUEST_BYTES) {
             cpu->eax = (uint32_t)GTOS_CLOCK_ERR_BAD_SIZE; break;
         }
-        GtosClockReadRequest request;
-        if (!slot->space.CopyFromUser(&request, cpu->ebx, sizeof(request))) {
+        InterruptGuard guard;
+        ProcessAddressSpace& space = slot->space;
+        struct ClockExchange {
+            GtosClockReadRequest request;
+            GtosClockReadResult result;
+        } exchange;
+        // The request, its output and the kernel buffer share one checked
+        // mapping layout for the duration of this BSP transaction.
+        if (!space.CheckCopyLayout()
+            || !space.CheckCopyRange(cpu->ebx, sizeof(exchange.request), false)
+            || !space.Buffer((uint32_t)&exchange, sizeof(exchange), true)) {
             cpu->eax = (uint32_t)GTOS_CLOCK_ERR_BAD_ADDRESS; break;
         }
+        space.ReadCheckedUserBytes(&exchange.request, cpu->ebx, sizeof(exchange.request));
+        const GtosClockReadRequest& request = exchange.request;
         if (request.version != GTOS_CLOCK_ABI_VERSION) {
             cpu->eax = (uint32_t)GTOS_CLOCK_ERR_UNSUPPORTED; break;
         }
@@ -881,16 +892,13 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         if (request.clock_id != GTOS_CLOCK_ID_MONOTONIC) {
             cpu->eax = (uint32_t)GTOS_CLOCK_ERR_UNSUPPORTED; break;
         }
-        if (!slot->space.ValidateUserRange(request.result_va, sizeof(GtosClockReadResult), true)) {
+        if (!space.CheckCopyRange(request.result_va, sizeof(exchange.result), true)) {
             cpu->eax = (uint32_t)GTOS_CLOCK_ERR_BAD_ADDRESS; break;
         }
-        GtosClockReadResult result;
-        const int status = scheduler->ReadClock(result);
-        if (status < 0) cpu->eax = (uint32_t)status;
-        // With IF clear on BSP, the fully validated output mappings cannot
-        // change. No output byte is written until request/snapshot succeed.
-        else cpu->eax = slot->space.CopyToUser(request.result_va, &result, sizeof(result))
-            ? 0 : (uint32_t)GTOS_CLOCK_ERR_BAD_ADDRESS;
+        const int status = scheduler->ReadClock(exchange.result);
+        if (status < 0) { cpu->eax = (uint32_t)status; break; }
+        space.WriteCheckedUserBytes(request.result_va, &exchange.result, sizeof(exchange.result));
+        cpu->eax = 0;
         break;
     }
     case GTOS_SYS_REALTIME_READ: {
