@@ -46,10 +46,18 @@ namespace {
 #ifdef GTOS_NATIVE_RUNTIME_HOST_TEST
     // The host cannot execute the ID-bit probe, CPUID or an APIC-base MSR read; those are a protection fault. The seam
     // answers whether this is the bootstrap processor and nothing else.
-    bool BootstrapProcessor() { return gtos_host_runtime_is_bsp() != 0; }
+    bool BootstrapApicFlag() { return gtos_host_runtime_is_bsp() != 0; }
+    bool BootstrapProcessor() { return BootstrapApicFlag(); }
     uint32_t Cr3() { return gtos_host_runtime_cr3(); }
     bool DisableFastEntry() { return gtos_host_runtime_fast_entry() != 0; }
 #else
+    // Read the current CPU's architectural BSP bit. Only call after checking
+    // CPUID for the local APIC and MSR support or after native activation.
+    bool BootstrapApicFlag() {
+        uint32_t low, high;
+        asm volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(0x1B));
+        return (low & 0x100) != 0;
+    }
     bool BootstrapProcessor() {
         uint32_t before, after;
         asm volatile("pushfl; popl %0; movl %0,%1; xorl $0x200000,%1;"
@@ -61,8 +69,7 @@ namespace {
         if (a < 1) return false;
         asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
         if ((d & 0x220) != 0x220) return false; // APIC and MSR required for identity.
-        asm volatile("rdmsr" : "=a"(a), "=d"(d) : "c"(0x1B));
-        return (a & 0x100) != 0;
+        return BootstrapApicFlag();
     }
     bool DisableFastEntry() {
         uint32_t a, b, c, d;
@@ -1360,7 +1367,9 @@ bool NativeRuntime::RequestExit(uint32_t id, uint32_t code) {
 
 void NativeRuntime::EnterTrap(CPUState* cpu) {
     if (!fp.Enabled()) return;
-    if (!BootstrapProcessor() || !cpu) fp.Panic("entry CPU/frame");
+    // Activate has already qualified APIC and MSR on the bootstrap CPU.
+    // The AP worker IDTs do not dispatch into the native runtime.
+    if (!enabled || !BootstrapApicFlag() || !cpu) fp.Panic("entry CPU/frame");
     const bool user = (cpu->cs & 3) == 3;
     Slot* slot = user ? Current() : 0;
     if (user) {
@@ -1369,11 +1378,12 @@ void NativeRuntime::EnterTrap(CPUState* cpu) {
         if (address < top - KernelStackPages * 4096 || address > top - sizeof(CPUState))
             fp.Panic("entry frame range");
     }
-    fp.EnterKernel(slot ? &slot->fp : 0, slot ? slot->status.id : 0, user, cpu->vector);
+    fp.EnterKernel(slot ? &slot->fp : 0, slot ? slot->task.nativeSlot : slotCount,
+                   slot ? slot->status.id : 0, user, cpu->vector);
 }
 NativeFpTransition* NativeRuntime::PrepareTrapReturn(CPUState* cpu) {
     if (!fp.Enabled()) return 0;
-    if (!BootstrapProcessor() || !cpu) fp.Panic("return CPU/frame");
+    if (!enabled || !BootstrapApicFlag() || !cpu) fp.Panic("return CPU/frame");
     const bool user = (cpu->cs & 3) == 3;
     Slot* slot = user ? Current() : 0;
     if (user) {
@@ -1387,7 +1397,8 @@ NativeFpTransition* NativeRuntime::PrepareTrapReturn(CPUState* cpu) {
     if (!user && ((scheduler->CurrentTask() && scheduler->CurrentTask()->UserMode())
         || Cr3() != paging->getStatistics().directoryAddress))
         fp.Panic("kernel return task/CR3");
-    return fp.PrepareReturn(slot ? &slot->fp : 0, slot ? slot->status.id : 0, user);
+    return fp.PrepareReturn(slot ? &slot->fp : 0, slot ? slot->task.nativeSlot : slotCount,
+                            slot ? slot->status.id : 0, user);
 }
 extern "C" void native_fp_enter_trap(CPUState* cpu) {
     NativeRuntime* runtime = NativeRuntime::Active();

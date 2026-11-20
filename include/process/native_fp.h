@@ -132,8 +132,8 @@ namespace gtos { namespace memory { class KernelPaging; } namespace process {
         bool PrepareBsp(NativeFpPolicy, memory::KernelPaging&, NativeFpRecord* const*, uint32_t count);
         bool Initialize(NativeFpRecord&, uint32_t generation);
         void Invalidate(NativeFpRecord&);
-        void EnterKernel(NativeFpRecord*, uint32_t generation, bool user, uint32_t vector);
-        NativeFpTransition* PrepareReturn(NativeFpRecord*, uint32_t generation, bool user);
+        void EnterKernel(NativeFpRecord*, uint32_t slot, uint32_t generation, bool user, uint32_t vector);
+        NativeFpTransition* PrepareReturn(NativeFpRecord*, uint32_t slot, uint32_t generation, bool user);
         bool Enabled() const { return policy != NativeFpDisabled; }
         NativeFpError Error() const { return error; }
         NativeFpStatistics Statistics() const;

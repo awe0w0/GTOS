@@ -125,14 +125,16 @@ void NativeFp::Invalidate(NativeFpRecord& record) {
     if (!NativeFpNeutral(transition) || !Controls(false) || !Registered(&record)) Panic("invalidate owner");
     NativeFpScrub(&record, sizeof(record)); ++invalidations;
 }
-void NativeFp::EnterKernel(NativeFpRecord* record, uint32_t generation, bool user, uint32_t vector) {
+void NativeFp::EnterKernel(NativeFpRecord* record, uint32_t slot,
+                           uint32_t generation, bool user, uint32_t vector) {
     if (!Enabled()) return;
     if (!user) {
         if (!NativeFpNeutral(transition) || !Controls(false)) Panic("nested transition/kernel owner");
         return;
     }
     if (vector == 7) Panic("unexpected user #NM");
-    if (!NativeFpCanEnter(transition, record, generation) || !Controls(true) || !Registered(record))
+    if (!NativeFpCanEnter(transition, record, generation) || !Controls(true)
+        || slot >= count || records[slot] != record)
         Panic("user entry owner");
     transition.phase = NativeFpSavingUser;
     native_fp_save_asm(&record->image);
@@ -144,11 +146,12 @@ void NativeFp::EnterKernel(NativeFpRecord* record, uint32_t generation, bool use
     transition.owner = 0; transition.generation = 0;
     transition.phase = NativeFpKernelNeutral;
 }
-NativeFpTransition* NativeFp::PrepareReturn(NativeFpRecord* record, uint32_t generation, bool user) {
+NativeFpTransition* NativeFp::PrepareReturn(NativeFpRecord* record, uint32_t slot,
+                                            uint32_t generation, bool user) {
     if (!Enabled()) return 0;
     if (!NativeFpNeutral(transition) || !Controls(false)) Panic("return phase");
     if (!user) return 0;
-    if (!Registered(record) || !NativeFpCanReturn(transition, record, generation)
+    if (slot >= count || records[slot] != record || !NativeFpCanReturn(transition, record, generation)
         || !NativeFpValidImage(record->image, mask)) Panic("return image/owner");
     transition.owner = record; transition.generation = generation;
     transition.phase = NativeFpRestoringUser;
