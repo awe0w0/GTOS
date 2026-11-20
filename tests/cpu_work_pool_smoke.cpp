@@ -1,5 +1,6 @@
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <gdt.h>
+#include <memory/criticalsection.h>
 #include <memory/process_address_space.h>
 using namespace gtos;
 using namespace gtos::hardwarecommunication;
@@ -28,6 +29,16 @@ namespace {
     uint32_t Reference(const WorkRequest& job){uint32_t value=job.seed;for(uint32_t i=0;i<job.iterations;++i){if(job.kind==WorkIntegerHash){value=(value^(i+0x9E3779B9U))*16777619U;value^=value>>13;}else value+=i+1;}return value;}
     void WaitCollect(CpuWorkPool& pool,const CpuWorkTicket& ticket,WorkResult& result){uint32_t before=workSmokeTicks;for(;;){CpuWorkCollectStatus status=pool.Collect(ticket,result);if(status==CpuWorkComplete)return;Require(status==CpuWorkPending,"ticket pending or complete");Require(workSmokeTicks-before<200,"job bounded completion");asm volatile("pause");}}
 
+    bool ProtectFromProcess(memory::ProcessAddressSpace& space,uint32_t address) {
+        memory::InterruptGuard guard;
+        uint32_t previous;
+        asm volatile("mov %%cr3,%0" : "=r"(previous));
+        asm volatile("mov %0,%%cr3" :: "r"(space.DirectoryAddress()) : "memory");
+        const bool result=space.SetDataReadOnly(address,4096);
+        asm volatile("mov %0,%%cr3" :: "r"(previous) : "memory");
+        return result;
+    }
+
     void VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
                              memory::PhysicalMemoryManager& frames,uint32_t ready) {
         if (!ready) return;
@@ -37,7 +48,7 @@ namespace {
         static memory::ProcessAddressSpace space;
         Require(space.Prepare(paging,frames),"prepare AP probe address space");
         const uint32_t codeBytes=(uint32_t)WorkSmokeUserEnd-(uint32_t)WorkSmokeUserStart;
-        const uint32_t barrier[]={0,count};
+        const uint32_t barrier[]={0,count,0};
         Require(codeBytes && codeBytes<=4096 && space.MapNewRange(base,(2+count)*4096,true)
             && space.CopyToUser(base,WorkSmokeUserStart,codeBytes)
             && space.CopyToUser(base+4096,barrier,sizeof(barrier))
@@ -49,9 +60,22 @@ namespace {
             Require(pool.GetWorker(index,worker),"identify user probe AP");
             apics[index]=worker.apicId;
             stacks[index]=base+(3+index)*4096-16;
-            Require(GtosWorkStartUserProbe(apics[index],directory,base,stacks[index]),"dispatch sealed AP probe");
+            Require(GtosWorkStartUserProbe(apics[index],space,base,stacks[index]),"dispatch sealed AP probe");
         }
         const uint32_t start=workSmokeTicks;
+        uint32_t arrived=0;
+        do {
+            Require(workSmokeTicks-start<200,"AP user-mode barrier reached");
+            Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)),"observe AP arrival at shared barrier");
+            asm volatile("pause");
+        } while (arrived!=count);
+        const uint32_t reserved=frames.getStatistics().freeFrames;
+        Require(!space.Destroy() && space.GetLastError()==memory::ProcessMemoryActive
+            && frames.getStatistics().freeFrames==reserved,"reject reap while APs execute in address space");
+        Require(!ProtectFromProcess(space,base+4096) && space.GetLastError()==memory::ProcessMemoryActive,
+                "reject leaf protection change while APs execute in address space");
+        const uint32_t release=1;
+        Require(space.CopyToUser(base+4096+8,&release,sizeof(release)),"release APs from shared barrier");
         for (uint32_t index=0;index<count;++index) {
             CpuWorkUserObservation result;
             while (!GtosWorkReadUserProbe(apics[index],result)) {
@@ -65,11 +89,10 @@ namespace {
             Value("USER PROBE CS ",result.codeSelector);
             Value("USER PROBE STACK ",result.stack);
         }
-        uint32_t arrived=0;
-        Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
-                "native AP threads reached their shared barrier");
+        Require(ProtectFromProcess(space,base+4096),"allow leaf protection change after AP CR3 returns");
         Require(space.Destroy() && frames.getStatistics().freeFrames==before,"AP probe reclaimed after both CR3 returns");
         Value("USER PROBE BARRIER ",arrived);
+        Print("AP USER MAPPING LEASE PASS\n");
         Print("AP USER EXECUTION PASS\n");
     }
 }

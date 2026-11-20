@@ -1,5 +1,8 @@
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <gdt.h>
+#ifdef GTOS_CPU_WORK_POOL_TEST
+#include <memory/process_address_space.h>
+#endif
 
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
 // Host-only seam. Every symbol below answers a question a real machine answers; nothing here decides admission,
@@ -56,6 +59,8 @@ namespace {
 #ifdef GTOS_CPU_WORK_POOL_TEST
         volatile uint32_t userProbeState;
         uint32_t userProbeDirectory, userProbeEntry, userProbeStack, userProbeSavedStack;
+        memory::ProcessAddressSpace* userProbeSpace;
+        memory::ProcessAddressSpace::RemoteExecution userProbeExecution;
         CpuWorkUserObservation userProbeObservation;
         // The ring transition must leave the parked kernel continuation stack intact.
         uint8_t userProbeTrapStack[4096] __attribute__((aligned(16)));
@@ -688,13 +693,19 @@ extern "C" uint32_t gtos_work_user_probe_return(const UserProbeFrame* frame) {
     asm volatile("movl %0,%%cr3" :: "r"(pool->directory) : "memory");
     return worker->userProbeSavedStack;
 }
-extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,uint32_t directory,uint32_t entry,uint32_t stack) {
+extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,memory::ProcessAddressSpace& space,
+                                       uint32_t entry,uint32_t stack) {
     Guard guard;
+    const uint32_t directory=space.DirectoryAddress();
     if (!activePool || Identity()!=activePool->bspApicId || apicId>=255 || !directory
         || directory==activePool->directory || (directory&4095U)) return false;
     Worker* worker=activePool->byApic[apicId];
     if (!worker || !Ready(State(*worker))
         || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeIdle) return false;
+    if (stack<16 || !space.ValidateUserRange(entry,1,false)
+        || !space.ValidateUserRange(stack-16,16,true)
+        || !space.RetainRemoteExecution(worker->userProbeExecution)) return false;
+    worker->userProbeSpace=&space;
     worker->userProbeDirectory=directory;
     worker->userProbeEntry=entry;
     worker->userProbeStack=stack;
@@ -704,8 +715,12 @@ extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,uint32_t directory,uint32
 extern "C" bool GtosWorkReadUserProbe(uint32_t apicId,CpuWorkUserObservation& result) {
     Guard guard;
     if (!activePool || Identity()!=activePool->bspApicId || apicId>=255) return false;
-    const Worker* worker=activePool->byApic[apicId];
+    Worker* worker=activePool->byApic[apicId];
     if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeComplete) return false;
+    if (worker->userProbeSpace) {
+        if (!worker->userProbeSpace->ReleaseRemoteExecution(worker->userProbeExecution)) return false;
+        worker->userProbeSpace=0;
+    }
     result=worker->userProbeObservation;
     return true;
 }

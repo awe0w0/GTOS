@@ -107,7 +107,7 @@ namespace {
     }
 }
 ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), directory(0),
-    kernelDirectory(0), pageCount(0), pages(inlinePages), pageLimit(MaximumPages),
+    kernelDirectory(0), pageCount(0), remoteExecutions(0), pages(inlinePages), pageLimit(MaximumPages),
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
     prepared(false), sealed(false), contentCopyLayoutValid(false), layoutSlots(0), error(ProcessMemoryOk) {
@@ -617,6 +617,7 @@ bool ProcessAddressSpace::Mutable() const {
 bool ProcessAddressSpace::RuntimeMutable(bool* unreservedDynamicPages) const {
     if (!prepared || !sealed) return Fail(ProcessMemoryBadState);
     if (!Context(true)) return false;
+    if (remoteExecutions) return Fail(ProcessMemoryActive);
 #ifndef GTOS_PROCESS_MEMORY_TEST
     if (CurrentDirectory() != directory) return Fail(ProcessMemoryUnsafeContext);
 #endif
@@ -1240,10 +1241,31 @@ void ProcessAddressSpace::ReadCheckedUserBytes(void* destination, uint32_t sourc
         source += chunk; output += chunk; length -= chunk;
     }
 }
+bool ProcessAddressSpace::RetainRemoteExecution(RemoteExecution& execution) {
+    InterruptGuard guard;
+    if (execution.space || !prepared || !sealed || remoteExecutions == 0xFFFFFFFFU)
+        return Fail(ProcessMemoryBadState);
+    if (!Context(true) || !Layout(true)) return false;
+    execution.space = this;
+    ++remoteExecutions;
+    error = ProcessMemoryOk;
+    return true;
+}
+bool ProcessAddressSpace::ReleaseRemoteExecution(RemoteExecution& execution) {
+    InterruptGuard guard;
+    if (execution.space != this || !remoteExecutions) return Fail(ProcessMemoryBadState);
+    if (!Context(true)) return false;
+    execution.space = nullptr;
+    --remoteExecutions;
+    error = ProcessMemoryOk;
+    return true;
+}
 bool ProcessAddressSpace::Destroy() {
     InterruptGuard guard;
     if (!prepared) return Fail(ProcessMemoryBadState);
-    if (!Context(false) || !Layout(true)) return false;
+    if (!Context(false)) return false;
+    if (remoteExecutions) return Fail(ProcessMemoryActive);
+    if (!Layout(true)) return false;
     // A sealed process is reclaimable ONLY after the runtime has removed all
     // references and switched CR3. This module cannot inspect scheduler queues.
     contentCopyLayoutValid = false;

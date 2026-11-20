@@ -4,6 +4,9 @@
 #include <hardwarecommunication/cpu_startup.h>
 #include <hardwarecommunication/cpu_work_queue.h>
 #include <memory/paging.h>
+#ifdef GTOS_CPU_WORK_POOL_TEST
+namespace gtos { namespace memory { class ProcessAddressSpace; } }
+#endif
 namespace gtos { namespace hardwarecommunication {
     // Parked is a terminal diagnostic state: the worker no longer takes jobs and no longer touches any payload the
     // BSP may reclaim. It is reached only through CloseAdmission followed by Drain.
@@ -60,7 +63,7 @@ namespace gtos { namespace hardwarecommunication {
     struct CpuWorkUserObservation {
         uint32_t apicId, directory, codeSelector, stack, value;
     };
-    extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, uint32_t directory,
+    extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, memory::ProcessAddressSpace& space,
                                        uint32_t entry, uint32_t stack);
     extern "C" bool GtosWorkReadUserProbe(uint32_t apicId, CpuWorkUserObservation& result);
 #endif

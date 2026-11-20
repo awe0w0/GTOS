@@ -64,7 +64,7 @@ namespace gtos { namespace memory {
         static const uint32_t MaximumContentCommitPages = 16 * 1024;
         KernelPaging* kernel;
         PhysicalMemoryManager* frames;
-        uint32_t directory, kernelDirectory, pageCount;
+        uint32_t directory, kernelDirectory, pageCount, remoteExecutions;
         uint32_t directories[4]; // Owned PAE directories addressed by the root.
         uint32_t tables[1024]; // Owned tables indexed within the user arena.
         Page inlinePages[MaximumPages];
@@ -158,6 +158,14 @@ namespace gtos { namespace memory {
         ProcessAddressSpace(const ProcessAddressSpace&);
         ProcessAddressSpace& operator=(const ProcessAddressSpace&);
     public:
+        class RemoteExecution {
+            friend class ProcessAddressSpace;
+            ProcessAddressSpace* space;
+            RemoteExecution(const RemoteExecution&) = delete;
+            RemoteExecution& operator=(const RemoteExecution&) = delete;
+        public:
+            RemoteExecution() : space(nullptr) {}
+        };
         ProcessAddressSpace();
         // Requires kernel CR3 active on BSP. Transactional, including overlap
         // rejection for ANY present kernel PDE in the entire fixed user arena.
@@ -182,6 +190,11 @@ namespace gtos { namespace memory {
         bool UnmapPage(uint32_t virtualAddress);
         // Freeze mappings before exposing the CR3 to a runnable task. Idempotent.
         bool Seal();
+        // Managed on the BSP. While any AP uses the CR3, keep its mappings
+        // fixed and prevent reap. Release only after acquiring an AP's
+        // acknowledgement that it has switched out of this address space.
+        bool RetainRemoteExecution(RemoteExecution& execution);
+        bool ReleaseRemoteExecution(RemoteExecution& execution);
         // Runtime operations require sealed state, BSP, and this process's CR3.
         // The test harness also permits kernel CR3, without TLB invalidation.
         // Sizes are positive whole pages; offsets are page aligned. Alignment
@@ -222,7 +235,7 @@ namespace gtos { namespace memory {
         bool Prepared() const;
         bool Sealed() const;
         // Explicit deferred reap only. Never frees borrowed kernel frames;
-        // refuses active CR3 or inconsistent tables without partial cleanup.
+        // refuses an active CR3, a remote execution or inconsistent tables.
         bool Destroy();
         ProcessMemoryError GetLastError() const;
         static const char* ErrorName(ProcessMemoryError value);

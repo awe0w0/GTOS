@@ -93,6 +93,9 @@ WorkSmokeUserStart:
 2:  movl 0x40001000,%eax
     cmpl 0x40001004,%eax
     jne 2b
+3:  pause
+    cmpl $0,0x40001008
+    je 3b
     movl %edx,%eax
     int $0x80
     ud2
