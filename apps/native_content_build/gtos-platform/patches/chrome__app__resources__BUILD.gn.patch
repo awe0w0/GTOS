@@ -1,0 +1,11 @@
+--- a/chrome/app/resources/BUILD.gn
++++ b/chrome/app/resources/BUILD.gn
+@@ -29,6 +29,6 @@
+       source = "locale_settings_chromiumos.grd"
+     }
+-  } else if (is_posix) {
+-    # All other POSIX systems use the Linux one.
++  } else if (is_posix || is_gtos) {
++    # GTOS uses the same desktop font preferences.
+     source = "locale_settings_linux.grd"
+   }

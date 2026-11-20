@@ -14,6 +14,7 @@ candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
 INPUTS = {
+    'chrome/app/resources/BUILD.gn': '6bd6ac5c252133784b4a6f207b766dae1ca058024c6a201f4cc95cc8affbe359',
     'components/services/storage/public/cpp/filesystem/filesystem_impl.cc': 'ca76030394b7f8d26697c5c709d97abe462b22e459a123b300f08bfac8ec2374',
     'components/services/storage/public/cpp/filesystem/filesystem_proxy.cc': 'fa0af3b31502c198b4b0659d140574162cd5af4ca058c1566d1c12d0251b10f0',
     'ui/compositor/BUILD.gn': 'a5a5f7c08e8d4be004c1d501edb3203daddb12028a1317cceb769e5797b9def1',
