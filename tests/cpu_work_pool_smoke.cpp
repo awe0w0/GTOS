@@ -6,7 +6,7 @@ using namespace gtos;
 using namespace gtos::hardwarecommunication;
 extern "C" uint8_t kernel_start,kernel_end,kernel_readonly_start,kernel_readonly_end;
 extern "C" void WorkSmokeTimerEntry(),WorkSmokeUnexpectedEntry();
-extern "C" uint8_t WorkSmokeUserStart[],WorkSmokeUserEnd[];
+extern "C" uint8_t WorkSmokeUserStart[],WorkSmokeUserEnd[],WorkSmokeUserFault[];
 extern "C" { volatile uint32_t workSmokeTicks=0; }
 extern "C" bool GtosWorkInjectNullFault(uint32_t apicId);
 extern "C" bool GtosWorkHoldForTest(uint32_t apicId);
@@ -39,9 +39,10 @@ namespace {
         return result;
     }
 
-    void VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
-                             memory::PhysicalMemoryManager& frames,uint32_t ready,bool useFp) {
-        if (!ready) return;
+    uint32_t VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
+                                 memory::PhysicalMemoryManager& frames,uint32_t ready,bool useFp) {
+        if (!ready) return 0;
+        uint32_t completedJobs=0;
         const uint32_t count=ready>=2?2:1;
         const uint32_t base=memory::ProcessAddressSpace::UserBase;
         const uint32_t before=frames.getStatistics().freeFrames;
@@ -99,7 +100,8 @@ namespace {
                 asm volatile("pause");
             }
             Require(result.apicId==apics[index] && result.directory==directory && result.codeSelector==0x23
-                && result.stack==stacks[index] && result.value==0x43504c33,
+                && result.stack==stacks[index] && result.value==0x43504c33
+                && result.trapVector==0x80 && !result.trapError && !result.faultAddress,
                 "actual AP CPL3, CR3, distinct user stack and preserved segment state");
             const uint32_t transitions=useFp?(index?1:2):0;
             Require(result.fpSaves==transitions && result.fpRestores==transitions
@@ -115,6 +117,33 @@ namespace {
         }
         Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
                 "interrupted AP resumed without restarting its entry point");
+        if (ready>=3) {
+            CpuWorkerSnapshot worker;
+            Require(pool.GetWorker(2,worker),"identify AP for the user fault");
+            const uint32_t pc=base+((uint32_t)WorkSmokeUserFault-(uint32_t)WorkSmokeUserStart);
+            const uint32_t faultStart=workSmokeTicks;
+            Require(GtosWorkStartUserProbe(worker.apicId,space,pc,stacks[0],useFp),
+                    "start the real CPL3 fault on a separate AP");
+            CpuWorkUserObservation fault;
+            while (!GtosWorkReadUserProbe(worker.apicId,fault)) {
+                Require(workSmokeTicks-faultStart<200,"CPL3 fault returned to the AP worker");
+                asm volatile("pause");
+            }
+            Require(fault.apicId==worker.apicId && fault.directory==directory
+                && fault.codeSelector==0x23 && fault.trapVector==6 && !fault.trapError
+                && !fault.faultAddress && fault.instruction==pc && fault.stack==stacks[0],
+                "AP returned the faulting user PC and released the address space");
+            WorkRequest job(WorkIntegerHash,16,31);
+            CpuWorkTicket ticket;
+            Require(pool.Submit(worker.apicId,job,ticket)==CpuWorkAccepted,
+                    "the AP still accepts kernel work after a user fault");
+            WorkResult result;
+            WaitCollect(pool,ticket,result);
+            Require(result.executingApicId==worker.apicId && result.value==Reference(job),
+                    "the same AP completed kernel work after the user fault");
+            ++completedJobs;
+            Print("AP USER FAULT RETURN PASS\n");
+        }
         Require(ProtectFromProcess(space,base+4096),"allow leaf protection change after AP CR3 returns");
         Require(space.Destroy() && frames.getStatistics().freeFrames==before,"AP probe reclaimed after both CR3 returns");
         Value("USER PROBE BARRIER ",arrived);
@@ -122,6 +151,7 @@ namespace {
         Print("AP USER INTERRUPT RESUME PASS\n");
         if (useFp) Print("AP USER FP CONTEXT PASS\n");
         Print("AP USER EXECUTION PASS\n");
+        return completedJobs;
     }
 }
 void printf(char* text){Print(text);}
@@ -164,7 +194,7 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     Require(started&&report.readyWorkers+1==cpu.DetectedLogicalProcessors(),"every AP worker ready after paging retry");
     Require(!report.configuredWorkers||(paging.getStatistics().sealedForSharing&&!paging.abandon()),"shared page tables sealed before BSP PG");
     Require(paging.enable(),"BSP shared paging activation");StartTimer();
-    VerifyUserExecution(pool,paging,frames,report.readyWorkers,pae);
+    uint32_t completions=VerifyUserExecution(pool,paging,frames,report.readyWorkers,pae);
     uint32_t beginTicks=workSmokeTicks;
     static CpuWorkTicket tickets[256][16];
     static uint32_t identities[256];
@@ -192,7 +222,6 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
         for(uint32_t job=0;job<16;++job){WorkRequest request(job&1?WorkModularSum:WorkIntegerHash,65536,worker*100+job);Require(pool.Submit(snapshot.apicId,request,tickets[worker][job])==CpuWorkAccepted,"submit bounded job");}
         CpuWorkTicket full;Require(pool.Submit(snapshot.apicId,WorkRequest(WorkIntegerHash,1,1),full)==CpuWorkFull&&!full.ticket.IsValid(),"completed but uncollected slots retain capacity");
     }
-    uint32_t completions=0;
     for(uint32_t worker=0;worker<report.readyWorkers;++worker){
         for(int job=15;job>=0;--job){WorkResult result;WaitCollect(pool,tickets[worker][job],result);WorkRequest request(job&1?WorkModularSum:WorkIntegerHash,65536,worker*100+job);Require(result.executingApicId==identities[worker]&&result.value==Reference(request),"actual AP identity and independent result");Require(pool.Collect(tickets[worker][job],result)==CpuWorkTicketInvalid,"stale ticket rejected");++completions;}
     }

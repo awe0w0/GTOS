@@ -1,8 +1,8 @@
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <gdt.h>
+#include <multitasking.h>
 #ifdef GTOS_CPU_WORK_POOL_TEST
 #include <memory/process_address_space.h>
-#include <multitasking.h>
 #include <process/native_fp.h>
 #endif
 
@@ -32,13 +32,14 @@ extern "C" {
                                      process::NativeFpTransition*);
     void gtos_work_user_probe_interrupt();
     void gtos_work_user_probe_preempt_interrupt();
+    uint32_t gtos_work_user_probe_return(const CPUState* frame);
+    uint32_t gtos_work_user_probe_preempt(const CPUState* frame);
 #endif
 }
 namespace {
     const uint32_t Cr4Pae = 1U << 5;
     struct Gate { uint16_t low, selector; uint8_t reserved, access; uint16_t high; } __attribute__((packed));
     struct Idtr { uint16_t limit; uint32_t base; } __attribute__((packed));
-    struct InterruptFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,vector,error,eip,cs,eflags; };
 #ifdef GTOS_CPU_WORK_POOL_TEST
     enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning,
                           UserProbePaused, UserProbeResumeRequested, UserProbeComplete };
@@ -78,6 +79,9 @@ namespace {
         Idtr idtr;
         Gate idt[256];
     } __attribute__((aligned(64)));
+#ifdef GTOS_CPU_WORK_POOL_TEST
+    bool MatchesUserFrame(const Worker& worker,const CPUState* frame);
+#endif
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
     uint32_t Flags() { return gtos_host_flags; }
     uint32_t Cr0() { return gtos_host_cr0; }
@@ -257,24 +261,33 @@ namespace {
 #endif
     }
 }
-extern "C" uint32_t gtos_work_ap_interrupt(uint32_t frameAddress) {
-    const InterruptFrame& frame=*(const InterruptFrame*)frameAddress;
+extern "C" uint32_t gtos_work_ap_trap(const CPUState* frame) {
     Worker* worker=CurrentWorker();
-    if(worker&&frame.vector==0xF0){
-        __atomic_fetch_add(&worker->wakes,1U,__ATOMIC_RELAXED);
-        ((volatile uint32_t*)activePool->localApic)[0xB0/4]=0;
-    }else if(worker&&frame.vector==0xFF)__atomic_fetch_add(&worker->spurious,1U,__ATOMIC_RELAXED);
-    return frameAddress;
-}
-extern "C" void gtos_work_ap_fault(uint32_t frameAddress) {
-    const InterruptFrame& frame=*(const InterruptFrame*)frameAddress;
-    Worker* worker=CurrentWorker();
+    if (frame->vector==0xF0) {
+        if (worker) {
+            __atomic_fetch_add(&worker->wakes,1U,__ATOMIC_RELAXED);
+            ((volatile uint32_t*)activePool->localApic)[0xB0/4]=0;
+        }
+        return 0;
+    }
+    if (frame->vector==0xFF) {
+        if (worker) __atomic_fetch_add(&worker->spurious,1U,__ATOMIC_RELAXED);
+        return 0;
+    }
+#ifdef GTOS_CPU_WORK_POOL_TEST
+    if (frame->vector==0xF1) return gtos_work_user_probe_preempt(frame);
+    const uint32_t vector=frame->vector;
+    const bool userFault=vector<0x20 && vector!=2 && vector!=8 && vector!=18;
+    if (worker && (vector==0x80 || userFault)
+        && (frame->cs&3)==3 && MatchesUserFrame(*worker,frame))
+        return gtos_work_user_probe_return(frame);
+#endif
     if (worker) {
         uint32_t address=0;
-        if (frame.vector==14) asm volatile("movl %%cr2,%0" : "=r"(address));
+        if (frame->vector==14) asm volatile("movl %%cr2,%0" : "=r"(address));
         Store(worker->failure,CpuWorkerException);
-        Store(worker->faultVector,frame.vector); Store(worker->faultError,frame.error);
-        Store(worker->faultInstruction,frame.eip); Store(worker->faultAddress,address);
+        Store(worker->faultVector,frame->vector); Store(worker->faultError,frame->error);
+        Store(worker->faultInstruction,frame->eip); Store(worker->faultAddress,address);
         SetState(*worker,CpuWorkerFaulted);
     }
     for(;;)asm volatile("cli; hlt":::"memory");
@@ -730,8 +743,11 @@ namespace {
 extern "C" uint32_t gtos_work_user_probe_return(const CPUState* frame) {
     Worker* worker=CurrentWorker();
     if (!worker || !MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
-    worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,0x80);
-    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->esp,frame->eax,0,0,0};
+    uint32_t address=0;
+    if (frame->vector==14) asm volatile("movl %%cr2,%0" : "=r"(address));
+    worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,frame->vector);
+    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->esp,frame->eax,0,0,0,
+                                 frame->vector,frame->error,frame->eip,address};
     asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
     return worker->userProbeSavedStack;
 }

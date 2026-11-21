@@ -36,113 +36,8 @@ WorkSmokeUnexpectedEntry:
     call WorkSmokeUnexpected
     jmp 1b
 
-# The diagnostic AP enters a sealed native address space, then a CPL3 trap
-# restores its parked ring-0 continuation on a separate supervisor stack.
-.macro SaveNativeFrame vector
-    pushl $0
-    pushl $\vector
-    pushl %ebp
-    pushl %edi
-    pushl %esi
-    pushl %edx
-    pushl %ecx
-    pushl %ebx
-    pushl %eax
-    xorl %eax,%eax
-    movw %ds,%ax
-    pushl %eax
-    movw %es,%ax
-    pushl %eax
-    movw %fs,%ax
-    pushl %eax
-    movw %gs,%ax
-    pushl %eax
-    movw $0x18,%ax
-    movw %ax,%ds
-    movw %ax,%es
-    movw %ax,%fs
-    movw %ax,%gs
-    cld
-.endm
-
-.macro RestoreNativeFrame
-    popl %gs
-    popl %fs
-    popl %es
-    popl %ds
-    popl %eax
-    popl %ebx
-    popl %ecx
-    popl %edx
-    popl %esi
-    popl %edi
-    popl %ebp
-    addl $8,%esp
-    iret
-.endm
-
-# Enter or resume using the same CPUState layout as the BSP.
-.global gtos_work_user_probe_resume
-.extern native_fp_restore_asm
-gtos_work_user_probe_resume:
-    pushl %ebp
-    pushl %ebx
-    pushl %esi
-    pushl %edi
-    movl 20(%esp),%eax
-    movl %esp,(%eax)
-    movl 32(%esp),%eax
-    testl %eax,%eax
-    jz .Lprobe_resume_integer
-    pushl %eax
-    call native_fp_restore_asm
-    addl $4,%esp
-.Lprobe_resume_integer:
-    movl 24(%esp),%eax
-    movl %eax,%cr3
-    movl 28(%esp),%esi
-    subl $72,%esp
-    movl %esp,%edi
-    movl $18,%ecx
-    cld
-    rep movsl
-    RestoreNativeFrame
-
-.global gtos_work_user_probe_interrupt
-.extern gtos_work_user_probe_return
-gtos_work_user_probe_interrupt:
-    SaveNativeFrame 0x80
-    movl %esp,%eax
-    andl $-16,%esp
-    subl $12,%esp
-    pushl %eax
-    call gtos_work_user_probe_return
-    jmp .Lprobe_leave_user
-
-.global gtos_work_user_probe_preempt_interrupt
-.extern gtos_work_user_probe_preempt
-gtos_work_user_probe_preempt_interrupt:
-    SaveNativeFrame 0xf1
-    movl %esp,%ebp
-    andl $-16,%esp
-    subl $12,%esp
-    pushl %ebp
-    call gtos_work_user_probe_preempt
-    testl %eax,%eax
-    jnz .Lprobe_leave_user
-    movl %ebp,%esp
-    RestoreNativeFrame
-
-.Lprobe_leave_user:
-    movl %eax,%esp
-    popl %edi
-    popl %esi
-    popl %ebx
-    popl %ebp
-    ret
-
 .section .rodata
-.global WorkSmokeUserStart,WorkSmokeUserEnd
+.global WorkSmokeUserStart,WorkSmokeUserEnd,WorkSmokeUserFault
 WorkSmokeUserStart:
     pushl $0x43504c33
     popl %edx
@@ -201,6 +96,8 @@ WorkSmokeUserStart:
 4:  xorl %eax,%eax
 5:
     int $0x80
+    ud2
+WorkSmokeUserFault:
     ud2
 WorkSmokeUserEnd:
 .section .bss

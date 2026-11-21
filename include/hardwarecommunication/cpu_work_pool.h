@@ -63,6 +63,7 @@ namespace gtos { namespace hardwarecommunication {
     struct CpuWorkUserObservation {
         uint32_t apicId, directory, codeSelector, stack, value;
         uint32_t fpSaves, fpRestores, fpInvalidated;
+        uint32_t trapVector, trapError, instruction, faultAddress;
     };
     extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, memory::ProcessAddressSpace& space,
                                        uint32_t entry, uint32_t stack, bool enableFp);
