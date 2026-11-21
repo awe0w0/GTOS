@@ -1,9 +1,11 @@
 --- a/v8/tools/gtos_isolate_diagnostic/runtime/condition-variable-core.cc
 +++ b/v8/tools/gtos_isolate_diagnostic/runtime/condition-variable-core.cc
-@@ -1,11 +1,11 @@
+@@ -1,11 +1,13 @@
 -#include <__external_threading>
 +#include <gtos_condition_variable.h>
  #include <errno.h>
++#include <process/clock_abi.h>
++#include <process/event_abi.h>
  #include <stdint.h>
  #include <time.h>
  
@@ -14,16 +16,89 @@
  // to that address space; notification selects one or all registered waiters.
  // Real scheduler yields and clock deadlines preserve mutex ownership on return.
  namespace {
-@@ -23,7 +23,7 @@ struct WaitRecord {
+@@ -19,12 +21,73 @@ _LIBCPP_BEGIN_NAMESPACE_STD
+ 
+ namespace {
+ struct WaitRecord {
+-  __libcpp_condvar_t* condition;
++  uintptr_t condition_address;
    uint32_t owner;
++  unsigned wake_event;
    bool notified;
  };
 -WaitRecord records[4];
 +WaitRecord records[GTOS_CONTENT_THREAD_SLOT_LIMIT];
  uint32_t condition_lock;
++template <class Request>
++int EventCall(unsigned operation, const Request& request) {
++  asm volatile("int $0x80" : "+a"(operation)
++               : "b"(&request), "c"(sizeof(request)) : "memory", "cc");
++  return static_cast<int>(operation);
++}
++
++void ControlEvent(unsigned operation, unsigned handle) {
++  const GtosEventControlRequest request{GTOS_EVENT_ABI_VERSION, handle};
++  if (EventCall(operation, request) != 0)
++    v8::base::gtos::UnsupportedService();
++}
++
++class EventParking {
++ public:
++  explicit EventParking(bool can_wait) {
++    if (!can_wait) return;
++    const GtosEventCreateRequest create{GTOS_EVENT_ABI_VERSION, 0,
++                                        reinterpret_cast<unsigned>(&handle_)};
++    const int result = EventCall(GTOS_SYS_EVENT_CREATE, create);
++    if (result != 0 && result != GTOS_EVENT_ERR_UNAVAILABLE &&
++        result != GTOS_EVENT_ERR_LIMIT && result != GTOS_EVENT_ERR_OVERFLOW)
++      v8::base::gtos::UnsupportedService();
++  }
++
++  ~EventParking() {
++    if (handle_) ControlEvent(GTOS_SYS_EVENT_CLOSE, handle_);
++  }
++
++  EventParking(const EventParking&) = delete;
++  EventParking& operator=(const EventParking&) = delete;
++  unsigned handle() const { return handle_; }
++
++  void Wait(unsigned ticks) const {
++    if (!handle_) {
++      v8::base::gtos::Yield();
++      return;
++    }
++    const GtosEventWaitRequest request{GTOS_EVENT_ABI_VERSION,
++        reinterpret_cast<unsigned>(&handle_), 1, ticks};
++    const int status = EventCall(GTOS_SYS_EVENT_WAIT, request);
++    if (status != 0 && status != GTOS_EVENT_ERR_TIMEOUT)
++      v8::base::gtos::UnsupportedService();
++  }
++
++ private:
++  unsigned handle_ = 0;
++};
++
++unsigned RemainingTicks(const timespec& now, const timespec& until) {
++  constexpr uint64_t kNanos = 1000000000ULL;
++  constexpr uint64_t kDenominator = kNanos * GTOS_CLOCK_PIT_DIVISOR;
++  const uint64_t seconds = static_cast<uint64_t>(until.tv_sec) -
++                           static_cast<uint64_t>(now.tv_sec);
++  const uint64_t nanos = seconds >= 2 ? kNanos :
++      static_cast<uint64_t>(static_cast<int64_t>(seconds * kNanos) +
++                            until.tv_nsec - now.tv_nsec);
++  return static_cast<unsigned>((nanos * GTOS_CLOCK_PIT_INPUT_HZ +
++                                kDenominator - 1) / kDenominator);
++}
  class ConditionGuard {
   public:
-@@ -51,7 +51,7 @@ uint32_t Registered(__libcpp_condvar_t* condition) {
+   ConditionGuard() {
+@@ -46,12 +109,12 @@ bool ValidCondition(__libcpp_condvar_t* condition, uint32_t limit) {
+ 
+ uint32_t Registered(__libcpp_condvar_t* condition) {
+   uint32_t count = 0;
+-  for (const auto& record : records) if (record.condition == condition) ++count;
++  for (const auto& record : records) if (record.condition_address == reinterpret_cast<uintptr_t>(condition)) ++count;
+   return count;
  }
  
  int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
@@ -32,7 +107,34 @@
    if (condition == nullptr || mutex == nullptr) return EINVAL;
    const auto info = v8::base::gtos::CurrentProcessInfo();
    if (!ValidCondition(condition, info.maximum_parallel_threads)) return EINVAL;
-@@ -88,7 +88,7 @@ int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
+@@ -63,6 +126,7 @@ int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
+   }
+   // Snapshot the caller's deadline before releasing its mutex.
+   const timespec until = deadline != nullptr ? *deadline : timespec{};
++  const EventParking parking(info.maximum_parallel_threads > 1);
+   WaitRecord* waiting = nullptr;
+   {
+     ConditionGuard guard;
+@@ -71,11 +135,12 @@ int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
+     if (count >= info.maximum_parallel_threads || Registered(condition) != count) return EBUSY;
+     for (auto& record : records) {
+       if (record.owner == info.thread_id) return EDEADLK;
+-      if (record.condition == nullptr && waiting == nullptr) waiting = &record;
++      if (!record.condition_address && waiting == nullptr) waiting = &record;
+     }
+     if (waiting == nullptr) return EBUSY;
+-    waiting->condition = condition;
++    waiting->condition_address = reinterpret_cast<uintptr_t>(condition);
+     waiting->owner = info.thread_id;
++    waiting->wake_event = parking.handle();
+     __atomic_store_n(&waiting->notified, false, __ATOMIC_RELAXED);
+     __atomic_store_n(&condition->waiters, count + 1, __ATOMIC_RELAXED);
+   }
+@@ -85,10 +150,11 @@ int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
+   int result = 0;
+   for (;;) {
+     if (__atomic_load_n(&waiting->notified, __ATOMIC_ACQUIRE)) break;
++    unsigned ticks = GTOS_EVENT_TIMEOUT_LIMIT;
      if (deadline != nullptr) {
        timespec now = {};
        const int saved_errno = errno;
@@ -41,7 +143,44 @@
        const int error = errno;
        errno = saved_errno;
        if (status != 0) {
-@@ -155,6 +155,13 @@ int __libcpp_condvar_timedwait(__libcpp_condvar_t* condition,
+@@ -99,17 +165,20 @@ int Wait(__libcpp_condvar_t* condition, __libcpp_mutex_t* mutex,
+         result = ETIMEDOUT;
+         break;
+       }
++      ticks = RemainingTicks(now, until);
+     }
+-    v8::base::gtos::Yield();
++    parking.Wait(ticks);
+   }
+   {
+     ConditionGuard guard;
+     const uint32_t count = __atomic_load_n(&condition->waiters, __ATOMIC_RELAXED);
+-    if (waiting->condition != condition || waiting->owner != info.thread_id ||
++    if (waiting->condition_address != reinterpret_cast<uintptr_t>(condition) ||
++        waiting->owner != info.thread_id ||
+         count == 0 || count > info.maximum_parallel_threads)
+       v8::base::gtos::UnsupportedService();
+-    waiting->condition = nullptr;
++    waiting->condition_address = 0;
+     waiting->owner = 0;
++    waiting->wake_event = 0;
+     __atomic_store_n(&condition->waiters, count - 1, __ATOMIC_RELAXED);
+   }
+   if (__libcpp_mutex_lock(mutex) != 0) {
+@@ -126,8 +195,11 @@ int Notify(__libcpp_condvar_t* condition, bool all) {
+   if (Registered(condition) != __atomic_load_n(&condition->waiters, __ATOMIC_RELAXED)) return EINVAL;
+   __atomic_fetch_add(&condition->sequence, 1U, __ATOMIC_RELAXED);
+   for (auto& record : records) {
+-    if (record.condition == condition && !__atomic_load_n(&record.notified, __ATOMIC_RELAXED)) {
++    if (record.condition_address == reinterpret_cast<uintptr_t>(condition) &&
++        !__atomic_load_n(&record.notified, __ATOMIC_RELAXED)) {
+       __atomic_store_n(&record.notified, true, __ATOMIC_RELEASE);
++      // The record owns the event until removal under this guard.
++      if (record.wake_event) ControlEvent(GTOS_SYS_EVENT_SET, record.wake_event);
+       if (!all) break;
+     }
+   }
+@@ -155,6 +227,13 @@ int __libcpp_condvar_timedwait(__libcpp_condvar_t* condition,
    return Wait(condition, mutex, deadline);
  }
  
