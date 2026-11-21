@@ -142,6 +142,8 @@ namespace gtos { namespace memory {
         bool SharesFrame(const Page& page) const;
         bool RegionRange(uint32_t handle, uint32_t offset, uint32_t bytes, uint32_t& base) const;
         uint32_t ConflictEnd(uint32_t base, uint32_t bytes, bool unreservedDynamicPages) const;
+        bool ReserveChecked(uint32_t bytes, uint32_t alignment, uint32_t hint,
+                            uint32_t& outBase, uint32_t& outHandle, bool unreservedDynamicPages);
         bool AllocateFrame(uint32_t& address);
         bool AllocateDataFrame(uint32_t& number);
         bool ValidDataFrame(uint32_t number) const;

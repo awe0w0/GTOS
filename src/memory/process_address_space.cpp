@@ -791,6 +791,10 @@ bool ProcessAddressSpace::Reserve(uint32_t bytes, uint32_t alignment, uint32_t h
     InterruptGuard guard;
     bool unreservedDynamicPages = false;
     if (!RuntimeMutable(&unreservedDynamicPages)) return false;
+    return ReserveChecked(bytes, alignment, hint, outBase, outHandle, unreservedDynamicPages);
+}
+bool ProcessAddressSpace::ReserveChecked(uint32_t bytes, uint32_t alignment, uint32_t hint,
+                                         uint32_t& outBase, uint32_t& outHandle, bool unreservedDynamicPages) {
     if (!bytes || (bytes & 4095) || bytes > dynamicLimit - DynamicBase
         || alignment < 4096 || (alignment & (alignment - 1))) return Fail(ProcessMemoryBadRange);
     if (hint && ((hint & (alignment - 1)) || hint < DynamicBase || hint >= dynamicLimit
@@ -821,7 +825,8 @@ bool ProcessAddressSpace::Reserve(uint32_t bytes, uint32_t alignment, uint32_t h
 bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, bool writable,
                                           uint32_t& outBase, uint32_t& outHandle) {
     InterruptGuard guard;
-    if (!RuntimeMutable()) return false;
+    bool unreservedDynamicPages = false;
+    if (!RuntimeMutable(&unreservedDynamicPages)) return false;
     // The largest shared range spans at most three PAE tables.
     if (!firstFrame || !bytes || ((firstFrame | bytes) & 4095) || bytes > (1U << 22))
         return Fail(ProcessMemoryBadRange);
@@ -840,14 +845,16 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     for (uint32_t di = 0; di < DirectoryCount(); ++di)
         if (contains(OwnTable(di)) || contains(DirectoryEntry(di, true) & AddressMask))
             return Fail(ProcessMemoryBadAlias);
-    for (uint32_t i = 0; i < pageCount; ++i)
-        if (!HighFrame(pages[i].frameNumber) && contains(pages[i].frameNumber << 12) && !SharesFrame(pages[i]))
+    for (uint32_t offset = 0; offset < bytes; offset += 4096) {
+        const uint32_t frame = firstFrame + offset;
+        // Layout permits duplicate frame ownership only for shared mappings.
+        const int owned = IndexedLayoutPage(frame >> 12, true);
+        if (!frames->isAllocatedLocked(frame) || (owned >= 0 && !SharesFrame(pages[owned])))
             return Fail(ProcessMemoryBadAlias);
-    for (uint32_t offset = 0; offset < bytes; offset += 4096)
-        if (!frames->isAllocatedLocked(firstFrame + offset)) return Fail(ProcessMemoryBadAlias);
+    }
 
     uint32_t base, handle;
-    if (!Reserve(bytes, 4096, 0, base, handle)) return false;
+    if (!ReserveChecked(bytes, 4096, 0, base, handle, unreservedDynamicPages)) return false;
     Region& region = regions[FindRegion(handle)];
     PendingTable* pendingTables = PendingTables();
     const uint32_t lastTable = kernel->directoryIndex(base + bytes - 1);
