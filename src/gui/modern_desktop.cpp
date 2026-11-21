@@ -308,7 +308,7 @@ void ModernDesktop::SyncNativeWindows() {
         const uint32_t previousGeneration = windowViews[slot].frameGeneration;
         const uint32_t previousLifecycle = windowViews[slot].lifecycle;
         // A stale cached frame is not evidence that the object still exists.
-        if (!windowProvider->CopySlot(slot, view, windowFrames[slot])) {
+        if (!windowProvider->CopySlot(slot, view, windowFrames[slot], &windowViews[slot])) {
             view.handle = 0;
             view.lifecycle = NativeWindowDead;
             view.frameGeneration = 0;
@@ -322,6 +322,7 @@ void ModernDesktop::SyncNativeWindows() {
                 wm.Close((ModernWindowKind)(ModernNative0 + slot));
                 changed = true;
             }
+            windowViews[slot] = view;
             continue;
         }
         windowViews[slot] = view;
@@ -336,8 +337,7 @@ void ModernDesktop::SyncNativeWindows() {
             }
         }
         if (!view.frameGeneration) {
-            // The provider already zeroed the cache for an unpublished object.
-            for (uint32_t i = 0; i < NativeImageMaximumBytes; ++i) windowFrames[slot].rgba[i] = 0;
+            // The provider supplies empty pixels when the object changes.
             windowFrames[slot].generation = 0;
             windowFrames[slot].width = windowFrames[slot].height = 0;
         }

@@ -879,6 +879,12 @@ void ProviderSlots() {
             Check(out.generation == 0 && out.width == 0 && out.height == 0,
                   "empty snapshot zeroed");
             Check(out.rgba[0] == 0, "empty snapshot pixels zeroed");
+            const gui::NativeWindowView retained = view;
+            out.rgba[0] = 0xA7;
+            Check(bank.CopySlot(index, view, out, &retained) && out.rgba[0] == 0xA7,
+                  "unchanged empty slot does not write pixel storage");
+            Check(bank.CopySlot(index, view, out) && out.rgba[0] == 0,
+                  "an unconditional empty snapshot still clears pixels");
         }
     }
     Check(dead == gtos::gui::NativeWindowMaximum, "all slots empty at this point");
@@ -898,9 +904,30 @@ void ProviderSlots() {
         Check(out.width == 8 && out.height == 2, "unpublished snapshot keeps CREATE size");
         Check(out.rgba[0] == 0, "unpublished snapshot pixels zeroed");
         Check(view.lifecycle == gtos::gui::NativeWindowLive, "unpublished live");
+        const gui::NativeWindowView unpublished = view;
+        FillFrame(81, (unsigned)handle, 8 * 2 * 4, 31);
+        Check(bank.Present(81, Control((unsigned)handle)) == 0, "publish cached provider slot");
+        Check(bank.CopySlot(index, view, out, &unpublished) && view.frameGeneration == 1
+              && out.generation == 1 && out.rgba[0] == 31,
+              "publication replaces retained empty pixels");
+        const gui::NativeWindowView displayed = view;
+        out.rgba[0] = 0xA7;
+        Check(bank.CopySlot(index, view, out, &displayed) && out.rgba[0] == 0xA7,
+              "same handle and generation keep the retained pixels");
+        Check(bank.Close(81, Control((unsigned)handle)) == 0, "retire cached provider slot");
+        const int replacement = bank.Create(82, CreateReq(8, 2));
+        Check(replacement > 0 && replacement != handle, "reopen cached slot with new identity");
+        if (replacement > 0) {
+            FillFrame(82, (unsigned)replacement, 8 * 2 * 4, 47);
+            Check(bank.Present(82, Control((unsigned)replacement)) == 0, "publish replacement");
+            Check(bank.CopySlot(index, view, out, &displayed) && view.handle == (unsigned)replacement
+                  && view.frameGeneration == 1 && out.rgba[0] == 47,
+                  "new handle invalidates a cache even when its generation repeats");
+            bank.Close(82, Control((unsigned)replacement));
+        }
+        break;
     }
     Check(found, "unpublished slot found");
-    bank.Close(81, Control((unsigned)handle));
 }
 
 // The four trusted desktop operations resolve the owner from a non-reusable

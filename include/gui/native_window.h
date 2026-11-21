@@ -25,9 +25,10 @@ struct NativeWindowView {
 class NativeWindowProvider {
 public:
     // False only for an out-of-range index, leaving both outputs untouched.
-    // Every in-range index fully defines `view` and `out`.
+    // Every in-range index updates metadata. A caller retaining the pixels
+    // from a previous snapshot may supply its view to skip unchanged pixels.
     virtual bool CopySlot(unsigned index, NativeWindowView& view,
-                          NativeImageSnapshot& out) const = 0;
+                          NativeImageSnapshot& out, const NativeWindowView* retained = 0) const = 0;
     // A large frame is copied into the caller's backing store by exact identity.
     virtual bool CopyLargeFrame(unsigned, unsigned, unsigned char*, unsigned) const {
         return false;

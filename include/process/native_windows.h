@@ -120,7 +120,7 @@ public:
     // gui::NativeWindowProvider: only an out-of-range index returns false; every
     // in-range index fully defines both outputs, including empty and unpublished.
     virtual bool CopySlot(unsigned index, gui::NativeWindowView& view,
-                          gui::NativeImageSnapshot& out) const;
+                          gui::NativeImageSnapshot& out, const gui::NativeWindowView* retained = 0) const;
     virtual bool CopyLargeFrame(unsigned handle, unsigned generation,
                                 unsigned char* pixels, unsigned bytes) const;
     virtual bool ContainsWindow(unsigned handle) const;

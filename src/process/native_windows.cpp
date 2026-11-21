@@ -501,17 +501,21 @@ NativeWindows::Census NativeWindows::Snapshot() const {
 #endif
 
 bool NativeWindows::CopySlot(unsigned index, gui::NativeWindowView& view,
-                             gui::NativeImageSnapshot& out) const {
+                             gui::NativeImageSnapshot& out, const gui::NativeWindowView* retained) const {
     WindowGuard guard;
     if (index >= GTOS_WINDOW_MAX_OBJECTS) return false;
     const Slot& slot = slots[index];
+    const bool unchanged = retained && retained->handle == slot.handle
+        && retained->frameGeneration == slot.frameGeneration && retained->lifecycle == slot.lifecycle
+        && retained->width == slot.width && retained->height == slot.height
+        && retained->large == slot.large;
     view.handle = slot.handle;
     view.lifecycle = slot.lifecycle;
     view.large = slot.large;
     if (slot.lifecycle == GTOS_WINDOW_DEAD) {
         view.width = view.height = view.frameGeneration = 0;
         out.generation = out.width = out.height = 0;
-        ZeroBytes(out.rgba, gui::NativeImageMaximumBytes);
+        if (!unchanged) ZeroBytes(out.rgba, gui::NativeImageMaximumBytes);
         return true;
     }
     view.width = slot.width;
@@ -519,12 +523,12 @@ bool NativeWindows::CopySlot(unsigned index, gui::NativeWindowView& view,
     view.frameGeneration = slot.frameGeneration;
     if (slot.frameGeneration && !slot.large) {
         out.generation = slot.frameGeneration;
-        CopyBytes(out.rgba, slot.front, GTOS_WINDOW_MAX_BYTES);
+        if (!unchanged) CopyBytes(out.rgba, slot.front, GTOS_WINDOW_MAX_BYTES);
     } else {
         // Unpublished: zero frame, but the CREATE dimensions still describe the
         // window, so the desktop can compute the client rectangle.
         out.generation = 0;
-        ZeroBytes(out.rgba, gui::NativeImageMaximumBytes);
+        if (!unchanged) ZeroBytes(out.rgba, gui::NativeImageMaximumBytes);
     }
     out.width = slot.width;
     out.height = slot.height;
