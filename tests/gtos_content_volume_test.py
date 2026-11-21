@@ -47,12 +47,31 @@ def main():
                 "16", icu_arg, page_arg, f"empty={empty}", profile=("--block-kib=128",))
     assert large.stat().st_size == wide.stat().st_size == valid.stat().st_size
     assert len({before, sha(large), sha(wide)}) == 3
+    nested = test(root, tool, "browser-assets.img", 0,
+                  "CONTENT VOLUME VERIFIED assets=5 first_sector=8 sectors=32768",
+                  "16", icu_arg, f"locales/en-US.pak={page}", f"locales/zh-CN.pak={empty}",
+                  f"resources/browser/index.html={page}", f"{'a' * 250}/{'b' * 251}={empty}")
+    assert nested.stat().st_size == valid.stat().st_size
     test(root, tool, "assets.img", 1, "cannot create fresh image", "16", page_arg)
     assert sha(valid) == before
     assert not test(root, tool, "duplicate.img", 1, "duplicate asset name",
                     "16", page_arg, f"index.html={empty}").exists()
     assert not test(root, tool, "escape.img", 1, "invalid asset name",
                     "16", f"../escape={page}").exists()
+    for label, relative in (("nested-escape", "locales/../escape"),
+                            ("empty-part", "locales//en-US.pak"),
+                            ("absolute", "/locales/en-US.pak"),
+                            ("directory-only", "locales/"),
+                            ("backslash", r"locales\en-US.pak"),
+                            ("long-part", "locales/" + "x" * 256)):
+        assert not test(root, tool, label + ".img", 1, "invalid asset name",
+                        "16", f"{relative}={page}").exists()
+    assert not test(root, tool, "long-path.img", 1, "asset path too long",
+                    "16", f"{'a' * 250}/{'b' * 252}={page}").exists()
+    for index, files in enumerate(((f"locales={page}", f"locales/en-US.pak={empty}"),
+                                   (f"locales/en-US.pak={empty}", f"locales={page}"))):
+        assert not test(root, tool, f"conflict-{index}.img", 1, "asset file conflicts with directory",
+                        "16", *files).exists()
     assert not test(root, tool, "missing.img", 1, "expected a readable regular input",
                     "16", f"missing={root / 'absent'}").exists()
     assert not test(root, tool, "bad-size.img", 1, "invalid volume size",

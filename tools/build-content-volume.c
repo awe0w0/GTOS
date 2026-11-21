@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "lfs.h"
+#include <process/file_abi.h>
 #include <storage/content_volume_layout.h>
 
 #include <errno.h>
@@ -15,11 +16,11 @@ enum {
     SectorSize = 512,
     BlockSize = 4096,
     VolumeOffset = GTOS_CONTENT_VOLUME_FIRST_SECTOR * SectorSize,
-    MaximumAssets = 32
+    MaximumAssets = 256
 };
 
 struct Asset {
-    char name[LFS_NAME_MAX + 1];
+    char path[GTOS_FILE_PATH_LIMIT];
     FILE* source;
 };
 
@@ -61,15 +62,39 @@ static int block_sync(const struct lfs_config* cfg) {
     return fflush(cfg->context) ? LFS_ERR_IO : 0;
 }
 
-static void asset_path(char* path, const struct Asset* asset) {
-    snprintf(path, sizeof(GTOS_CONTENT_ASSET_DIRECTORY "/") + LFS_NAME_MAX,
-             GTOS_CONTENT_ASSET_DIRECTORY "/%.*s",
-             LFS_NAME_MAX, asset->name);
+static int valid_asset_name(const char* name) {
+    if (strchr(name, '\\')) return 0;
+    for (const char* component = name; ; ) {
+        const char* slash = strchr(component, '/');
+        const size_t bytes = slash ? (size_t)(slash - component) : strlen(component);
+        if (!bytes || bytes > LFS_NAME_MAX ||
+            (bytes == 1 && component[0] == '.') ||
+            (bytes == 2 && component[0] == '.' && component[1] == '.')) return 0;
+        if (!slash) return 1;
+        component = slash + 1;
+    }
+}
+
+static int below_asset(const char* path, const char* ancestor) {
+    const size_t length = strlen(ancestor);
+    return !strncmp(path, ancestor, length) && path[length] == '/';
+}
+
+static void create_asset_parents(lfs_t* store, const char* path) {
+    char parent[GTOS_FILE_PATH_LIMIT];
+    strcpy(parent, path);
+    for (char* slash = strchr(parent + sizeof(GTOS_CONTENT_ASSET_DIRECTORY "/") - 1, '/');
+         slash; slash = strchr(slash + 1, '/')) {
+        *slash = '\0';
+        const int status = lfs_mkdir(store, parent);
+        require(status == 0 || status == LFS_ERR_EXIST, "cannot create asset directory", parent);
+        *slash = '/';
+    }
 }
 
 static void copy_asset(lfs_t* store, const struct Asset* asset) {
-    char path[sizeof(GTOS_CONTENT_ASSET_DIRECTORY "/") + LFS_NAME_MAX];
-    asset_path(path, asset);
+    const char* path = asset->path;
+    create_asset_parents(store, path);
     lfs_file_t file;
     require(lfs_file_open(store, &file, path,
                           LFS_O_WRONLY | LFS_O_CREAT | LFS_O_EXCL) == 0,
@@ -85,8 +110,7 @@ static void copy_asset(lfs_t* store, const struct Asset* asset) {
 }
 
 static void verify_asset(lfs_t* store, const struct Asset* asset) {
-    char path[sizeof(GTOS_CONTENT_ASSET_DIRECTORY "/") + LFS_NAME_MAX];
-    asset_path(path, asset);
+    const char* path = asset->path;
     lfs_file_t file;
     require(lfs_file_open(store, &file, path, LFS_O_RDONLY) == 0,
             "cannot reopen asset", path);
@@ -114,7 +138,7 @@ int main(int argc, char** argv) {
     const int first = block_size != BlockSize ? 2 : 1;
     const int count = argc - first - 2;
     if (count < 1 || count > MaximumAssets) {
-        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] NEW_IMAGE VOLUME_MIB NAME=INPUT ...\n", argv[0]);
+        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] NEW_IMAGE VOLUME_MIB RELATIVE_PATH=INPUT ...\n", argv[0]);
         return 2;
     }
     const char* path = argv[first];
@@ -125,18 +149,25 @@ int main(int argc, char** argv) {
     require(!errno && end != size_arg && !*end && mib && mib <= 1024,
             "invalid volume size in MiB", size_arg);
     struct Asset assets[MaximumAssets];
+    const char prefix[] = GTOS_CONTENT_ASSET_DIRECTORY "/";
+    const size_t prefix_bytes = sizeof(prefix) - 1;
     for (int i = 0; i < count; ++i) {
         const char* spec = argv[first + 2 + i];
         const char* equal = strchr(spec, '=');
-        require(equal && equal != spec && equal[1] && equal - spec <= LFS_NAME_MAX,
+        require(equal && equal != spec && equal[1],
                 "expected NAME=INPUT", spec);
-        memcpy(assets[i].name, spec, (size_t)(equal - spec));
-        assets[i].name[equal - spec] = '\0';
-        const char* name = assets[i].name;
-        require(!strpbrk(name, "/\\") && strcmp(name, ".") && strcmp(name, ".."),
-                "invalid asset name", name);
-        for (int j = 0; j < i; ++j)
-            require(strcmp(name, assets[j].name), "duplicate asset name", name);
+        const size_t name_bytes = (size_t)(equal - spec);
+        require(name_bytes < GTOS_FILE_PATH_LIMIT - prefix_bytes, "asset path too long", spec);
+        char* name = assets[i].path + prefix_bytes;
+        memcpy(assets[i].path, prefix, prefix_bytes);
+        memcpy(name, spec, name_bytes);
+        name[name_bytes] = '\0';
+        require(valid_asset_name(name), "invalid asset name", name);
+        for (int j = 0; j < i; ++j) {
+            require(strcmp(assets[i].path, assets[j].path), "duplicate asset name", name);
+            require(!below_asset(assets[i].path, assets[j].path) &&
+                    !below_asset(assets[j].path, assets[i].path), "asset file conflicts with directory", name);
+        }
         assets[i].source = fopen(equal + 1, "rb");
         struct stat info;
         require(assets[i].source && !fstat(fileno(assets[i].source), &info) &&
