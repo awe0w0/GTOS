@@ -120,15 +120,15 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
         loopback.AttachEvents(events) && runtime.AttachEvents(events) &&
         loopback.AttachSharedMemory(shared) && runtime.AttachSharedMemory(shared) &&
-        runtime.PrepareStacks(paging, frames), "loopback endpoint");
+        runtime.PrepareStacks(paging, frames, true), "loopback endpoint");
     Require(paging.enable() && paging.sealForSharedProcessors(), "loopback sealed paging");
-    Require(runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2),
+    Require(runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2, true),
         "loopback runtime");
     const uint32_t baseline = frames.getStatistics().freeFrames;
     Task ring0(&gdt, Ring0Task);
     Require(tasks.AddTask(&ring0), "loopback kernel peer");
     const auto* boot = static_cast<const MultibootInfo*>(multiboot);
-    Require((boot->flags & 8) && boot->moduleCount == 8, "eight loopback consumers");
+    Require((boot->flags & 8) && boot->moduleCount == 9, "nine loopback consumers");
     const auto* modules = reinterpret_cast<const MultibootModule*>(boot->modules);
     auto moduleSource = [&](unsigned mode) {
         const auto& module = modules[mode];
@@ -286,6 +286,65 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         queueParentStatus.directory != secondChildStatus.directory && runtime.Reap() == 1 &&
         !events.Statistics().handles && !events.Statistics().objects &&
         frames.getStatistics().freeFrames == baseline, "launch broker returns the actual child and channel");
+
+    // Keep stopped slots occupied during admission so the second waiter uses
+    // the first slot in the upper bitmap word. The fillers never execute.
+    constexpr uint32_t upperSlot = 32, eventOwner = 91;
+    uint32_t firstWaiter, upperWaiter, firstEvent, upperEvent, controlEvent;
+    {
+        InterruptGuard guard;
+        const int created = events.CreateForOwner(eventOwner, 0, GTOS_EVENT_RIGHT_ALL);
+        Require(created > 0, "create an auto-reset event");
+        controlEvent = static_cast<uint32_t>(created);
+        const auto admitWaiter = [&](uint32_t nextOwner, uint32_t& handle) {
+            const int duplicate = events.DuplicateForOwner(eventOwner, controlEvent, nextOwner, GTOS_EVENT_RIGHT_WAIT);
+            Require(duplicate > 0, "duplicate the same event for a separate owner");
+            handle = static_cast<uint32_t>(duplicate);
+            Require(PairEnvironment(environment, handle, controlEvent), "event waiter environment");
+            const uint32_t id = admit(8, &environment);
+            Require(id == nextOwner, "event assigned to the admitting owner");
+            return id;
+        };
+        firstWaiter = admitWaiter(queue.result.id + 1, firstEvent);
+        for (uint32_t filler = 1; filler < upperSlot; ++filler)
+            Require(runtime.RequestExit(admit(0), 0), "occupy an intermediate slot without a waiter");
+        upperWaiter = admitWaiter(firstWaiter + upperSlot, upperEvent);
+    }
+    NativeRuntime::SlotObservation lowWait = {}, highWait = {};
+    Require(runtime.ObserveSlot(firstWaiter, lowWait) && lowWait.index == 0 &&
+        runtime.ObserveSlot(upperWaiter, highWait) && highWait.index == upperSlot,
+        "actual waiters straddle the index word boundary");
+    WaitReady(runtime, tasks, firstWaiter);
+    WaitReady(runtime, tasks, upperWaiter);
+    WaitTicks(tasks, 2);
+    NativeStatus lowStatus = {}, highStatus = {};
+    Require(runtime.Status(firstWaiter, lowStatus) && lowStatus.statistics.sleeps == 1 &&
+        runtime.Status(upperWaiter, highStatus) && highStatus.statistics.sleeps == 1 &&
+        events.Set(eventOwner, controlEvent) == 0, "both waiters block before the first signal");
+    WaitReady(runtime, tasks, firstWaiter, 4);
+    WaitTicks(tasks, 2);
+    Require(runtime.Status(upperWaiter, highStatus) && highStatus.live && highStatus.statistics.sleeps == 1,
+        "one auto-reset signal cannot wake both waiters");
+    Require(events.Close(firstWaiter, firstEvent) == 0, "close wakes the low-slot waiter");
+    CheckConnectedExit(runtime, tasks, firstWaiter, 8, 1);
+    Require(events.Set(eventOwner, controlEvent) == 0, "second signal reaches the high-slot waiter");
+    WaitReady(runtime, tasks, upperWaiter, 4);
+    WaitTicks(tasks, 2);
+    Require(events.Close(upperWaiter, upperEvent) == 0 && events.Close(eventOwner, controlEvent) == 0,
+        "close wakes the high-slot waiter");
+    CheckConnectedExit(runtime, tasks, upperWaiter, 8, 1);
+    const uint32_t waiters[] = {firstWaiter, upperWaiter};
+    for (const uint32_t id : waiters) {
+        gtos_perfetto_probe::Record proof = {};
+        Require(runtime.ReadMemory(id, gtos_perfetto_probe::RecordAddress, &proof, sizeof(proof)) &&
+            proof.base == 0 && proof.fault_address == static_cast<uint32_t>(GTOS_EVENT_ERR_BAD_HANDLE),
+            "each waiter reads its own signal and close status");
+    }
+    Require(runtime.Reap() == upperSlot + 1 && !events.Statistics().handles &&
+        !events.Statistics().objects && frames.getStatistics().freeFrames == baseline,
+        "event waiters and intermediate slots fully reclaimed");
+    printf((char*)"CONTENT EVENT WAITERS PASS slots=0,32 signal=2 close=2 reaped=33\n");
+
     CheckPairCapacity(loopback);
     printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=61 reaped=3 events=0\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");

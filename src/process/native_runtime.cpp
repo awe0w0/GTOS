@@ -89,7 +89,7 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), sharedMemory(0), contentLaunch{}, stoppedContentChildren(0),
+    tcp(0), events(0), eventWaiters{}, sharedMemory(0), contentLaunch{}, stoppedContentChildren(0),
     clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
@@ -265,7 +265,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.syscallRunTick = 0;
     slot.clockPageBase = 0;
     slot.contentParent = 0;
-    slot.eventWaitCount = 0; slot.eventWaitFrame = 0;
+    ClearEventWait(slot);
     slot.userStackBegin = stackBottom; slot.userStackEnd = UserStackTop;
     return true;
 }
@@ -725,7 +725,7 @@ void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
         Slot& member = slots[i];
         if (!member.occupied || member.process != &process || !member.status.live) continue;
         member.status.live = false; member.status.exitCode = code;
-        member.eventWaitCount = 0; member.eventWaitFrame = 0;
+        ClearEventWait(member);
         scheduler->TerminateTask(&member.task);
     }
     if (wasLive && process.contentParent) {
@@ -856,7 +856,7 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     }
     Zero(&target->status, sizeof(target->status));
     target->process = &process; target->stackHandle = request.stack_handle;
-    target->eventWaitCount = 0; target->eventWaitFrame = 0;
+    ClearEventWait(*target);
     target->userStackBegin = begin; target->userStackEnd = end;
     target->status.id = nextId++; target->status.directory = space.DirectoryAddress();
     target->task.nativeId = target->status.id;
@@ -882,7 +882,7 @@ int NativeRuntime::TryJoin(Slot& caller, const GtosThreadJoinRequest& request) {
         if (!space.CopyToUser(request.result_va, &target.status.exitCode, sizeof(uint32_t)))
             return GTOS_THREAD_ERR_BAD_ADDRESS;
         target.status.reaped = true; target.occupied = false; target.stackHandle = 0;
-        target.eventWaitCount = 0; target.eventWaitFrame = 0;
+        ClearEventWait(target);
         target.process = &target; ++statistics.reaped;
         return 0;
     }
@@ -891,27 +891,34 @@ int NativeRuntime::TryJoin(Slot& caller, const GtosThreadJoinRequest& request) {
 void NativeRuntime::EventNotification(void* context) {
     ((NativeRuntime*)context)->WakeEventWaiters();
 }
+void NativeRuntime::ClearEventWait(Slot& thread) {
+    if (!thread.eventWaitCount) return;
+    const uint32_t index = (uint32_t)(&thread - slots);
+    eventWaiters[index / 32] &= ~(1U << (index % 32));
+    thread.eventWaitCount = 0; thread.eventWaitFrame = 0;
+}
 void NativeRuntime::WakeEventWaiters() {
     InterruptGuard guard;
     if (!enabled || !scheduler || !events) return;
-    for (uint32_t i = 0; i < slotCount; ++i) {
-        Slot& thread = slots[i];
-        if (!thread.occupied || !thread.status.live || !thread.eventWaitCount
-            || !thread.eventWaitFrame || thread.task.State() != TaskSleeping) continue;
-        // A kernel manager can wake a timed-out/parked task and put it into
-        // another sleep before it returns to userspace. That sleep is not
-        // this event transaction and must not consume its signal or frame.
-        if (thread.task.Statistics().sleeps != thread.eventWaitSleepCount) {
-            thread.eventWaitCount = 0; thread.eventWaitFrame = 0; continue;
+    // Ascending slot order preserves selection when several waiters share an
+    // auto-reset event. No slots without a registered wait are read.
+    for (uint32_t word = 0; word < (slotCount + 31) / 32; ++word) {
+        for (uint32_t waiting = eventWaiters[word]; waiting; waiting &= waiting - 1) {
+            Slot& thread = slots[word * 32 + __builtin_ctz(waiting)];
+            // A timer may already have made this thread ready, or a kernel
+            // manager may have put it to sleep for a different transaction.
+            if (!thread.occupied || !thread.status.live || thread.task.State() != TaskSleeping
+                || thread.task.statistics.sleeps != thread.eventWaitSleepCount) {
+                ClearEventWait(thread);
+                continue;
+            }
+            const int32_t result = events->Select(thread.process->status.id,
+                thread.eventWaitHandles, thread.eventWaitCount);
+            if (result == GTOS_EVENT_ERR_PENDING) continue;
+            thread.eventWaitFrame->eax = (uint32_t)result;
+            ClearEventWait(thread);
+            scheduler->WakeTask(&thread.task);
         }
-        const int32_t result = events->Select(thread.process->status.id,
-            thread.eventWaitHandles, thread.eventWaitCount);
-        if (result == GTOS_EVENT_ERR_PENDING) continue;
-        // A timer timeout changes Sleeping to Ready first. Never write a
-        // resumed task's frame, nor retain pointers to its mutable user pages.
-        thread.eventWaitFrame->eax = (uint32_t)result;
-        thread.eventWaitCount = 0; thread.eventWaitFrame = 0;
-        scheduler->WakeTask(&thread.task);
     }
 }
 CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
@@ -949,7 +956,9 @@ CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
     }
     for (uint32_t i = 0; i < request.count; ++i) thread.eventWaitHandles[i] = handles[i];
     thread.eventWaitCount = request.count; thread.eventWaitFrame = cpu;
-    thread.eventWaitSleepCount = thread.task.Statistics().sleeps;
+    thread.eventWaitSleepCount = thread.task.statistics.sleeps;
+    const uint32_t index = (uint32_t)(&thread - slots);
+    eventWaiters[index / 32] |= 1U << (index % 32);
     // State check, sleep publication and rescheduling are one BSP IF0 action.
     // Timeout IRQs return the prewritten TIMEOUT; Set/Close replace it on wake.
     return scheduler->Reschedule(cpu);
@@ -959,7 +968,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     uint32_t directory;
     Slot* thread = Current(&directory);
     if (!thread) return 0;
-    thread->eventWaitCount = 0; thread->eventWaitFrame = 0;
+    ClearEventWait(*thread);
     Slot* slot = thread->process;
     Observe(*thread, *cpu, directory); ++thread->status.systemCalls;
     if (applicationProcessor.count > 1) thread->syscallRunTick = thread->task.statistics.runTicks;
@@ -1650,7 +1659,7 @@ uint32_t NativeRuntime::Reap(bool childrenOnly) {
             Slot& member = slots[j];
             if (!member.occupied || member.process != &process) continue;
             member.occupied = false; member.status.reaped = true; member.stackHandle = 0;
-            member.eventWaitCount = 0; member.eventWaitFrame = 0;
+            ClearEventWait(member);
             member.environment.Clear();
             member.process = &member; ++statistics.reaped; ++reaped;
         }

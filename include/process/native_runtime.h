@@ -114,6 +114,7 @@ namespace gtos { namespace process {
         NativeLoopbackEndpoint* loopback;
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
+        uint32_t eventWaiters[(GTOS_CONTENT_THREAD_SLOT_LIMIT + 31) / 32];
         NativeSharedMemoryEndpoint* sharedMemory;
         struct ChildRecord {
             uint32_t id, references;
@@ -158,6 +159,7 @@ namespace gtos { namespace process {
         int CreateThread(Slot&, const GtosThreadCreateRequest&);
         int TryJoin(Slot&, const GtosThreadJoinRequest&);
         CPUState* WaitForEvents(Slot&, CPUState*);
+        void ClearEventWait(Slot&);
         void WakeEventWaiters();
         static void EventNotification(void*);
         bool StackPinned(const Slot&, uint32_t handle) const;

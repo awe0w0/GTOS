@@ -452,6 +452,17 @@ int RunQueuedChild() {
     return 0;
 }
 
+int RunEventWaiter() {
+    unsigned handle = 0, control = 0;
+    if (!Check(ReadPair(handle, control))) return 60;
+    native_memory_record.stage = 1;
+    native_memory_record.base = static_cast<unsigned>(WaitEvent(handle, 160));
+    native_memory_record.stage = 4;
+    native_memory_record.fault_address = static_cast<unsigned>(WaitEvent(handle, 160));
+    native_memory_record.stage = 2;
+    return 0;
+}
+
 }
 
 extern "C" int NativeEntry() {
@@ -459,5 +470,7 @@ extern "C" int NativeEntry() {
     if (GTOS_LOOPBACK_GUEST_MODE == 1) return Connect();
     if (GTOS_LOOPBACK_GUEST_MODE < 4) return RunPair(GTOS_LOOPBACK_GUEST_MODE == 2);
     if (GTOS_LOOPBACK_GUEST_MODE < 6) return RunConnected(GTOS_LOOPBACK_GUEST_MODE == 5);
-    return GTOS_LOOPBACK_GUEST_MODE == 6 ? RunQueuedParent() : RunQueuedChild();
+    if (GTOS_LOOPBACK_GUEST_MODE == 6) return RunQueuedParent();
+    if (GTOS_LOOPBACK_GUEST_MODE == 7) return RunQueuedChild();
+    return RunEventWaiter();
 }
