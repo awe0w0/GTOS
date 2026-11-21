@@ -1267,14 +1267,17 @@ struct ContentBootFile {
     }
 };
 }
-static bool StartContentShell(TaskManager &tasks, GlobalDescriptorTable &gdt,
-                              InterruptsManager& interrupts, const CpuInfo& cpu,
-                              const memory::MultibootInfo *boot) {
+static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &gdt,
+                                     InterruptsManager& interrupts, const CpuInfo& cpu,
+                                     const memory::MultibootInfo *boot, bool chromium) {
     const bool httpFixture = BootOption(boot, "content-http-fixture");
     const bool tcpFixture = BootOption(boot, "content-tcp-fixture");
     const bool webProxy = BootOption(boot, "content-web-proxy");
     const bool useTcp = tcpFixture || webProxy;
     const bool fileImage = BootOption(boot, "content-image-file");
+    if (chromium && (!fileImage || !BootOption(boot, "content-profile-write") ||
+                     !BootOption(boot, "content-threads") || httpFixture || tcpFixture))
+        return false;
     const uint32_t count = fileImage ? (httpFixture ? 1U : 0U) : (httpFixture ? 2U : 1U);
     const uint32_t moduleCount = boot->flags & (1u << 3) ? boot->moduleCount : 0;
     if (moduleCount != count || (count && !boot->modules) ||
@@ -1305,6 +1308,19 @@ static bool StartContentShell(TaskManager &tasks, GlobalDescriptorTable &gdt,
         "GTOS_CONTENT_ARG_07=--proxy-server=http://10.0.2.100:8080\0"
         "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
 #undef GTOS_CONTENT_LAUNCH_PARAMETERS
+#define GTOS_CHROMIUM_LAUNCH_PARAMETERS(argc) \
+    "GTOS_CONTENT_ASSET_DIR=" GTOS_CONTENT_ASSET_DIRECTORY "\0" \
+    "GTOS_CONTENT_ARG_COUNT=" #argc "\0" \
+    "GTOS_CONTENT_ARG_01=--ozone-platform=gtos\0" \
+    "GTOS_CONTENT_ARG_02=--disable-gpu\0" \
+    "GTOS_CONTENT_ARG_03=--js-flags=--jitless\0" \
+    "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CONTENT_ASSET_DIRECTORY "/chromium-profile\0"
+    static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(5)
+        "GTOS_CONTENT_ARG_05=about:blank\0";
+    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
+        "GTOS_CONTENT_ARG_05=--proxy-server=http://10.0.2.100:8080\0"
+        "GTOS_CONTENT_ARG_06=about:blank\0";
+#undef GTOS_CHROMIUM_LAUNCH_PARAMETERS
     const uint32_t runtimePages = 64 * 1024;
     const uint32_t stackPages = 128;
     const uint32_t capacity = fileImage ? memory::ProcessAddressSpace::MaximumContentFileCapacityPages
@@ -1312,10 +1328,11 @@ static bool StartContentShell(TaskManager &tasks, GlobalDescriptorTable &gdt,
     const process::NativeElfLaunchProfile profile{
         capacity - runtimePages - stackPages, stackPages, runtimePages};
     process::NativeEnvironment environment;
-    const char* launchArguments = webProxy ? proxyLaunch
-                                : tcpFixture ? tcpLaunch : httpFixture ? httpLaunch : launch;
-    const size_t launchBytes = webProxy ? sizeof(proxyLaunch)
-                             : tcpFixture ? sizeof(tcpLaunch) : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
+    const char* launchArguments = chromium ? (webProxy ? chromiumProxyLaunch : chromiumLaunch)
+        : webProxy ? proxyLaunch : tcpFixture ? tcpLaunch : httpFixture ? httpLaunch : launch;
+    const size_t launchBytes = chromium ? (webProxy ? sizeof(chromiumProxyLaunch) : sizeof(chromiumLaunch))
+        : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
+        : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (!environment.Assign(launchArguments, launchBytes - 1) ||
         ((httpFixture || useTcp || BootOption(boot, "content-loopback")) && !nativeRuntime.AttachLoopback(nativeLoopback)) ||
         (useTcp && !StartContentTcp(tasks, interrupts, cpu)) ||
@@ -1329,9 +1346,13 @@ static bool StartContentShell(TaskManager &tasks, GlobalDescriptorTable &gdt,
     if (fileImage) {
         if (!contentVolume) return false;
         const uint32_t handles = contentVolume->OpenCount();
-        const int32_t handle = contentVolume->Open(ContentBootFile::Owner,
-            GTOS_CONTENT_ASSET_DIRECTORY "/content_shell.elf", storage::FileStore::Read);
-        if (handle <= 0) return false;
+        const char* executable = chromium ? GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf"
+                                          : GTOS_CONTENT_ASSET_DIRECTORY "/content_shell.elf";
+        const int32_t handle = contentVolume->Open(ContentBootFile::Owner, executable, storage::FileStore::Read);
+        if (handle <= 0) {
+            if (chromium) LogValue("CHROMIUM BROWSER IMAGE OPEN ERROR ", (uint32_t)handle);
+            return false;
+        }
         ContentBootFile source{*contentVolume, (uint32_t)handle, 0};
         const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
         const bool admitted = nativeRuntime.CreateContentElfFile(ContentBootFile::Read,
@@ -1352,11 +1373,11 @@ static bool StartContentShell(TaskManager &tasks, GlobalDescriptorTable &gdt,
         contentShellId = 0;
         return false;
     }
-    LogValue("CONTENT SHELL ADMITTED ", contentShellId);
+    LogValue(chromium ? "CHROMIUM BROWSER ADMITTED " : "CONTENT SHELL ADMITTED ", contentShellId);
     return true;
 }
 
-static void ServiceContentShell() {
+static void ServiceContentApplication(bool chromium) {
     if (!contentShellId)
         return;
     process::NativeStatus status;
@@ -1364,7 +1385,7 @@ static void ServiceContentShell() {
         return;
     if (!contentShellEntered && status.observedCs == 0x23 && status.observedCr3 == status.directory) {
         contentShellEntered = true;
-        LogValue("CONTENT SHELL CPL3 ", contentShellId);
+        LogValue(chromium ? "CHROMIUM BROWSER CPL3 " : "CONTENT SHELL CPL3 ", contentShellId);
     }
     if (!status.live) {
         memory::InterruptGuard guard;
@@ -1379,10 +1400,10 @@ static void ServiceContentShell() {
             printf(httpComplete ? "CONTENT HTTP FIXTURE CPL3 PASS\n" : "CONTENT HTTP FIXTURE CPL3 FAIL\n");
             contentHttpFixtureId = 0;
         }
-        LogValue("CONTENT SHELL EXIT ", status.exitCode);
+        LogValue(chromium ? "CHROMIUM BROWSER EXIT " : "CONTENT SHELL EXIT ", status.exitCode);
         if (status.faultVector) {
-            LogValue("CONTENT SHELL FAULT VECTOR ", status.faultVector);
-            LogValue("CONTENT SHELL FAULT ADDRESS ", status.faultAddress);
+            LogValue(chromium ? "CHROMIUM BROWSER FAULT VECTOR " : "CONTENT SHELL FAULT VECTOR ", status.faultVector);
+            LogValue(chromium ? "CHROMIUM BROWSER FAULT ADDRESS " : "CONTENT SHELL FAULT ADDRESS ", status.faultAddress);
         }
         const uint32_t slotsBefore = nativeRuntime.OccupiedSlots();
         const uint32_t reaped = nativeRuntime.Reap();
@@ -1419,7 +1440,10 @@ static void ServiceContentShell() {
                            counts.created == counts.reaped &&
                            freeAfter == contentShellFreeBeforeLaunch &&
                            nativeRuntime.Status(contentShellId, status) && status.reaped && !status.live;
-        printf(clean ? "CONTENT SHELL CLEANUP PASS\n" : "CONTENT SHELL CLEANUP FAIL\n");
+        if (chromium)
+            printf(clean ? "CHROMIUM BROWSER CLEANUP PASS\n" : "CHROMIUM BROWSER CLEANUP FAIL\n");
+        else
+            printf(clean ? "CONTENT SHELL CLEANUP PASS\n" : "CONTENT SHELL CLEANUP FAIL\n");
         contentShellId = 0;
     }
 }
@@ -3319,7 +3343,12 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     CpuStartup cpuStartup;
     bool apsPrepared = cpuStartup.Prepare(cpu.GetInfo(), frames, firmwareLimit);
     CpuWorkPool workers;
-    const bool contentApplicationProcessor = BootOption(mbi, "content-shell") &&
+    const bool chromiumBoot = BootOption(mbi, "chromium-browser");
+    const bool contentShellBoot = BootOption(mbi, "content-shell");
+    if (chromiumBoot && contentShellBoot)
+        Panic("CONFLICTING CHROMIUM LAUNCH MODES", "E29");
+    const bool contentBoot = chromiumBoot || contentShellBoot;
+    const bool contentApplicationProcessor = contentBoot &&
         (BootOption(mbi, "content-smp") || BootOption(mbi, "content-smp-8"));
     bool workersPrepared = apsPrepared && workers.Prepare(cpuStartup, frames,
         BootOption(mbi, "tcg-reset-mtrrs"), contentApplicationProcessor);
@@ -3361,7 +3390,6 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     LogValue("APP STORE COUNT ", store.Count());
     LogValue("APP STORE GENERATION ", store.Generation());
     AdvancedTechnologyAttachment contentDisk(0x1F0, false);
-    const bool contentBoot = BootOption(mbi, "content-shell");
     const bool contentNvme = BootOption(mbi, "content-nvme");
     const bool contentBlocks32K = BootOption(mbi, "content-assets-large-blocks");
     const bool contentBlocks128K = BootOption(mbi, "content-assets-128k-blocks");
@@ -3578,8 +3606,9 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     const auto startPrograms = [&]() {
         if (contentBoot) {
             if (!nativeStacksPrepared || !contentAssetsReady || !modern ||
-                !largeWindowBacking || !StartContentShell(tasks, gdt, interrupts, cpu.GetInfo(), mbi)) {
-                printf("CONTENT SHELL LIMITED\n");
+                !largeWindowBacking ||
+                !StartContentApplication(tasks, gdt, interrupts, cpu.GetInfo(), mbi, chromiumBoot)) {
+                printf(chromiumBoot ? "CHROMIUM BROWSER LIMITED\n" : "CONTENT SHELL LIMITED\n");
             } else if (contentApplicationProcessor) {
                 const uint32_t maximum = BootOption(mbi, "content-smp-8")
                     ? process::NativeRuntime::MaximumApplicationProcessors : 1;
@@ -3636,7 +3665,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     for (;;) {
         ServiceWorkerDemo(workers, tasks.Ticks());
         ServiceNativeDemo(tasks);
-        ServiceContentShell();
+        ServiceContentApplication(chromiumBoot);
         if (!runtimeChecked && sleeper.State() == TaskTerminated &&
             yielder.State() == TaskTerminated) {
             runtimeChecked = true;
