@@ -110,7 +110,7 @@ ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), directory(0),
     kernelDirectory(0), pageCount(0), remoteExecutions(0), pages(inlinePages), pageLimit(MaximumPages),
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
-    prepared(false), sealed(false), contentCopyLayoutValid(false), layoutSlots(0), error(ProcessMemoryOk) {
+    prepared(false), sealed(false), contentLayout(LayoutUnchecked), layoutSlots(0), error(ProcessMemoryOk) {
     for (uint32_t& frame : directories) frame = 0;
     for (uint32_t& frame : tables) frame = 0;
     for (uint32_t i = 0; i < MaximumPages; ++i) {
@@ -385,7 +385,7 @@ bool ProcessAddressSpace::PrepareWithLimit(KernelPaging& sharedKernel, PhysicalM
     // Keep the browser's extra reservations in its own supervisor metadata.
     regions = regionLimit == MaximumRegions ? inlineRegions
         : (Region*)(metadataBase + PageMetadataBytes(pageLimit));
-    dynamicLimit = dynamicEnd; prepared = true; contentCopyLayoutValid = false; layoutSlots = 0;
+    dynamicLimit = dynamicEnd; prepared = true; contentLayout = LayoutUnchecked; layoutSlots = 0;
     error = ProcessMemoryOk;
     return true;
 }
@@ -507,7 +507,7 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
     return true;
 }
 bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) const {
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     layoutSlots = 0;
     if (!prepared || !kernel || !frames || pageCount > pageLimit
         || (dynamicLimit & 4095) || dynamicLimit <= DynamicBase || dynamicLimit > DynamicLimit
@@ -604,7 +604,8 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         if (regions[i].sharedFrames && sharedCounts[i] != regions[i].bytes / 4096)
             return Fail(ProcessMemoryBadMapping);
     layoutSlots = slots;
-    contentCopyLayoutValid = pageLimit > MaximumCapacityPages;
+    contentLayout = pageLimit > MaximumCapacityPages
+        ? (complete ? LayoutFullyChecked : LayoutCopyChecked) : LayoutUnchecked;
     if (unreservedDynamicPages) *unreservedDynamicPages = hasUnreservedDynamicPages;
     return true;
 }
@@ -621,7 +622,12 @@ bool ProcessAddressSpace::RuntimeMutable(bool* unreservedDynamicPages) const {
 #ifndef GTOS_PROCESS_MEMORY_TEST
     if (CurrentDirectory() != directory) return Fail(ProcessMemoryUnsafeContext);
 #endif
-    return Layout(true, unreservedDynamicPages);
+    if (!Layout(true, unreservedDynamicPages)) return false;
+    // All changes to a sealed address space pass here before the first
+    // store. Copy indexes may remain valid, but the complete leaf-set
+    // proof must be renewed before another CPU may enter the space.
+    if (contentLayout == LayoutFullyChecked) contentLayout = LayoutCopyChecked;
+    return true;
 }
 bool ProcessAddressSpace::MapOwnedPage(uint32_t address, bool writable) {
     const uint32_t di = kernel->directoryIndex(address);
@@ -634,7 +640,7 @@ bool ProcessAddressSpace::MapOwnedPage(uint32_t address, bool writable) {
     }
     // No fallible operations follow publication. Both newly allocated pages
     // were zeroed through verified identity aliases before becoming visible.
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     kernel->writeEntry(table, kernel->leafIndex(address), PageEntry(frame >> 12, writable));
     if (newTable) SetTable(di, table);
     Page& page = pages[pageCount++];
@@ -701,7 +707,7 @@ bool ProcessAddressSpace::ProtectRange(uint32_t address, uint32_t bytes, bool wr
     const uint32_t end = address + bytes;
     for (uint32_t page = address; page < end; page += 4096)
         if (IndexedLayoutPage(page) < 0) return Fail(ProcessMemoryNotMapped);
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     for (uint32_t page = address; page < end; page += 4096) {
         Page& owned = pages[IndexedLayoutPage(page)];
         const uint64_t entry = Leaf(page);
@@ -722,7 +728,7 @@ bool ProcessAddressSpace::UnmapPage(uint32_t address) {
     return true;
 }
 void ProcessAddressSpace::RemovePage(uint32_t index) {
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     const uint32_t address = pages[index].address;
     const uint32_t di = kernel->directoryIndex(address), number = pages[index].frameNumber;
     WriteLeaf(address, 0);
@@ -856,7 +862,7 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
         }
         pendingTables[pendingTableCount++] = {di, table};
     }
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pendingTableCount; ++i) {
         const PendingTable& pending = pendingTables[i];
         SetTable(pending.index, pending.frame);
@@ -945,7 +951,7 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
         }
         // No fallible operation follows. Publish only after all allocation,
         // alias validation, and zeroing succeeds, including across PDE edges.
-        if (pendingPageCount) contentCopyLayoutValid = false;
+        if (pendingPageCount) contentLayout = LayoutUnchecked;
         for (uint32_t i = 0; i < pendingTableCount; ++i) {
             const PendingTable& pending = pendingTables[i];
             SetTable(pending.index, pending.frame);
@@ -1015,7 +1021,7 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
     while (index < pageCount) {
         const Page& page = pages[index];
         if (page.region != handle || page.address < base || page.address >= end) { ++index; continue; }
-        contentCopyLayoutValid = false;
+        contentLayout = LayoutUnchecked;
         const uint32_t address = page.address, number = page.frameNumber;
         const uint32_t di = kernel->directoryIndex(address), table = OwnTable(di);
         WriteLeaf(address, 0);
@@ -1113,7 +1119,7 @@ bool ProcessAddressSpace::Range(uint32_t address, uint32_t length, bool writable
             if (!table || !ValidDataFrame(page.frameNumber)
                 || (kernel->entry(table, kernel->leafIndex(page.address)) & ~(Accessed | Dirty))
                     != PageEntry(page.frameNumber, page.writable)) {
-                contentCopyLayoutValid = false;
+                contentLayout = LayoutUnchecked;
                 return Fail(ProcessMemoryBadMapping);
             }
         }
@@ -1157,12 +1163,12 @@ bool ProcessAddressSpace::Buffer(uint32_t address, uint32_t length, bool writabl
 bool ProcessAddressSpace::CheckCopyLayout() const {
     if (!prepared) return Fail(ProcessMemoryBadState);
     if (!Context(true)) return false;
-    if (sealed && contentCopyLayoutValid) {
+    if (sealed && contentLayout != LayoutUnchecked) {
         // Mapping changes run Layout(true). The private index survives only
         // changes that preserve addresses, frames and their record positions.
         // Range rechecks the current permissions and leaf before each copy.
         if (!LayoutRoot() || !LayoutDirectories(nullptr)) {
-            contentCopyLayoutValid = false;
+            contentLayout = LayoutUnchecked;
             return false;
         }
     } else if (!Layout(false)) {
@@ -1241,11 +1247,21 @@ void ProcessAddressSpace::ReadCheckedUserBytes(void* destination, uint32_t sourc
         source += chunk; output += chunk; length -= chunk;
     }
 }
-bool ProcessAddressSpace::RetainRemoteExecution(RemoteExecution& execution) {
+bool ProcessAddressSpace::RetainRemoteExecution(RemoteExecution& execution,
+                                                uint32_t instruction, uint32_t stack) {
     InterruptGuard guard;
     if (execution.space || !prepared || !sealed || remoteExecutions == 0xFFFFFFFFU)
         return Fail(ProcessMemoryBadState);
-    if (!Context(true) || !Layout(true)) return false;
+    if (!Context(true)) return false;
+    if (contentLayout == LayoutFullyChecked) {
+        // The BSP owns all mapping changes. An AP can set accessed/dirty
+        // bits, but it cannot change ownership or add a leaf.
+        if (!CheckCopyLayout()) return false;
+    } else if (!Layout(true)) {
+        return false;
+    }
+    if (stack < 16) return Fail(ProcessMemoryBadRange);
+    if (!Range(instruction, 1, false) || !Range(stack - 16, 16, true)) return false;
     execution.space = this;
     ++remoteExecutions;
     error = ProcessMemoryOk;
@@ -1268,7 +1284,7 @@ bool ProcessAddressSpace::Destroy() {
     if (!Layout(true)) return false;
     // A sealed process is reclaimable ONLY after the runtime has removed all
     // references and switched CR3. This module cannot inspect scheduler queues.
-    contentCopyLayoutValid = false;
+    contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pageCount;) {
         const uint32_t first = pages[i].frameNumber;
         const bool shared = SharesFrame(pages[i]);

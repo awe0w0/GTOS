@@ -4,7 +4,9 @@
 #include <hardwarecommunication/cpu_startup.h>
 #include <hardwarecommunication/cpu_work_queue.h>
 #include <memory/paging.h>
-#ifdef GTOS_CPU_WORK_POOL_TEST
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+#include <multitasking.h>
+#include <process/native_fp.h>
 namespace gtos { namespace memory { class ProcessAddressSpace; } }
 #endif
 namespace gtos { namespace hardwarecommunication {
@@ -59,18 +61,20 @@ namespace gtos { namespace hardwarecommunication {
     };
     struct CpuWorkPoolShared;
 
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    struct CpuWorkUserObservation {
-        uint32_t apicId, directory, codeSelector, stack, value;
-        uint32_t fpSaves, fpRestores, fpInvalidated;
-        uint32_t trapVector, trapError, instruction, faultAddress;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    struct CpuWorkUserRequest {
+        const CPUState& frame;
+        uint32_t processId, threadId, slot;
+        process::NativeFpPolicy fpPolicy;
+        const process::NativeFpContext* fpImage;
     };
-    extern "C" bool GtosWorkStartUserProbe(uint32_t apicId, memory::ProcessAddressSpace& space,
-                                       uint32_t entry, uint32_t stack, bool enableFp);
-    extern "C" bool GtosWorkReadUserProbe(uint32_t apicId, CpuWorkUserObservation& result);
-    extern "C" bool GtosWorkPauseUserProbe(uint32_t apicId);
-    extern "C" bool GtosWorkUserProbePaused(uint32_t apicId);
-    extern "C" bool GtosWorkResumeUserProbe(uint32_t apicId);
+    struct CpuWorkUserResult {
+        CPUState frame;
+        uint32_t apicId, directory, faultAddress;
+        process::NativeFpContext fpImage;
+        process::NativeFpStatistics fpStatistics;
+        bool enteredUser;
+    };
 #endif
 
     // A pool ticket bound to the pool, worker and queue it was issued on. The raw WorkTicket is queue-local, so two
@@ -135,12 +139,23 @@ namespace gtos { namespace hardwarecommunication {
         CpuWorkPool();
         // Call after CpuStartup::Prepare and before KernelPaging::prepareIdentity.
         bool Prepare(CpuStartup& boot, memory::PhysicalMemoryManager& frames,
-                     bool restoreTcgMtrrs = false);
+                     bool restoreTcgMtrrs = false, bool enableUserSlices = false);
         // Seals a prepared shared identity directory, then invokes StartPrepared
         // with a private AP continuation. BSP paging may be enabled afterward.
         bool Start(memory::KernelPaging& paging);
         CpuWorkSubmitStatus Submit(uint32_t apicId, const WorkRequest& request, CpuWorkTicket& ticket);
         CpuWorkCollectStatus Collect(const CpuWorkTicket& ticket, WorkResult& result);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        // BSP-owned slot per AP. The AP runs only user instructions. It
+        // returns the first syscall, exception or stop interrupt to the BSP.
+        // AcceptedWakeFailed still owns the request and address-space lease.
+        CpuWorkSubmitStatus SubmitUser(uint32_t apicId, memory::ProcessAddressSpace&,
+                                      const CpuWorkUserRequest&);
+        bool InterruptUser(uint32_t apicId);
+        // A completed result is published only after the AP has left the
+        // process CR3. Collecting releases the lease and frees the slot.
+        CpuWorkCollectStatus CollectUser(uint32_t apicId, CpuWorkUserResult&);
+#endif
         bool Kick(uint32_t apicId);
         // One-way: after this returns true, no new job is admitted on any worker, whatever its state. Existing
         // in-flight work is untouched and every ticket already issued stays collectable. Calling it twice is a

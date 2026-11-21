@@ -55,7 +55,7 @@
     AP_EXCEPTION \n
 .endr
 .global gtos_work_wake_interrupt, gtos_work_spurious_interrupt, gtos_work_unexpected_interrupt
-.global gtos_work_user_probe_interrupt, gtos_work_user_probe_preempt_interrupt
+.global gtos_work_user_syscall, gtos_work_user_interrupt
 gtos_work_wake_interrupt:
     pushl $0
     pushl $0xF0
@@ -64,11 +64,11 @@ gtos_work_spurious_interrupt:
     pushl $0
     pushl $0xFF
     jmp .Lap_common
-gtos_work_user_probe_interrupt:
+gtos_work_user_syscall:
     pushl $0
     pushl $0x80
     jmp .Lap_common
-gtos_work_user_probe_preempt_interrupt:
+gtos_work_user_interrupt:
     pushl $0
     pushl $0xF1
     jmp .Lap_common
@@ -95,8 +95,8 @@ gtos_work_unexpected_interrupt:
     movl %ebp,%esp
     ReturnApFrame
 
-.global gtos_work_user_probe_resume
-gtos_work_user_probe_resume:
+.global gtos_work_user_resume
+gtos_work_user_resume:
     pushl %ebp
     pushl %ebx
     pushl %esi

@@ -32,7 +32,7 @@ namespace gtos {
     static_assert(__builtin_offsetof(CPUState, esp) == 64, "trap user esp offset");
     static_assert(sizeof(CPUState) == 72, "trap privilege frame size");
 
-    enum TaskState { TaskNew, TaskReady, TaskRunning, TaskSleeping, TaskTerminated };
+    enum TaskState { TaskNew, TaskReady, TaskRunning, TaskSleeping, TaskTerminated, TaskOnApplicationProcessor };
     struct TaskStatistics {
         uint32_t runTicks;
         uint32_t dispatches;
@@ -73,8 +73,8 @@ namespace gtos {
             bool UserMode() const;
     };
 
-    // BSP-only round robin. The pre-existing kernel/GUI context is always kept
-    // as a runnable slot, so adding tasks cannot strand the main loop.
+    // The BSP owns task states and the round robin. The kernel/GUI context
+    // remains runnable while an application thread executes on another CPU.
     class TaskManager {
         friend class Task;
         friend class process::NativeRuntime;
@@ -92,7 +92,11 @@ namespace gtos {
             GlobalDescriptorTable* nativeGdt;
             uint32_t kernelDirectory, kernelCr0;
             bool nativeFpEnabled;
+            process::NativeRuntime* applicationDispatcher;
+            CPUState* (*dispatchApplication)(process::NativeRuntime&, bool timer);
             CPUState* Dispatch(CPUState* cpustate, bool timer);
+            CPUState* DispatchReady(int slot);
+            void AccountUserTick(Task&);
             CPUState* SelectContext(Task* task, CPUState* state);
             int IndexOf(Task* task) const;
             TaskManager(const TaskManager&);
@@ -106,7 +110,7 @@ namespace gtos {
             // Management request; a running task stops at the next timer IRQ.
             bool SleepTask(Task* task, uint32_t durationTicks);
             bool WakeTask(Task* task);
-            // Only logical scheduler CPU 0 (the BSP) is online. Other masks fail.
+            // The BSP remains allowed for relay of syscalls and faults.
             bool SetAffinity(Task* task, uint32_t cpuMask);
             // Synchronous task operations. Require interrupts enabled; durations
             // are PIT ticks, not milliseconds. Sleep(0) is a yield.

@@ -39,6 +39,21 @@ WorkSmokeUnexpectedEntry:
 .section .rodata
 .global WorkSmokeUserStart,WorkSmokeUserEnd,WorkSmokeUserFault
 WorkSmokeUserStart:
+    movl $0x3b,%eax
+    lsll %eax,%eax
+    jnz 4f
+    cmpl $7,%eax
+    jne 4f
+    movl $0x43,%eax
+    lsll %eax,%eax
+    jnz 4f
+    cmpl $11,%eax
+    jne 4f
+    movl $0x4b,%eax
+    lsll %eax,%eax
+    jnz 4f
+    cmpl $3,%eax
+    jne 4f
     pushl $0x43504c33
     popl %edx
     cmpl $0,0x4000100c

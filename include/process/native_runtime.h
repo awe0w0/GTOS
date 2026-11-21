@@ -14,6 +14,7 @@
 #include <process/thread_abi.h>
 #include <process/thread_slot_abi.h>
 #include <process/elf32.h>
+namespace gtos { namespace hardwarecommunication { class CpuWorkPool; } }
 namespace gtos { namespace process {
     // A bounded kernel-provided isolation fixture. This is NOT an ELF loader.
     struct NativeImage {
@@ -36,7 +37,10 @@ namespace gtos { namespace process {
     struct NativeStatistics {
         uint32_t created, exited, faulted, reaped, writtenBytes;
     };
-    // BSP-only bounded prototype. The runtime, GDT, physical allocator and
+    struct NativeApplicationProcessorStatistics {
+        uint32_t entered, systemCalls, faults, preemptions, recalls, failures;
+    };
+    // The BSP owns native kernel services. The runtime, GDT, allocator and
     // template must remain alive after activation (there is no deactivation API).
     // Kernel stack slots and shared mappings are retained for the kernel lifetime.
     class NativeRuntime {
@@ -101,6 +105,19 @@ namespace gtos { namespace process {
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
         NativeSharedMemoryEndpoint* sharedMemory;
+        struct ApplicationProcessorState {
+            hardwarecommunication::CpuWorkPool* pool;
+            Slot* running;
+            Slot* pending;
+            uint32_t apicId, faultAddress;
+            bool relaying, interruptRequested, timerInterrupt, limited;
+            NativeApplicationProcessorStatistics statistics;
+            bool (*recall)(NativeRuntime&, Slot& process);
+        } applicationProcessor;
+        static CPUState* ScheduleApplicationProcessor(NativeRuntime&, bool timer);
+        static bool RecallApplicationProcessor(NativeRuntime&, Slot& process);
+        bool CollectApplicationProcessor();
+        bool QuiesceApplicationProcessor(Slot& process);
         uint8_t bounce[GTOS_NATIVE_WRITE_LIMIT + 1];
         static NativeRuntime* active;
         Slot* Current(uint32_t* directory = 0);
@@ -133,6 +150,10 @@ namespace gtos { namespace process {
         NativeRuntime& operator=(const NativeRuntime&);
     public:
         NativeRuntime();
+        // Boot-time opt-in after the content process has been admitted. The
+        // worker remains valid for the lifetime of the native runtime.
+        bool EnableApplicationProcessor(hardwarecommunication::CpuWorkPool&, uint32_t apicId);
+        NativeApplicationProcessorStatistics ApplicationProcessorStatistics() const;
         // Non-owning endpoint must outlive activation; attach only once, before Activate.
         bool AttachFiles(NativeFileEndpoint& endpoint);
         bool AttachLoopback(NativeLoopbackEndpoint& endpoint);

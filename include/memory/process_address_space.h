@@ -81,7 +81,10 @@ namespace gtos { namespace memory {
         uint32_t pendingPageCount, pendingTableCount;
         bool prepared, sealed;
         // Only large spaces own persistent indexes in supervisor memory.
-        mutable bool contentCopyLayoutValid;
+        // Copy checks validate the requested leaves. Remote execution needs
+        // the complete layout proof, including the total set of mapped leaves.
+        enum ContentLayoutState : uint8_t { LayoutUnchecked, LayoutCopyChecked, LayoutFullyChecked };
+        mutable ContentLayoutState contentLayout;
         mutable uint32_t layoutSlots;
         mutable ProcessMemoryError error;
         bool Fail(ProcessMemoryError value) const;
@@ -194,7 +197,7 @@ namespace gtos { namespace memory {
         // Managed on the BSP. While any AP uses the CR3, keep its mappings
         // fixed and prevent reap. Release only after acquiring an AP's
         // acknowledgement that it has switched out of this address space.
-        bool RetainRemoteExecution(RemoteExecution& execution);
+        bool RetainRemoteExecution(RemoteExecution& execution, uint32_t instruction, uint32_t stack);
         bool ReleaseRemoteExecution(RemoteExecution& execution);
         // Runtime operations require sealed state, BSP, and this process's CR3.
         // The test harness also permits kernel CR3, without TLB invalidation.

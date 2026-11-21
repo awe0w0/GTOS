@@ -95,7 +95,8 @@ uint32_t Task::AffinityMask() const { return affinityMask; }
 bool Task::UserMode() const { return userMode; }
 
 TaskManager::TaskManager() : numTasks(0), currentTask(-1), bootContext(0),
-    ticks(0), clock(), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0), nativeFpEnabled(false) {
+    ticks(0), clock(), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0),
+    nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0) {
     for (int i = 0; i < 256; ++i) tasks[i] = 0;
 }
 TaskManager::~TaskManager() {}
@@ -115,7 +116,7 @@ bool TaskManager::AddTask(Task* task) {
 bool TaskManager::RemoveTask(Task* task) {
     InterruptGuard guard;
     int index = IndexOf(task);
-    if (index < 0 || index == currentTask) return false;
+    if (index < 0 || index == currentTask || task->state == TaskOnApplicationProcessor) return false;
     for (int i = index; i + 1 < numTasks; ++i) tasks[i] = tasks[i + 1];
     tasks[--numTasks] = 0;
     if (currentTask > index) --currentTask;
@@ -147,7 +148,8 @@ bool TaskManager::WakeTask(Task* task) {
 }
 bool TaskManager::SetAffinity(Task* task, uint32_t cpuMask) {
     InterruptGuard guard;
-    if (IndexOf(task) < 0 || cpuMask != 1 || task->state == TaskTerminated) return false;
+    if (IndexOf(task) < 0 || task->state == TaskTerminated || task->state == TaskOnApplicationProcessor
+        || (cpuMask != 1 && (cpuMask != 3 || !dispatchApplication || !task->userMode))) return false;
     task->affinityMask = cpuMask;
     return true;
 }
@@ -186,7 +188,7 @@ CPUState* TaskManager::Reschedule(CPUState* cpustate) { return Dispatch(cpustate
 bool TaskManager::BootHasReadyTask() const {
     if (currentTask >= 0) return false;
     for (int i = 0; i < numTasks; ++i)
-        if (tasks[i]->state == TaskReady && tasks[i]->affinityMask == 1) return true;
+        if (tasks[i]->state == TaskReady && (tasks[i]->affinityMask & 1)) return true;
     return false;
 }
 CPUState* TaskManager::SelectContext(Task* task, CPUState* frame) {
@@ -215,6 +217,18 @@ CPUState* TaskManager::SelectContext(Task* task, CPUState* frame) {
 #endif
     return frame;
 }
+CPUState* TaskManager::DispatchReady(int slot) {
+    Task& task = *tasks[slot];
+    if (currentTask != slot) ++switches;
+    currentTask = slot;
+    task.state = TaskRunning;
+    ++task.statistics.dispatches;
+    return SelectContext(&task, task.cpustate);
+}
+void TaskManager::AccountUserTick(Task& task) {
+    task.cpuClock.Advance();
+    task.cpuProcess->processCpuClock.Advance();
+}
 CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
     // Called with IF clear on BSP. Only real PIT dispatch advances time.
     if (!cpustate) return cpustate;
@@ -224,10 +238,7 @@ CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
         Task* task = tasks[currentTask];
         task->cpustate = cpustate;
         if (timer) ++task->statistics.runTicks;
-        if (timer && task->userMode && task->state == TaskRunning) {
-            task->cpuClock.Advance();
-            task->cpuProcess->processCpuClock.Advance();
-        }
+        if (timer && task->userMode && task->state == TaskRunning) AccountUserTick(*task);
         if (task->state == TaskRunning) task->state = TaskReady;
     } else {
         bootContext = cpustate;
@@ -237,6 +248,10 @@ CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
         if (tasks[i]->state == TaskSleeping
             && (int32_t)(ticks - tasks[i]->wakeTick) >= 0)
             tasks[i]->state = TaskReady;
+    }
+    if (dispatchApplication) {
+        CPUState* next = dispatchApplication(*applicationDispatcher, timer);
+        if (next) return next;
     }
     // Visit each task and the always-runnable boot context in cyclic order.
     int slot = currentTask < 0 ? numTasks : currentTask;
@@ -248,13 +263,7 @@ CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
             return SelectContext(0, bootContext);
         }
         Task* task = tasks[slot];
-        if (task->state == TaskReady && task->affinityMask == 1) {
-            currentTask = slot;
-            task->state = TaskRunning;
-            ++task->statistics.dispatches;
-            if (previous != currentTask) ++switches;
-            return SelectContext(task, task->cpustate);
-        }
+        if (task->state == TaskReady && (task->affinityMask & 1)) return DispatchReady(slot);
     }
     return bootContext; // The boot slot above guarantees this is unreachable.
 }
@@ -279,7 +288,7 @@ uint32_t TaskManager::BootTicks() const { return bootTicks; }
 uint32_t TaskManager::ContextSwitches() const { return switches; }
 int TaskManager::TaskCount() const { return numTasks; }
 Task* TaskManager::CurrentTask() const { return currentTask < 0 ? 0 : tasks[currentTask]; }
-uint32_t TaskManager::OnlineProcessors() const { return 1; }
+uint32_t TaskManager::OnlineProcessors() const { return dispatchApplication ? 2 : 1; }
 
 bool TaskManager::RunSelfTests(GlobalDescriptorTable* gdt) {
     TaskManager manager;

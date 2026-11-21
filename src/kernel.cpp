@@ -1400,6 +1400,13 @@ static void ServiceContentShell() {
         LogValue("CONTENT SHELL SLOTS AFTER REAP ", slotsAfter);
         LogValue("CONTENT SHELL TASKS CREATED ", counts.created);
         LogValue("CONTENT SHELL TASKS RETIRED ", counts.reaped);
+        const auto application = nativeRuntime.ApplicationProcessorStatistics();
+        LogValue("CONTENT AP USER ENTRIES ", application.entered);
+        LogValue("CONTENT AP SYSCALLS ", application.systemCalls);
+        LogValue("CONTENT AP FAULTS ", application.faults);
+        LogValue("CONTENT AP PREEMPTIONS ", application.preemptions);
+        LogValue("CONTENT AP RECALLS ", application.recalls);
+        LogValue("CONTENT AP FAILURES ", application.failures);
         LogValue("CONTENT SHELL FREE BASELINE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT SHELL FREE AFTER REAP ", freeAfter);
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);
@@ -3311,8 +3318,10 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     CpuStartup cpuStartup;
     bool apsPrepared = cpuStartup.Prepare(cpu.GetInfo(), frames, firmwareLimit);
     CpuWorkPool workers;
+    const bool contentApplicationProcessor = BootOption(mbi, "content-shell") &&
+                                             BootOption(mbi, "content-smp");
     bool workersPrepared = apsPrepared && workers.Prepare(cpuStartup, frames,
-        BootOption(mbi, "tcg-reset-mtrrs"));
+        BootOption(mbi, "tcg-reset-mtrrs"), contentApplicationProcessor);
     CpuStartupReport apReport = cpuStartup.GetReport();
     BootStage("B04", liveBoot ? "RAM STORAGE" : "STORAGE");
     AdvancedTechnologyAttachment disk(0x1F0, true);
@@ -3568,8 +3577,20 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     const auto startPrograms = [&]() {
         if (contentBoot) {
             if (!nativeStacksPrepared || !contentAssetsReady || !modern ||
-                !largeWindowBacking || !StartContentShell(tasks, gdt, interrupts, cpu.GetInfo(), mbi))
+                !largeWindowBacking || !StartContentShell(tasks, gdt, interrupts, cpu.GetInfo(), mbi)) {
                 printf("CONTENT SHELL LIMITED\n");
+            } else if (contentApplicationProcessor) {
+                bool enabled = false;
+                CpuWorkerSnapshot worker;
+                for (uint32_t i = 0; workersStarted && workers.GetWorker(i, worker); ++i) {
+                    if (nativeRuntime.EnableApplicationProcessor(workers, worker.apicId)) {
+                        LogValue("CONTENT AP SCHEDULER APIC ", worker.apicId);
+                        enabled = true;
+                        break;
+                    }
+                }
+                if (!enabled) printf("CONTENT AP SCHEDULER UNAVAILABLE\n");
+            }
         } else {
             nativeDemoReady = nativeStacksPrepared && StartNativeDemo(tasks, gdt, mbi);
             if (!nativeDemoReady)

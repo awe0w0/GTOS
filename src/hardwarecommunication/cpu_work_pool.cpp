@@ -1,9 +1,10 @@
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <gdt.h>
 #include <multitasking.h>
-#ifdef GTOS_CPU_WORK_POOL_TEST
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+#include <hardwarecommunication/native_entry_control.h>
 #include <memory/process_address_space.h>
-#include <process/native_fp.h>
+#include <process/fault_policy.h>
 #endif
 
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
@@ -27,22 +28,31 @@ extern "C" {
     void gtos_work_wake_interrupt();
     void gtos_work_spurious_interrupt();
     void gtos_work_unexpected_interrupt();
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    void gtos_work_user_probe_resume(uint32_t* savedStack, uint32_t directory, const CPUState* frame,
-                                     process::NativeFpTransition*);
-    void gtos_work_user_probe_interrupt();
-    void gtos_work_user_probe_preempt_interrupt();
-    uint32_t gtos_work_user_probe_return(const CPUState* frame);
-    uint32_t gtos_work_user_probe_preempt(const CPUState* frame);
-#endif
+    void gtos_work_user_resume(uint32_t* savedStack, uint32_t directory, const CPUState* frame,
+                               process::NativeFpTransition*);
+    void gtos_work_user_syscall();
+    void gtos_work_user_interrupt();
 }
 namespace {
     const uint32_t Cr4Pae = 1U << 5;
     struct Gate { uint16_t low, selector; uint8_t reserved, access; uint16_t high; } __attribute__((packed));
     struct Idtr { uint16_t limit; uint32_t base; } __attribute__((packed));
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning,
-                          UserProbePaused, UserProbeResumeRequested, UserProbeComplete };
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    enum UserExecutionState { UserIdle, UserRequested, UserRunning, UserReturned };
+    struct UserExecution {
+        volatile uint32_t state, stopRequested;
+        uint32_t directory, savedStack, processId, threadId, slot, faultAddress;
+        memory::ProcessAddressSpace* space;
+        memory::ProcessAddressSpace::RemoteExecution lease;
+        CPUState frame;
+        process::NativeFpPolicy policy, activePolicy;
+        process::NativeFp nativeFp;
+        process::NativeFpRecord records[GTOS_THREAD_SLOT_LIMIT];
+        process::NativeFpContext image;
+        bool valid, importImage, entryQualified, enteredUser;
+        // A user trap must leave the worker's parked continuation intact.
+        uint8_t trapStack[4096] __attribute__((aligned(16)));
+    } __attribute__((aligned(64)));
 #endif
     struct Worker {
         CpuWorkQueue queue;
@@ -60,28 +70,13 @@ namespace {
         // The real-step pause. Test-only; the step itself is production code.
         volatile uint32_t stepGate, stepReached;
 #endif
-#ifdef GTOS_CPU_WORK_POOL_TEST
-        volatile uint32_t userProbeState;
-        uint32_t userProbeDirectory, userProbeSavedStack;
-        memory::ProcessAddressSpace* userProbeSpace;
-        memory::ProcessAddressSpace::RemoteExecution userProbeExecution;
-        CpuWorkUserObservation userProbeObservation;
-        CPUState userProbeFrame;
-        bool userProbePreempted, userProbeEnableFp;
-        process::NativeFp userProbeFp;
-        process::NativeFpRecord userProbeFpRecords[GTOS_THREAD_SLOT_LIMIT];
-        // The ring transition must leave the parked kernel continuation stack intact.
-        uint8_t userProbeTrapStack[4096] __attribute__((aligned(16)));
-#endif
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        UserExecution* user;
         GlobalDescriptorTable descriptors{GlobalDescriptorTable::Processor::Application};
 #endif
         Idtr idtr;
         Gate idt[256];
     } __attribute__((aligned(64)));
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    bool MatchesUserFrame(const Worker& worker,const CPUState* frame);
-#endif
 #ifdef GTOS_CPU_WORK_POOL_HOST_TEST
     uint32_t Flags() { return gtos_host_flags; }
     uint32_t Cr0() { return gtos_host_cr0; }
@@ -196,8 +191,8 @@ namespace gtos { namespace hardwarecommunication {
         // The session every park acknowledgement from this pool is stamped with.
         uint32_t session;
         CpuMemoryTypes memoryTypes;
-#ifdef GTOS_CPU_WORK_POOL_TEST
-        memory::KernelPaging* userProbePaging;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        memory::KernelPaging* paging;
 #endif
         Worker* byApic[256];
         Worker* workers[256];
@@ -260,6 +255,82 @@ namespace {
         (void)lapic[0x20/4];return WaitIcr(lapic);
 #endif
     }
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    bool PrepareUserExecution(UserExecution& user, memory::KernelPaging& paging) {
+        if (!user.entryQualified) {
+            if (!DisableNativeFastEntry()) return false;
+            user.entryQualified = true;
+        }
+        if (user.policy == process::NativeFpDisabled) return true;
+        if (user.activePolicy == process::NativeFpDisabled) {
+            process::NativeFpRecord* records[GTOS_THREAD_SLOT_LIMIT];
+            for (uint32_t i = 0; i < GTOS_THREAD_SLOT_LIMIT; ++i) records[i] = &user.records[i];
+            if (!user.nativeFp.PrepareCpu(user.policy, paging, records, GTOS_THREAD_SLOT_LIMIT))
+                return false;
+            user.activePolicy = user.policy;
+        }
+        return user.policy <= user.activePolicy;
+    }
+
+    void RunUserExecution(Worker& worker, CpuWorkPoolShared& pool, uint32_t stackTop) {
+        UserExecution& user = *worker.user;
+        if (__atomic_load_n(&user.state, __ATOMIC_ACQUIRE) != UserRequested) return;
+        SetState(worker, CpuWorkerBusy);
+        user.valid = PrepareUserExecution(user, *pool.paging);
+        if (user.valid) {
+            process::NativeFpRecord& record = user.records[0];
+            const bool usesFp = user.policy != process::NativeFpDisabled;
+            if (usesFp) {
+                user.valid = user.nativeFp.Initialize(record, user.threadId);
+                if (user.valid && user.importImage)
+                    user.valid = user.nativeFp.Import(record, user.image);
+            }
+            if (user.valid && __atomic_load_n(&user.stopRequested, __ATOMIC_ACQUIRE)) {
+                user.frame.vector = 0xF1;
+                user.frame.error = 0;
+            } else if (user.valid) {
+                worker.descriptors.SetKernelStack((uint32_t)(user.trapStack + sizeof(user.trapStack)));
+                worker.descriptors.SetUserIdentity(user.processId, user.threadId, user.slot);
+                process::NativeFpTransition* transition = usesFp
+                    ? user.nativeFp.PrepareReturn(&record, 0, user.threadId, true) : 0;
+                const uint32_t kernelCr0 = Cr0();
+                if (!usesFp) {
+                    const uint32_t integerCr0 = kernelCr0 | 0xAU;
+                    asm volatile("movl %0,%%cr0" :: "r"(integerCr0) : "memory");
+                }
+                __atomic_store_n(&user.state, UserRunning, __ATOMIC_RELEASE);
+                gtos_work_user_resume(&user.savedStack, user.directory, &user.frame, transition);
+                if (Cr3() != pool.directory) for (;;) asm volatile("cli; hlt");
+                if (!usesFp) asm volatile("movl %0,%%cr0" :: "r"(kernelCr0) : "memory");
+                worker.descriptors.SetKernelStack(stackTop);
+                worker.descriptors.SetUserIdentity(0, 0, 0);
+            }
+            if (usesFp && record.initialized) {
+                if (user.valid) process::NativeFpCopy(user.image, record.image);
+                user.nativeFp.Invalidate(record);
+            }
+        }
+        // At this point the AP cannot touch the caller's tables or pages.
+        __atomic_store_n(&user.state, UserReturned, __ATOMIC_RELEASE);
+    }
+
+    uint32_t ReturnUserExecution(Worker& worker, const CPUState& frame) {
+        UserExecution* const user = worker.user;
+        if (!user || Load(user->state) != UserRunning || frame.cs != 0x23 || frame.ss != 0x2B
+            || Cr3() != user->directory
+            || (uint32_t)&frame != (uint32_t)(user->trapStack + sizeof(user->trapStack)) - sizeof(frame))
+            return 0;
+        if (frame.vector == 14)
+            asm volatile("movl %%cr2,%0" : "=r"(user->faultAddress));
+        user->enteredUser = true;
+        if (user->policy != process::NativeFpDisabled)
+            user->nativeFp.EnterKernel(&user->records[0], 0, user->threadId, true, frame.vector);
+        user->frame = frame;
+        user->frame.eflags = (frame.eflags & 0xCD5U) | 0x202U;
+        asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
+        return user->savedStack;
+    }
+#endif
 }
 extern "C" uint32_t gtos_work_ap_trap(const CPUState* frame) {
     Worker* worker=CurrentWorker();
@@ -274,13 +345,18 @@ extern "C" uint32_t gtos_work_ap_trap(const CPUState* frame) {
         if (worker) __atomic_fetch_add(&worker->spurious,1U,__ATOMIC_RELAXED);
         return 0;
     }
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    if (frame->vector==0xF1) return gtos_work_user_probe_preempt(frame);
-    const uint32_t vector=frame->vector;
-    const bool userFault=vector<0x20 && vector!=2 && vector!=8 && vector!=18;
-    if (worker && (vector==0x80 || userFault)
-        && (frame->cs&3)==3 && MatchesUserFrame(*worker,frame))
-        return gtos_work_user_probe_return(frame);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    const uint32_t vector = frame->vector;
+    if (worker && vector == 0xF1) {
+        ((volatile uint32_t*)activePool->localApic)[0xB0/4] = 0;
+        if ((frame->cs & 3) == 0 || !worker->user
+            || !__atomic_load_n(&worker->user->stopRequested, __ATOMIC_ACQUIRE)) return 0;
+    }
+    if (worker && (frame->cs & 3) == 3
+        && (vector == 0x80 || vector == 0xF1 || process::RecoverableUserFault(*frame))) {
+        const uint32_t saved = ReturnUserExecution(*worker, *frame);
+        if (saved) return saved;
+    }
 #endif
     if (worker) {
         uint32_t address=0;
@@ -308,7 +384,8 @@ int CpuWorkPool::FindWorker(uint32_t apicId)const{
         if (shared->workers[i]->apicId==apicId) return i;
     return -1;
 }
-bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames,bool restoreTcgMtrrs){
+bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames,bool restoreTcgMtrrs,
+                          bool enableUserSlices){
     if(prepared||activePool||(Flags()&0x200)||(Cr0()&0x80000000U)){error=CpuWorkPoolBadState;return false;}
     CpuStartupReport report=boot.GetReport();
     if(!boot.ReadyToStart()||report.error!=CpuStartupOk||!report.detectedProcessors||report.attemptedAps){error=CpuWorkPoolBadState;return false;}
@@ -316,7 +393,13 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
     for(uint32_t i=0;i<report.detectedProcessors;++i){CpuStartupProcessorInfo cpu;if(boot.GetProcessor(i,cpu)&&cpu.stackPages)++candidates;}
     CpuMemoryTypes memoryTypes;
     if (candidates && !CaptureMemoryTypes(memoryTypes)) { error=CpuWorkPoolBadMemoryTypes; return false; }
-    uint32_t bytes=sizeof(CpuWorkPoolShared)+63+candidates*sizeof(Worker),pages=(bytes+4095)/4096,address=0;
+    uint32_t bytes=sizeof(CpuWorkPoolShared)+63+candidates*sizeof(Worker);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    if (enableUserSlices) bytes+=candidates*sizeof(UserExecution);
+#else
+    (void)enableUserSlices;
+#endif
+    uint32_t pages=(bytes+4095)/4096,address=0;
     if(!frames.allocateContiguous(pages,address,1,0xFFFFEFFFU)){error=CpuWorkPoolNoMemory;return false;}
     shared=(CpuWorkPoolShared*)address;Zero(shared,pages*4096);
     shared->bspApicId=report.detectedProcessors>1?Identity():0;shared->localApic=report.localApicAddress;
@@ -325,6 +408,9 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
     shared->session=nextSession++;
     if (candidates) shared->memoryTypes=memoryTypes;
     uint32_t next=((address+sizeof(CpuWorkPoolShared)+63)&~63U);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    uint32_t nextUser=next+candidates*sizeof(Worker);
+#endif
     for(uint32_t i=0;i<report.detectedProcessors;++i){
         CpuStartupProcessorInfo cpu;if(!boot.GetProcessor(i,cpu)||!cpu.stackPages)continue;
         if(cpu.apicId>=255||cpu.apicId==shared->bspApicId)continue;
@@ -339,10 +425,14 @@ bool CpuWorkPool::Prepare(CpuStartup& boot,memory::PhysicalMemoryManager& frames
         for(uint32_t vector=0;vector<32;++vector)SetGate(worker->idt[vector],gtos_work_exception_table[vector]);
         SetGate(worker->idt[0xF0],(uint32_t)&gtos_work_wake_interrupt);
         SetGate(worker->idt[0xFF],(uint32_t)&gtos_work_spurious_interrupt);
-#ifdef GTOS_CPU_WORK_POOL_TEST
-        SetGate(worker->idt[0x80],(uint32_t)&gtos_work_user_probe_interrupt);
-        worker->idt[0x80].access=0xEE;
-        SetGate(worker->idt[0xF1],(uint32_t)&gtos_work_user_probe_preempt_interrupt);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        if (enableUserSlices) {
+            worker->user = new((void*)nextUser) UserExecution;
+            nextUser += sizeof(UserExecution);
+            SetGate(worker->idt[0x80], (uint32_t)&gtos_work_user_syscall);
+            worker->idt[0x80].access = 0xEE;
+            SetGate(worker->idt[0xF1], (uint32_t)&gtos_work_user_interrupt);
+        }
 #endif
         Store(worker->faultVector,0xFFFFFFFFU);SetState(*worker,CpuWorkerPrepared);
         shared->workers[shared->count++]=worker;shared->byApic[cpu.apicId]=worker;
@@ -420,36 +510,10 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
     lapic[0x80/4]=0;lapic[0xF0/4]=0x1FF;(void)lapic[0x20/4];
     for(;;){
         asm volatile("cli":::"memory");
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        if (worker->user) RunUserExecution(*worker, *pool, stackTop);
+#endif
 #ifdef GTOS_CPU_WORK_POOL_TEST
-        const uint32_t request=__atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE);
-        if (request==UserProbeRequested || request==UserProbeResumeRequested) {
-            SetState(*worker,CpuWorkerBusy);
-            descriptors.SetKernelStack((uint32_t)(worker->userProbeTrapStack+sizeof(worker->userProbeTrapStack)));
-            worker->userProbePreempted=false;
-            process::NativeFp& fp=worker->userProbeFp;
-            process::NativeFpRecord& record=worker->userProbeFpRecords[0];
-            if (request==UserProbeRequested && worker->userProbeEnableFp) {
-                process::NativeFpRecord* records[GTOS_THREAD_SLOT_LIMIT];
-                for (uint32_t i=0;i<GTOS_THREAD_SLOT_LIMIT;++i) records[i]=&worker->userProbeFpRecords[i];
-                if (!fp.PrepareCpu(process::NativeFpSse3,*pool->userProbePaging,records,GTOS_THREAD_SLOT_LIMIT)
-                    || !fp.Initialize(record,1)) for (;;) asm volatile("cli; hlt");
-            }
-            process::NativeFpTransition* transition=fp.PrepareReturn(&record,0,1,true);
-            __atomic_store_n(&worker->userProbeState,UserProbeRunning,__ATOMIC_RELEASE);
-            gtos_work_user_probe_resume(&worker->userProbeSavedStack,worker->userProbeDirectory,
-                                       &worker->userProbeFrame,transition);
-            descriptors.SetKernelStack(stackTop);
-            if (Cr3()!=pool->directory) for (;;) asm volatile("cli; hlt");
-            if (!worker->userProbePreempted && fp.Enabled()) {
-                fp.Invalidate(record);
-                const process::NativeFpStatistics stats=fp.Statistics();
-                worker->userProbeObservation.fpSaves=stats.saves;
-                worker->userProbeObservation.fpRestores=stats.restores;
-                worker->userProbeObservation.fpInvalidated=stats.invalidated;
-            }
-            __atomic_store_n(&worker->userProbeState,
-                worker->userProbePreempted?UserProbePaused:UserProbeComplete,__ATOMIC_RELEASE);
-        }
         if (__atomic_load_n(&worker->testHold,__ATOMIC_ACQUIRE)) {
             SetState(*worker,CpuWorkerBusy);
             __atomic_store_n(&worker->testHoldAck,1U,__ATOMIC_RELEASE);
@@ -523,8 +587,8 @@ bool CpuWorkPool::Start(memory::KernelPaging& paging){
     // Publish the owner before delivery so an AP that enters can identify itself and route its interrupts.
     // Publication is one-way: it is never undone, because an AP may already be reading the block.
     error=CpuWorkPoolOk;shared->directory=workerDirectory;shared->pae=stats.pae;
-#ifdef GTOS_CPU_WORK_POOL_TEST
-    shared->userProbePaging=&paging;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    shared->paging=&paging;
 #endif
     activePool=shared;
     // Admission opens only after delivery actually succeeded. Setting it first meant a failed delivery still left the
@@ -617,6 +681,13 @@ bool CpuWorkPool::IsDrained(uint32_t& queued,uint32_t& busy,uint32_t& uncollecte
         if(stats.submitted>stats.completed)queued+=stats.submitted-stats.completed;
         if(stats.completed>stats.collected)uncollected+=stats.completed-stats.collected;
         if(State(worker)==CpuWorkerBusy)++busy;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        if (worker.user) {
+            const uint32_t state = __atomic_load_n(&worker.user->state, __ATOMIC_ACQUIRE);
+            if (state == UserReturned) ++uncollected;
+            else if (state != UserIdle) ++queued;
+        }
+#endif
     }
     return queued==0&&busy==0&&uncollected==0;
 }
@@ -625,6 +696,15 @@ bool CpuWorkPool::RequestPark(){
     uint32_t requestFailures=0;
     if(!OnBootstrapProcessor()){error=CpuWorkPoolBadState;return false;}
     if(!shared||!started){error=CpuWorkPoolBadState;return false;}
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    for (uint32_t i = 0; i < shared->count; ++i) {
+        const UserExecution* user = shared->workers[i]->user;
+        if (user && __atomic_load_n(&user->state, __ATOMIC_ACQUIRE) != UserIdle) {
+            error = CpuWorkPoolBadState;
+            return false;
+        }
+    }
+#endif
     // The request is only a request. Nothing here writes an acknowledgement and nothing here claims the pool is
     // parked; ObservePark is the only function that reports a confirmation, and it reads what the AP wrote.
     for(uint32_t i=0;i<shared->count;++i){
@@ -726,95 +806,90 @@ const char* CpuWorkPool::ErrorName(CpuWorkPoolError error){switch(error){
     case CpuWorkPoolWakeFailed:return "job queued but wake IPI failed";
     case CpuWorkPoolClosed:return "worker pool closed";}return "unknown worker error";}
 
-#ifdef GTOS_CPU_WORK_POOL_TEST
-namespace {
-    Worker* UserProbeWorker(uint32_t apicId) {
-        if (!activePool || Identity()!=activePool->bspApicId || apicId>=255) return 0;
-        return activePool->byApic[apicId];
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+CpuWorkSubmitStatus CpuWorkPool::SubmitUser(uint32_t apicId, memory::ProcessAddressSpace& space,
+                                          const CpuWorkUserRequest& request) {
+    Guard guard;
+    if (!OnBootstrapProcessor()) return CpuWorkWrongContext;
+    const int index = FindWorker(apicId);
+    if (!started || closed || index < 0) return CpuWorkOffline;
+    Worker& worker = *shared->workers[index];
+    UserExecution* const user = worker.user;
+    if (!user || !Ready(State(worker)) || Load(worker.parkRequested)) return CpuWorkOffline;
+    if (__atomic_load_n(&user->state, __ATOMIC_ACQUIRE) != UserIdle) return CpuWorkFull;
+    const CPUState& frame = request.frame;
+    const uint32_t selectors[] = {frame.ds, frame.es, frame.fs, frame.gs};
+    for (uint32_t selector : selectors)
+        if (selector && selector != 0x2B && selector != 0x23) return CpuWorkInvalid;
+    const uint32_t directory = space.DirectoryAddress();
+    if (!directory || directory == shared->directory || (directory & 4095U)
+        || frame.cs != 0x23 || frame.ss != 0x2B || !request.processId || !request.threadId
+        || request.slot >= GTOS_CONTENT_THREAD_SLOT_LIMIT || request.fpPolicy > process::NativeFpSse3
+        || !space.RetainRemoteExecution(user->lease, frame.eip, frame.esp)) return CpuWorkInvalid;
+    user->space = &space;
+    user->directory = directory;
+    user->processId = request.processId;
+    user->threadId = request.threadId;
+    user->slot = request.slot;
+    user->faultAddress = 0;
+    user->enteredUser = false;
+    user->frame = frame;
+    user->frame.eflags = (frame.eflags & 0xCD5U) | 0x202U;
+    user->policy = request.fpPolicy;
+    user->importImage = request.fpPolicy != process::NativeFpDisabled && request.fpImage;
+    if (user->importImage) process::NativeFpCopy(user->image, *request.fpImage);
+    __atomic_store_n(&user->stopRequested, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&user->state, UserRequested, __ATOMIC_RELEASE);
+    if (!SendWake(shared, apicId)) {
+        error = CpuWorkPoolWakeFailed;
+        return CpuWorkAcceptedWakeFailed;
     }
+    return CpuWorkAccepted;
+}
 
-    bool MatchesUserFrame(const Worker& worker,const CPUState* frame) {
-        const uint32_t trapTop=(uint32_t)(worker.userProbeTrapStack+sizeof(worker.userProbeTrapStack));
-        return __atomic_load_n(&worker.userProbeState,__ATOMIC_ACQUIRE)==UserProbeRunning
-            && (uint32_t)frame==trapTop-sizeof(CPUState) && Cr3()==worker.userProbeDirectory
-            && frame->cs==0x23 && frame->ss==0x2b;
+bool CpuWorkPool::InterruptUser(uint32_t apicId) {
+    Guard guard;
+    if (!OnBootstrapProcessor()) return false;
+    const int index = FindWorker(apicId);
+    if (index < 0) return false;
+    UserExecution* const user = shared->workers[index]->user;
+    if (!user) return false;
+    const uint32_t state = __atomic_load_n(&user->state, __ATOMIC_ACQUIRE);
+    if (state == UserReturned) return true;
+    if (state != UserRunning && state != UserRequested) return false;
+    __atomic_store_n(&user->stopRequested, 1U, __ATOMIC_RELEASE);
+    return SendWake(shared, apicId, 0xF1);
+}
+
+CpuWorkCollectStatus CpuWorkPool::CollectUser(uint32_t apicId, CpuWorkUserResult& result) {
+    Guard guard;
+    if (!OnBootstrapProcessor()) return CpuWorkTicketInvalid;
+    const int index = FindWorker(apicId);
+    if (index < 0) return CpuWorkTicketInvalid;
+    UserExecution* const user = shared->workers[index]->user;
+    if (!user) return CpuWorkTicketInvalid;
+    const uint32_t state = __atomic_load_n(&user->state, __ATOMIC_ACQUIRE);
+    if (state == UserIdle) return CpuWorkTicketInvalid;
+    if (state != UserReturned) return CpuWorkPending;
+    if (!user->space->ReleaseRemoteExecution(user->lease)) return CpuWorkTicketInvalid;
+    const bool valid = user->valid;
+    if (valid) {
+        result.frame = user->frame;
+        result.apicId = apicId;
+        result.directory = user->directory;
+        result.faultAddress = user->faultAddress;
+        result.enteredUser = user->enteredUser;
+        if (user->policy != process::NativeFpDisabled)
+            process::NativeFpCopy(result.fpImage, user->image);
+        result.fpStatistics = user->nativeFp.Statistics();
     }
+    user->space = 0;
+    __atomic_store_n(&user->state, UserIdle, __ATOMIC_RELEASE);
+    return valid ? CpuWorkComplete : CpuWorkFailed;
 }
-extern "C" uint32_t gtos_work_user_probe_return(const CPUState* frame) {
-    Worker* worker=CurrentWorker();
-    if (!worker || !MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
-    uint32_t address=0;
-    if (frame->vector==14) asm volatile("movl %%cr2,%0" : "=r"(address));
-    worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,frame->vector);
-    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->esp,frame->eax,0,0,0,
-                                 frame->vector,frame->error,frame->eip,address};
-    asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
-    return worker->userProbeSavedStack;
-}
-extern "C" uint32_t gtos_work_user_probe_preempt(const CPUState* frame) {
-    Worker* worker=CurrentWorker();
-    if (!worker) for (;;) asm volatile("cli; hlt");
-    ((volatile uint32_t*)activePool->localApic)[0xB0/4]=0;
-    if ((frame->cs&3)==0) return 0;
-    if (!MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
-    worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,0xF1);
-    worker->userProbeFrame=*frame;
-    worker->userProbeFrame.eflags=(frame->eflags&0xCD5U)|0x202U;
-    worker->userProbePreempted=true;
-    asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
-    return worker->userProbeSavedStack;
-}
-extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,memory::ProcessAddressSpace& space,
-                                       uint32_t entry,uint32_t stack,bool enableFp) {
-    Guard guard;
-    const uint32_t directory=space.DirectoryAddress();
-    Worker* worker=UserProbeWorker(apicId);
-    if (!worker || !directory || directory==activePool->directory || (directory&4095U)
-        || !Ready(State(*worker))
-        || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeIdle) return false;
-    if (stack<16 || !space.ValidateUserRange(entry,1,false)
-        || !space.ValidateUserRange(stack-16,16,true)
-        || !space.RetainRemoteExecution(worker->userProbeExecution)) return false;
-    worker->userProbeSpace=&space;
-    worker->userProbeDirectory=directory;
-    CPUState& frame=worker->userProbeFrame;
-    frame={};
-    frame.cs=0x23;
-    frame.ds=frame.es=frame.fs=frame.gs=frame.ss=0x2b;
-    frame.eip=entry;frame.esp=stack;frame.eflags=0x202;
-    worker->userProbeEnableFp=enableFp;
-    __atomic_store_n(&worker->userProbeState,UserProbeRequested,__ATOMIC_RELEASE);
-    return SendWake(activePool,apicId);
-}
-extern "C" bool GtosWorkReadUserProbe(uint32_t apicId,CpuWorkUserObservation& result) {
-    Guard guard;
-    Worker* worker=UserProbeWorker(apicId);
-    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbeComplete) return false;
-    if (worker->userProbeSpace) {
-        if (!worker->userProbeSpace->ReleaseRemoteExecution(worker->userProbeExecution)) return false;
-        worker->userProbeSpace=0;
-    }
-    result=worker->userProbeObservation;
-    return true;
-}
-extern "C" bool GtosWorkPauseUserProbe(uint32_t apicId) {
-    Guard guard;
-    Worker* worker=UserProbeWorker(apicId);
-    return worker && __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbeRunning
-        && SendWake(activePool,apicId,0xF1);
-}
-extern "C" bool GtosWorkUserProbePaused(uint32_t apicId) {
-    Guard guard;
-    Worker* worker=UserProbeWorker(apicId);
-    return worker && __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)==UserProbePaused;
-}
-extern "C" bool GtosWorkResumeUserProbe(uint32_t apicId) {
-    Guard guard;
-    Worker* worker=UserProbeWorker(apicId);
-    if (!worker || __atomic_load_n(&worker->userProbeState,__ATOMIC_ACQUIRE)!=UserProbePaused) return false;
-    __atomic_store_n(&worker->userProbeState,UserProbeResumeRequested,__ATOMIC_RELEASE);
-    return SendWake(activePool,apicId);
-}
+#endif
+
+#ifdef GTOS_CPU_WORK_POOL_TEST
 extern "C" bool GtosWorkHoldForTest(uint32_t apicId) {
     Guard guard;
     if (!activePool || Identity()!=activePool->bspApicId || apicId>=255

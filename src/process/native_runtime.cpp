@@ -15,6 +15,7 @@
 #include <process/elf32.h>
 #include <process/fault_policy.h>
 #include <memory/criticalsection.h>
+#include <hardwarecommunication/native_entry_control.h>
 
 #ifdef GTOS_NATIVE_RUNTIME_HOST_TEST
 // The privileged boundary this unit replaces. Each answers a question a real machine answers; none of them decides what
@@ -71,40 +72,7 @@ namespace {
         if ((d & 0x220) != 0x220) return false; // APIC and MSR required for identity.
         return BootstrapApicFlag();
     }
-    bool DisableFastEntry() {
-        uint32_t a, b, c, d;
-        asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0), "c"(0));
-        const bool intel = b == 0x756E6547U && d == 0x49656E69U && c == 0x6C65746EU;
-        asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
-        if (!(d & (1U << 5))) return false;
-        if (d & (1U << 11)) {
-            // Early Pentium Pro/II advertised SEP without usable fast entry.
-            // Refuse ambiguous old Intel signatures rather than touching them.
-            const uint32_t family = (a >> 8) & 15;
-            const uint32_t model = ((a >> 4) & 15) | ((a >> 12) & 0xF0);
-            if (intel && family == 6 && (model < 3 || (model == 3 && (a & 15) < 3)))
-                return false;
-            asm volatile("wrmsr" : : "c"(0x174), "a"(0), "d"(0) : "memory");
-            asm volatile("wrmsr" : : "c"(0x175), "a"(0), "d"(0) : "memory");
-            asm volatile("wrmsr" : : "c"(0x176), "a"(0), "d"(0) : "memory");
-            for (uint32_t msr = 0x174; msr <= 0x176; ++msr) {
-                asm volatile("rdmsr" : "=a"(a), "=d"(d) : "c"(msr));
-                if (a || d) return false;
-            }
-        }
-        asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000U), "c"(0));
-        if (a >= 0x80000001U) {
-            asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001U), "c"(0));
-            if (d & (1U << 11)) {
-                asm volatile("rdmsr" : "=a"(a), "=d"(d) : "c"(0xC0000080U));
-                a &= ~1U; // Preserve every EFER bit except SCE.
-                asm volatile("wrmsr" : : "c"(0xC0000080U), "a"(a), "d"(d) : "memory");
-                asm volatile("rdmsr" : "=a"(a), "=d"(d) : "c"(0xC0000080U));
-                if (a & 1U) return false;
-            }
-        }
-        return true;
-    }
+    bool DisableFastEntry() { return hardwarecommunication::DisableNativeFastEntry(); }
     uint32_t Cr3() { uint32_t value; asm volatile("mov %%cr3,%0" : "=r"(value)); return value; }
 #endif
     void Zero(void* memory, uint32_t size) {
@@ -120,7 +88,7 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), sharedMemory(0) {
+    tcp(0), events(0), sharedMemory(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
         Zero(&slots[i].status, sizeof(NativeStatus));
@@ -514,6 +482,9 @@ CPUState* NativeRuntime::Stop(Slot& slot, CPUState* cpu, uint32_t code) {
     return scheduler->Reschedule(cpu);
 }
 void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
+    QuiesceApplicationProcessor(process);
+    if (applicationProcessor.pending && applicationProcessor.pending->process == &process)
+        applicationProcessor.pending = 0;
     NativeSurfaceBank::Instance().ReclaimOwner(process.status.id);
     NativeWindows::Instance().ReclaimOwner(process.status.id);
     for (uint32_t i = 0; i < slotCount; ++i) {
@@ -523,6 +494,10 @@ void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
         member.eventWaitCount = 0; member.eventWaitFrame = 0;
         scheduler->TerminateTask(&member.task);
     }
+}
+bool NativeRuntime::QuiesceApplicationProcessor(Slot& process) {
+    return !applicationProcessor.running || applicationProcessor.running->process != &process
+        || applicationProcessor.recall(*this, process);
 }
 bool NativeRuntime::StackPinned(const Slot& process, uint32_t handle) const {
     if (!handle) return false;
@@ -590,6 +565,7 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     target->task.kernelStackTop = top;
     target->task.nativeSlot = index;
     target->task.cpuProcess = &process.task;
+    target->task.affinityMask = process.task.affinityMask;
     if (!fp.Initialize(target->fp, nextId)) return GTOS_THREAD_ERR_BAD_STATE;
     if (!scheduler->AddTask(&target->task)) {
         fp.Invalidate(target->fp); return GTOS_THREAD_ERR_LIMIT;
@@ -769,6 +745,10 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_SHARED_MEMORY_INFO:
     case GTOS_SYS_SHARED_MEMORY_MAP:
     case GTOS_SYS_SHARED_MEMORY_UNMAP:
+        if ((cpu->eax == GTOS_SYS_SHARED_MEMORY_MAP || cpu->eax == GTOS_SYS_SHARED_MEMORY_UNMAP)
+            && !QuiesceApplicationProcessor(*slot)) {
+            cpu->eax = (uint32_t)GTOS_SHARED_MEMORY_ERR_UNAVAILABLE; break;
+        }
         cpu->eax = sharedMemory ? (uint32_t)sharedMemory->Call(
             slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx)
             : (uint32_t)GTOS_SHARED_MEMORY_ERR_UNAVAILABLE;
@@ -1131,6 +1111,9 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
             cpu->eax = (uint32_t)GTOS_VM_ERR_BAD_ADDRESS; break;
         }
         uint32_t base = 0, handle = 0;
+        if (!QuiesceApplicationProcessor(*slot)) {
+            cpu->eax = (uint32_t)GTOS_VM_ERR_BAD_STATE; break;
+        }
         if (!slot->space.Reserve(request.length, request.alignment, request.hint, base, handle))
             cpu->eax = (uint32_t)VmError(slot->space.GetLastError());
         else {
@@ -1167,6 +1150,9 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         }
         // The complete request is already snapshotted, even if it lies inside
         // the range being sealed. There is no user output buffer to write back.
+        if (!QuiesceApplicationProcessor(*slot)) {
+            cpu->eax = (uint32_t)GTOS_READONLY_ERR_BAD_STATE; break;
+        }
         const bool ok = slot->space.SetDataReadOnly(request.address, request.length);
         cpu->eax = ok ? 0 : slot->space.GetLastError() == ProcessMemoryNotMapped
             ? (uint32_t)GTOS_READONLY_ERR_BAD_ADDRESS
@@ -1192,6 +1178,9 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         }
         if (StackPinned(*slot, request.handle)) {
             cpu->eax = (uint32_t)GTOS_VM_ERR_CONFLICT; break;
+        }
+        if (!QuiesceApplicationProcessor(*slot)) {
+            cpu->eax = (uint32_t)GTOS_VM_ERR_BAD_STATE; break;
         }
         const bool ok = call == GTOS_SYS_VM_SET_PERMISSIONS
             ? slot->space.SetPermissions(request.handle, request.offset, request.length, request.protection)
@@ -1226,6 +1215,9 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         }
         if (StackPinned(*slot, request.handle)) {
             cpu->eax = (uint32_t)GTOS_VM_ERR_CONFLICT; break;
+        }
+        if (!QuiesceApplicationProcessor(*slot)) {
+            cpu->eax = (uint32_t)GTOS_VM_ERR_BAD_STATE; break;
         }
         const bool ok = release ? slot->space.Release(request.handle)
             : slot->space.Trim(request.handle, request.length);
@@ -1292,6 +1284,7 @@ uint32_t NativeRuntime::Reap() {
     for (uint32_t i = 0; i < slotCount; ++i) {
         Slot& process = slots[i];
         if (!process.occupied || process.process != &process || process.status.live) continue;
+        if (!QuiesceApplicationProcessor(process)) continue;
         bool removed = true;
         for (uint32_t j = 0; j < slotCount; ++j) {
             Slot& member = slots[j];
@@ -1340,6 +1333,10 @@ bool NativeRuntime::ReadMemory(uint32_t id, uint32_t address, void* out, uint32_
     return false;
 }
 NativeStatistics NativeRuntime::Statistics() const { InterruptGuard guard; return statistics; }
+NativeApplicationProcessorStatistics NativeRuntime::ApplicationProcessorStatistics() const {
+    InterruptGuard guard;
+    return applicationProcessor.statistics;
+}
 NativeRuntime* NativeRuntime::Active() { return active; }
 bool NativeRuntime::ObserveSlot(uint32_t id, SlotObservation& result) const {
     InterruptGuard guard;

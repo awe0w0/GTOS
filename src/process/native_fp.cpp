@@ -120,6 +120,13 @@ bool NativeFp::Initialize(NativeFpRecord& record, uint32_t generation) {
     NativeFpCopy(record.image, canonical); record.generation = generation; record.initialized = 1;
     ++initializations; return true;
 }
+bool NativeFp::Import(NativeFpRecord& record, const NativeFpContext& image) {
+    if (!Enabled() || !NativeFpNeutral(transition) || !Controls(false)
+        || !Registered(&record) || !record.initialized || !NativeFpValidImage(image, mask))
+        return false;
+    NativeFpCopy(record.image, image);
+    return true;
+}
 void NativeFp::Invalidate(NativeFpRecord& record) {
     if (!Enabled()) return;
     if (!NativeFpNeutral(transition) || !Controls(false) || !Registered(&record)) Panic("invalidate owner");

@@ -132,6 +132,7 @@ namespace gtos { namespace memory { class KernelPaging; } namespace process {
         // a sealed kernel CR3 and the residency of the runtime for that CPU.
         bool PrepareCpu(NativeFpPolicy, memory::KernelPaging&, NativeFpRecord* const*, uint32_t count);
         bool Initialize(NativeFpRecord&, uint32_t generation);
+        bool Import(NativeFpRecord&, const NativeFpContext&);
         void Invalidate(NativeFpRecord&);
         void EnterKernel(NativeFpRecord*, uint32_t slot, uint32_t generation, bool user, uint32_t vector);
         NativeFpTransition* PrepareReturn(NativeFpRecord*, uint32_t slot, uint32_t generation, bool user);

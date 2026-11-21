@@ -39,6 +39,25 @@ namespace {
         return result;
     }
 
+    CPUState UserFrame(uint32_t entry, uint32_t stack) {
+        CPUState frame = {};
+        frame.cs = 0x23;
+        frame.ds = frame.es = frame.fs = frame.gs = frame.ss = 0x2B;
+        frame.eip = entry; frame.esp = stack; frame.eflags = 0x202;
+        return frame;
+    }
+
+    void WaitUser(CpuWorkPool& pool, uint32_t apicId, CpuWorkUserResult& result) {
+        const uint32_t start = workSmokeTicks;
+        CpuWorkCollectStatus status;
+        do {
+            status = pool.CollectUser(apicId, result);
+            Require(workSmokeTicks - start < 200, "AP user execution bounded completion");
+            asm volatile("pause");
+        } while (status == CpuWorkPending);
+        Require(status == CpuWorkComplete, "collect an actual user frame");
+    }
+
     uint32_t VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
                                  memory::PhysicalMemoryManager& frames,uint32_t ready,bool useFp) {
         if (!ready) return 0;
@@ -47,7 +66,10 @@ namespace {
         const uint32_t base=memory::ProcessAddressSpace::UserBase;
         const uint32_t before=frames.getStatistics().freeFrames;
         static memory::ProcessAddressSpace space;
-        Require(space.Prepare(paging,frames),"prepare AP probe address space");
+        Require(useFp
+            ? space.PrepareContent(paging, frames, memory::ProcessAddressSpace::MaximumCapacityPages + 1,
+                                   memory::ProcessAddressSpace::DynamicLimit)
+            : space.Prepare(paging, frames), "prepare AP probe address space");
         const uint32_t codeBytes=(uint32_t)WorkSmokeUserEnd-(uint32_t)WorkSmokeUserStart;
         const uint32_t barrier[]={0,count,0,(uint32_t)useFp};
         Require(codeBytes && codeBytes<=4096 && space.MapNewRange(base,(2+count)*4096,true)
@@ -55,13 +77,26 @@ namespace {
             && space.CopyToUser(base+4096,barrier,sizeof(barrier))
             && space.ProtectPage(base,false) && space.Seal(),"seal AP probe image and private stacks");
         const uint32_t directory=space.DirectoryAddress();
+        const process::NativeFpPolicy policy = useFp ? process::NativeFpSse3 : process::NativeFpDisabled;
         uint32_t apics[2],stacks[2];
         for (uint32_t index=0;index<count;++index) {
             CpuWorkerSnapshot worker;
             Require(pool.GetWorker(index,worker),"identify user probe AP");
             apics[index]=worker.apicId;
             stacks[index]=base+(3+index)*4096-16;
-            Require(GtosWorkStartUserProbe(apics[index],space,base,stacks[index],useFp),"dispatch sealed AP probe");
+            CPUState frame = UserFrame(base, stacks[index]);
+            const CpuWorkUserRequest request {frame, 7, 11, 2, policy, 0};
+            CpuWorkUserResult invalid;
+            Require(pool.CollectUser(apics[index], invalid) == CpuWorkTicketInvalid
+                && !pool.InterruptUser(apics[index]), "idle AP has no user frame to take or interrupt");
+            frame.fs = 0x18;
+            Require(pool.SubmitUser(apics[index], space, request) == CpuWorkInvalid,
+                    "reject supervisor selector in a user frame");
+            frame.fs = 0x2B;
+            Require(pool.SubmitUser(apics[index], space, request) == CpuWorkAccepted,
+                    "dispatch sealed AP probe");
+            Require(pool.SubmitUser(apics[index], space, request) == CpuWorkFull,
+                    "one outstanding user frame per AP");
         }
         const uint32_t start=workSmokeTicks;
         uint32_t arrived=0;
@@ -75,63 +110,58 @@ namespace {
             && frames.getStatistics().freeFrames==reserved,"reject reap while APs execute in address space");
         Require(!ProtectFromProcess(space,base+4096) && space.GetLastError()==memory::ProcessMemoryActive,
                 "reject leaf protection change while APs execute in address space");
-        Require(!GtosWorkResumeUserProbe(apics[0]) && GtosWorkPauseUserProbe(apics[0]),
+        Require(!pool.RequestPark() && pool.InterruptUser(apics[0]),
                 "send asynchronous stop only to a running AP probe");
-        while (!GtosWorkUserProbePaused(apics[0])) {
-            Require(workSmokeTicks-start<200,"AP left user mode after the stop interrupt");
-            asm volatile("pause");
-        }
+        CpuWorkUserResult stopped;
+        WaitUser(pool, apics[0], stopped);
+        Require(stopped.frame.vector == 0xF1 && stopped.frame.cs == 0x23
+            && stopped.frame.fs == 0 && stopped.frame.esp == stacks[0],
+            "AP left CPL3 with its complete register frame after the stop interrupt");
         const uint32_t release=1;
         Require(space.CopyToUser(base+4096+8,&release,sizeof(release)),"release APs from shared barrier");
-        CpuWorkUserObservation stopped;
-        if (count==2) {
-            while (!GtosWorkReadUserProbe(apics[1],stopped)) {
-                Require(workSmokeTicks-start<200,"peer completed while first AP remained paused");
-                asm volatile("pause");
-            }
-        }
-        Require(!GtosWorkReadUserProbe(apics[0],stopped) && !space.Destroy()
-            && space.GetLastError()==memory::ProcessMemoryActive,"a saved user frame keeps its address space alive");
-        Require(GtosWorkResumeUserProbe(apics[0]),"resume the interrupted AP instruction and registers");
+        const CpuWorkUserRequest resume {stopped.frame, 7, 11, 2, policy, &stopped.fpImage};
+        Require(pool.SubmitUser(apics[0], space, resume) == CpuWorkAccepted,
+                "resume the interrupted instruction with its saved FP image");
         for (uint32_t index=0;index<count;++index) {
-            CpuWorkUserObservation result;
-            while (!GtosWorkReadUserProbe(apics[index],result)) {
-                Require(workSmokeTicks-start<200,"AP user-mode barrier and trap completed");
-                asm volatile("pause");
-            }
-            Require(result.apicId==apics[index] && result.directory==directory && result.codeSelector==0x23
-                && result.stack==stacks[index] && result.value==0x43504c33
-                && result.trapVector==0x80 && !result.trapError && !result.faultAddress,
+            CpuWorkUserResult result;
+            WaitUser(pool, apics[index], result);
+            Require(result.enteredUser && result.apicId==apics[index] && result.directory==directory && result.frame.cs==0x23
+                && result.frame.esp==stacks[index] && result.frame.eax==0x43504c33
+                && result.frame.vector==0x80 && !result.frame.error && !result.faultAddress,
                 "actual AP CPL3, CR3, distinct user stack and preserved segment state");
             const uint32_t transitions=useFp?(index?1:2):0;
-            Require(result.fpSaves==transitions && result.fpRestores==transitions
-                && result.fpInvalidated==(uint32_t)useFp,"AP-local x87/SSE contexts saved, restored and retired");
+            Require(result.fpStatistics.saves==transitions && result.fpStatistics.restores==transitions
+                && result.fpStatistics.invalidated==transitions,"AP-local x87/SSE slices saved, restored and retired");
             Value("USER PROBE APIC ",result.apicId);
             Value("USER PROBE DIRECTORY ",result.directory);
-            Value("USER PROBE CS ",result.codeSelector);
-            Value("USER PROBE STACK ",result.stack);
+            Value("USER PROBE CS ",result.frame.cs);
+            Value("USER PROBE STACK ",result.frame.esp);
             if (useFp) {
-                Value("USER PROBE FP SAVES ",result.fpSaves);
-                Value("USER PROBE FP RESTORES ",result.fpRestores);
+                Value("USER PROBE FP SAVES ",result.fpStatistics.saves);
+                Value("USER PROBE FP RESTORES ",result.fpStatistics.restores);
             }
         }
         Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)) && arrived==count,
                 "interrupted AP resumed without restarting its entry point");
+        Require(ProtectFromProcess(space, base + 4096),
+                "permission changes are allowed after both APs leave the directory");
+        const CPUState readOnlyStack = UserFrame(base, base + 4096 + 32);
+        const CpuWorkUserRequest denied {readOnlyStack, 7, 11, 2, policy, 0};
+        Require(pool.SubmitUser(apics[0], space, denied) == CpuWorkInvalid,
+                "a collected layout proof cannot authorize a newly read-only user stack");
         if (ready>=3) {
             CpuWorkerSnapshot worker;
             Require(pool.GetWorker(2,worker),"identify AP for the user fault");
             const uint32_t pc=base+((uint32_t)WorkSmokeUserFault-(uint32_t)WorkSmokeUserStart);
-            const uint32_t faultStart=workSmokeTicks;
-            Require(GtosWorkStartUserProbe(worker.apicId,space,pc,stacks[0],useFp),
+            const CPUState frame = UserFrame(pc, stacks[0]);
+            const CpuWorkUserRequest request {frame, 7, 11, 2, policy, 0};
+            Require(pool.SubmitUser(worker.apicId, space, request) == CpuWorkAccepted,
                     "start the real CPL3 fault on a separate AP");
-            CpuWorkUserObservation fault;
-            while (!GtosWorkReadUserProbe(worker.apicId,fault)) {
-                Require(workSmokeTicks-faultStart<200,"CPL3 fault returned to the AP worker");
-                asm volatile("pause");
-            }
+            CpuWorkUserResult fault;
+            WaitUser(pool, worker.apicId, fault);
             Require(fault.apicId==worker.apicId && fault.directory==directory
-                && fault.codeSelector==0x23 && fault.trapVector==6 && !fault.trapError
-                && !fault.faultAddress && fault.instruction==pc && fault.stack==stacks[0],
+                && fault.frame.cs==0x23 && fault.frame.vector==6 && !fault.frame.error
+                && !fault.faultAddress && fault.frame.eip==pc && fault.frame.esp==stacks[0],
                 "AP returned the faulting user PC and released the address space");
             WorkRequest job(WorkIntegerHash,16,31);
             CpuWorkTicket ticket;
@@ -170,7 +200,7 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     CpuStartup startup;CpuWorkPool pool;
     Require(!pool.Prepare(startup,frames),"reject unprepared AP resources");
     Require(startup.Prepare(cpu.GetInfo(),frames,limit),"AP resource preparation");
-    Require(pool.Prepare(startup,frames,Contains(command,"tcg-reset-mtrrs")),"worker preparation retries successfully");
+    Require(pool.Prepare(startup,frames,Contains(command,"tcg-reset-mtrrs"),true),"worker preparation retries successfully");
     memory::KernelPaging unprepared;
     Require(!pool.Start(unprepared)&&pool.GetReport().error==CpuWorkPoolBadPaging,"reject unprepared page tables");
     memory::KernelPaging paging;memory::PagingDeviceRange devices[]={{0xA0000,0x20000},{0xFEE00000,4096}};
