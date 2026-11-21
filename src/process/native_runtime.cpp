@@ -688,7 +688,10 @@ CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
     }
     GtosEventWaitRequest request;
     ProcessAddressSpace& space = thread.Space();
-    if (!space.CopyFromUser(&request, cpu->ebx, sizeof(request))) {
+    // The BSP guard holds across both snapshots. Recheck each user range
+    // against the same layout before either can affect an event's state.
+    if (!space.CheckCopyLayout() ||
+        !space.CopyFromUserWithCheckedLayout(&request, cpu->ebx, sizeof(request))) {
         cpu->eax = (uint32_t)GTOS_EVENT_ERR_BAD_ADDRESS; return cpu;
     }
     if (request.version != GTOS_EVENT_ABI_VERSION) {
@@ -699,7 +702,8 @@ CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
         cpu->eax = (uint32_t)GTOS_EVENT_ERR_INVALID; return cpu;
     }
     uint32_t handles[GTOS_EVENT_WAIT_LIMIT];
-    if (!space.CopyFromUser(handles, request.handles_va, request.count * sizeof(uint32_t))) {
+    if (!space.CopyFromUserWithCheckedLayout(handles, request.handles_va,
+            request.count * sizeof(uint32_t))) {
         cpu->eax = (uint32_t)GTOS_EVENT_ERR_BAD_ADDRESS; return cpu;
     }
     int32_t result = events->Select(thread.process->status.id, handles, request.count);
