@@ -96,7 +96,7 @@ bool Task::UserMode() const { return userMode; }
 
 TaskManager::TaskManager() : numTasks(0), currentTask(-1), bootContext(0),
     ticks(0), clock(), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0),
-    nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0) {
+    nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0), applicationProcessorCount(0) {
     for (int i = 0; i < 256; ++i) tasks[i] = 0;
 }
 TaskManager::~TaskManager() {}
@@ -148,8 +148,9 @@ bool TaskManager::WakeTask(Task* task) {
 }
 bool TaskManager::SetAffinity(Task* task, uint32_t cpuMask) {
     InterruptGuard guard;
+    const uint32_t supported = (1U << OnlineProcessors()) - 1;
     if (IndexOf(task) < 0 || task->state == TaskTerminated || task->state == TaskOnApplicationProcessor
-        || (cpuMask != 1 && (cpuMask != 3 || !dispatchApplication || !task->userMode))) return false;
+        || !(cpuMask & 1) || (cpuMask & ~supported) || (cpuMask != 1 && !task->userMode)) return false;
     task->affinityMask = cpuMask;
     return true;
 }
@@ -288,7 +289,7 @@ uint32_t TaskManager::BootTicks() const { return bootTicks; }
 uint32_t TaskManager::ContextSwitches() const { return switches; }
 int TaskManager::TaskCount() const { return numTasks; }
 Task* TaskManager::CurrentTask() const { return currentTask < 0 ? 0 : tasks[currentTask]; }
-uint32_t TaskManager::OnlineProcessors() const { return dispatchApplication ? 2 : 1; }
+uint32_t TaskManager::OnlineProcessors() const { return 1 + applicationProcessorCount; }
 
 bool TaskManager::RunSelfTests(GlobalDescriptorTable* gdt) {
     TaskManager manager;

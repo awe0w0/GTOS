@@ -6,55 +6,68 @@ using namespace gtos;
 using namespace gtos::hardwarecommunication;
 using namespace gtos::process;
 
-bool NativeRuntime::EnableApplicationProcessor(CpuWorkPool& pool, uint32_t apicId) {
+uint32_t NativeRuntime::EnableApplicationProcessors(CpuWorkPool& pool, uint32_t maximum) {
     memory::InterruptGuard guard;
     if (!SafeKernelContext() || !threadsEnabled || !fp.Enabled() || !pool.Started()
-        || scheduler->dispatchApplication || apicId >= 255) return false;
+        || scheduler->dispatchApplication || !maximum || maximum > MaximumApplicationProcessors) return 0;
     bool admitted = false;
     for (uint32_t i = 0; i < slotCount; ++i)
         if (slots[i].occupied && slots[i].status.live && slots[i].process->content)
             admitted = true;
-    if (!admitted) return false;
+    if (!admitted) return 0;
+
+    ApplicationProcessorState& ap = applicationProcessor;
     CpuWorkerSnapshot worker;
-    bool ready = false;
-    for (uint32_t i = 0; pool.GetWorker(i, worker); ++i)
-        if (worker.apicId == apicId && worker.state == CpuWorkerIdle) ready = true;
-    if (!ready) return false;
-    applicationProcessor.pool = &pool;
-    applicationProcessor.apicId = apicId;
-    applicationProcessor.recall = &RecallApplicationProcessor;
+    for (uint32_t i = 0; ap.count < maximum && pool.GetWorker(i, worker); ++i) {
+        if (worker.state == CpuWorkerIdle)
+            ap.lanes[ap.count++].apicId = worker.apicId;
+    }
+    if (!ap.count) return 0;
+    ap.pool = &pool;
+    ap.recall = &RecallApplicationProcessor;
     scheduler->applicationDispatcher = this;
     scheduler->dispatchApplication = &ScheduleApplicationProcessor;
+    scheduler->applicationProcessorCount = ap.count;
+    const uint32_t affinity = (1U << scheduler->OnlineProcessors()) - 1;
     for (uint32_t i = 0; i < slotCount; ++i)
         if (slots[i].occupied && slots[i].status.live && slots[i].process->content)
-            scheduler->SetAffinity(&slots[i].task, 3);
-    return true;
+            scheduler->SetAffinity(&slots[i].task, affinity);
+    return ap.count;
 }
 
-bool NativeRuntime::CollectApplicationProcessor() {
+bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
     ApplicationProcessorState& ap = applicationProcessor;
-    Slot& thread = *ap.running;
+    ApplicationProcessorLane& lane = ap.lanes[index];
+    Slot& thread = *lane.running;
     Task* local = scheduler->CurrentTask();
     if (local && local->userMode && local->directoryAddress != thread.task.directoryAddress)
         return false;
     CpuWorkUserResult result;
-    const CpuWorkCollectStatus status = ap.pool->CollectUser(ap.apicId, result);
-    if (status == CpuWorkPending || status == CpuWorkTicketInvalid) return false;
-    ap.running = 0;
-    ap.interruptRequested = false;
-    const bool timer = ap.timerInterrupt;
-    ap.timerInterrupt = false;
+    const CpuWorkCollectStatus status = ap.pool->CollectUser(lane.apicId, result);
+    if (status == CpuWorkPending) return false;
+    if (status == CpuWorkTicketInvalid) {
+        if (!lane.limited) ++ap.statistics.failures;
+        lane.limited = true;
+        return false;
+    }
+    lane.running = 0;
+    lane.interruptRequested = false;
+    const bool timer = lane.timerInterrupt;
+    lane.timerInterrupt = false;
     if (thread.task.state == TaskTerminated || !thread.status.live) return true;
     if (status == CpuWorkFailed) {
         ++ap.statistics.failures;
-        ap.limited = true;
+        lane.limited = true;
         thread.task.state = TaskReady;
         return true;
     }
     if (result.directory != thread.task.directoryAddress || result.frame.cs != 0x23
         || thread.task.state != TaskOnApplicationProcessor || !fp.Import(thread.fp, result.fpImage))
         fp.Panic("application processor result");
-    if (result.enteredUser) ++ap.statistics.entered;
+    if (result.enteredUser) {
+        ++ap.statistics.entered;
+        ap.statistics.executedCpuMask |= 1U << (index + 1);
+    }
     *thread.task.cpustate = result.frame;
     if (result.frame.vector == 0xF1) {
         if (result.enteredUser) {
@@ -66,43 +79,68 @@ bool NativeRuntime::CollectApplicationProcessor() {
         }
         thread.task.state = TaskReady;
     } else {
-        ap.faultAddress = result.faultAddress;
-        ap.pending = &thread;
+        lane.faultAddress = result.faultAddress;
+        lane.pending = &thread;
     }
     return true;
 }
 
-bool NativeRuntime::RecallApplicationProcessor(NativeRuntime& runtime, Slot&) {
+bool NativeRuntime::RecallApplicationProcessor(NativeRuntime& runtime, Slot& process) {
     ApplicationProcessorState& ap = runtime.applicationProcessor;
-    if (runtime.CollectApplicationProcessor()) return true;
-    ++ap.statistics.recalls;
-    if (!ap.interruptRequested) ap.interruptRequested = ap.pool->InterruptUser(ap.apicId);
+    bool waiting = false;
+    // Request every stop before polling. A layout mutation cannot start
+    // until every worker using this process has returned its lease.
+    for (uint32_t i = 0; i < ap.count; ++i) {
+        ApplicationProcessorLane& lane = ap.lanes[i];
+        if (!lane.running || lane.running->process != &process || runtime.CollectApplicationProcessor(i)) continue;
+        ++ap.statistics.recalls;
+        if (!lane.interruptRequested) lane.interruptRequested = ap.pool->InterruptUser(lane.apicId);
+        waiting = true;
+    }
+    if (!waiting) return true;
     for (uint32_t poll = 0; poll < 4000000U; ++poll) {
-        if (runtime.CollectApplicationProcessor()) return true;
+        waiting = false;
+        for (uint32_t i = 0; i < ap.count; ++i) {
+            ApplicationProcessorLane& lane = ap.lanes[i];
+            if (lane.running && lane.running->process == &process && !runtime.CollectApplicationProcessor(i))
+                waiting = true;
+        }
+        if (!waiting) return true;
         asm volatile("pause");
     }
-    // Keep the lease on a lost worker. A map operation or group reap may
-    // proceed only after the pool confirms the AP is out of the directory.
-    ++ap.statistics.failures;
-    ap.limited = true;
-    ap.interruptRequested = false;
-    return false;
+    for (uint32_t i = 0; i < ap.count; ++i) {
+        ApplicationProcessorLane& lane = ap.lanes[i];
+        if (lane.running && lane.running->process == &process) {
+            ++ap.statistics.failures;
+            lane.limited = true;
+            lane.interruptRequested = false;
+        }
+    }
+    return false; // Retain live leases until there is positive stop evidence.
 }
 
 CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bool timer) {
     ApplicationProcessorState& ap = runtime.applicationProcessor;
     TaskManager& scheduler = *runtime.scheduler;
     if (ap.relaying) return 0;
-    if (ap.running && !runtime.CollectApplicationProcessor()) {
-        if (timer && !ap.interruptRequested) {
-            ap.interruptRequested = ap.pool->InterruptUser(ap.apicId);
-            ap.timerInterrupt = ap.interruptRequested;
+    uint32_t idle = 0;
+    for (uint32_t i = 0; i < ap.count; ++i) {
+        ApplicationProcessorLane& lane = ap.lanes[i];
+        if (lane.running && !runtime.CollectApplicationProcessor(i) && timer && !lane.interruptRequested) {
+            lane.interruptRequested = ap.pool->InterruptUser(lane.apicId);
+            lane.timerInterrupt = lane.interruptRequested;
         }
-        return 0;
+        if (!lane.running && !lane.pending && !lane.limited) idle |= 1U << (i + 1);
     }
-    if (ap.pending) {
-        Slot& thread = *ap.pending;
-        ap.pending = 0;
+    // A trapped thread holds its own saved frame. Deliver one trap through
+    // the ordinary BSP handlers, rotating the first worker examined.
+    for (uint32_t offset = 0; offset < ap.count; ++offset) {
+        const uint32_t index = (ap.nextReturn + offset) % ap.count;
+        ApplicationProcessorLane& lane = ap.lanes[index];
+        if (!lane.pending) continue;
+        Slot& thread = *lane.pending;
+        lane.pending = 0;
+        ap.nextReturn = (index + 1) % ap.count;
         const int slot = scheduler.IndexOf(&thread.task);
         if (slot < 0 || !thread.status.live || thread.task.state != TaskOnApplicationProcessor)
             runtime.fp.Panic("application processor trap owner");
@@ -114,22 +152,21 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             next = runtime.HandleSyscall(frame);
         } else {
             ++ap.statistics.faults;
-            next = runtime.HandleFault(frame, ap.faultAddress);
+            next = runtime.HandleFault(frame, lane.faultAddress);
         }
         ap.relaying = false;
         if (!next) runtime.fp.Panic("application processor trap dispatch");
         return next;
     }
-    if (ap.limited) return 0;
 
-    // Leave the first runnable content thread for the BSP. The next
-    // sibling can execute in parallel with it or with the desktop.
+    // Leave a runnable thread on the BSP. The first AP retains the existing
+    // round-robin policy, while further APs take sustained compute work.
     const int start = scheduler.currentTask < 0 ? 0 : scheduler.currentTask + 1;
     Slot* local = 0;
-    for (int offset = 0; offset < scheduler.numTasks; ++offset) {
-        const int index = (start + offset) % scheduler.numTasks;
-        Task& task = *scheduler.tasks[index];
-        if (task.state != TaskReady || !task.userMode || !(task.affinityMask & 2)
+    for (int offset = 0; idle && offset < scheduler.numTasks; ++offset) {
+        const int slot = (start + offset) % scheduler.numTasks;
+        Task& task = *scheduler.tasks[slot];
+        if (task.state != TaskReady || !task.userMode || !(task.affinityMask & ~1U)
             || task.nativeSlot >= runtime.slotCount) continue;
         Slot& thread = runtime.slots[task.nativeSlot];
         if (!thread.status.live || &thread.task != &task || !thread.process->content) continue;
@@ -137,20 +174,24 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         if (thread.process != local->process) continue;
         Task* previous = scheduler.CurrentTask();
         if (previous && previous->userMode && previous->directoryAddress != task.directoryAddress) return 0;
-
+        uint32_t eligible = idle & task.affinityMask;
+        if (task.statistics.runTicks - thread.syscallRunTick < 2) eligible &= 2U;
+        if (!eligible) continue;
+        const uint32_t index = __builtin_ctz(eligible) - 1;
+        ApplicationProcessorLane& lane = ap.lanes[index];
         const CpuWorkUserRequest request {*task.cpustate, thread.process->status.id,
             thread.status.id, task.nativeSlot, NativeFpSse2, &thread.fp.image};
-        const CpuWorkSubmitStatus submitted = ap.pool->SubmitUser(ap.apicId, thread.Space(), request);
+        const CpuWorkSubmitStatus submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
         if (submitted == CpuWorkAccepted || submitted == CpuWorkAcceptedWakeFailed) {
-            thread.task.state = TaskOnApplicationProcessor;
-            ++thread.task.statistics.dispatches;
-            ap.running = &thread;
+            task.state = TaskOnApplicationProcessor;
+            ++task.statistics.dispatches;
+            lane.running = &thread;
+            idle &= ~(1U << (index + 1));
             if (submitted == CpuWorkAcceptedWakeFailed) {
                 ++ap.statistics.failures;
-                ap.limited = true;
+                lane.limited = true;
             }
         }
-        break;
     }
     return 0;
 }

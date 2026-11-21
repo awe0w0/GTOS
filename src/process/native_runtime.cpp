@@ -250,6 +250,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.task.nativeId = id;
     slot.status.live = slot.occupied = true; ++statistics.created;
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
+    slot.syscallRunTick = 0;
     slot.eventWaitCount = 0; slot.eventWaitFrame = 0;
     slot.userStackBegin = stackBottom; slot.userStackEnd = UserStackTop;
     return true;
@@ -482,11 +483,15 @@ CPUState* NativeRuntime::Stop(Slot& slot, CPUState* cpu, uint32_t code) {
     return scheduler->Reschedule(cpu);
 }
 void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
-    QuiesceApplicationProcessor(process);
-    if (applicationProcessor.pending && applicationProcessor.pending->process == &process)
-        applicationProcessor.pending = 0;
-    NativeSurfaceBank::Instance().ReclaimOwner(process.status.id);
-    NativeWindows::Instance().ReclaimOwner(process.status.id);
+    const bool quiesced = QuiesceApplicationProcessor(process);
+    for (uint32_t i = 0; i < applicationProcessor.count; ++i) {
+        ApplicationProcessorLane& lane = applicationProcessor.lanes[i];
+        if (lane.pending && lane.pending->process == &process) lane.pending = 0;
+    }
+    if (quiesced) {
+        NativeSurfaceBank::Instance().ReclaimOwner(process.status.id);
+        NativeWindows::Instance().ReclaimOwner(process.status.id);
+    }
     for (uint32_t i = 0; i < slotCount; ++i) {
         Slot& member = slots[i];
         if (!member.occupied || member.process != &process || !member.status.live) continue;
@@ -496,8 +501,7 @@ void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
     }
 }
 bool NativeRuntime::QuiesceApplicationProcessor(Slot& process) {
-    return !applicationProcessor.running || applicationProcessor.running->process != &process
-        || applicationProcessor.recall(*this, process);
+    return !applicationProcessor.count || applicationProcessor.recall(*this, process);
 }
 bool NativeRuntime::StackPinned(const Slot& process, uint32_t handle) const {
     if (!handle) return false;
@@ -566,6 +570,7 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     target->task.nativeSlot = index;
     target->task.cpuProcess = &process.task;
     target->task.affinityMask = process.task.affinityMask;
+    target->syscallRunTick = 0;
     if (!fp.Initialize(target->fp, nextId)) return GTOS_THREAD_ERR_BAD_STATE;
     if (!scheduler->AddTask(&target->task)) {
         fp.Invalidate(target->fp); return GTOS_THREAD_ERR_LIMIT;
@@ -682,6 +687,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     thread->eventWaitCount = 0; thread->eventWaitFrame = 0;
     Slot* slot = thread->process;
     Observe(*thread, *cpu, directory); ++thread->status.systemCalls;
+    if (applicationProcessor.count > 1) thread->syscallRunTick = thread->task.statistics.runTicks;
     cpu->eflags = (cpu->eflags & 0xCD5U) | 0x202U;
     switch (cpu->eax) {
     case GTOS_SYS_ENVIRONMENT_READ: {

@@ -94,6 +94,7 @@ namespace gtos {
             bool nativeFpEnabled;
             process::NativeRuntime* applicationDispatcher;
             CPUState* (*dispatchApplication)(process::NativeRuntime&, bool timer);
+            uint32_t applicationProcessorCount;
             CPUState* Dispatch(CPUState* cpustate, bool timer);
             CPUState* DispatchReady(int slot);
             void AccountUserTick(Task&);

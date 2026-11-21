@@ -1407,6 +1407,7 @@ static void ServiceContentShell() {
         LogValue("CONTENT AP PREEMPTIONS ", application.preemptions);
         LogValue("CONTENT AP RECALLS ", application.recalls);
         LogValue("CONTENT AP FAILURES ", application.failures);
+        LogValue("CONTENT AP EXECUTED CPU MASK ", application.executedCpuMask);
         LogValue("CONTENT SHELL FREE BASELINE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT SHELL FREE AFTER REAP ", freeAfter);
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);
@@ -3319,7 +3320,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     bool apsPrepared = cpuStartup.Prepare(cpu.GetInfo(), frames, firmwareLimit);
     CpuWorkPool workers;
     const bool contentApplicationProcessor = BootOption(mbi, "content-shell") &&
-                                             BootOption(mbi, "content-smp");
+        (BootOption(mbi, "content-smp") || BootOption(mbi, "content-smp-8"));
     bool workersPrepared = apsPrepared && workers.Prepare(cpuStartup, frames,
         BootOption(mbi, "tcg-reset-mtrrs"), contentApplicationProcessor);
     CpuStartupReport apReport = cpuStartup.GetReport();
@@ -3580,16 +3581,12 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
                 !largeWindowBacking || !StartContentShell(tasks, gdt, interrupts, cpu.GetInfo(), mbi)) {
                 printf("CONTENT SHELL LIMITED\n");
             } else if (contentApplicationProcessor) {
-                bool enabled = false;
-                CpuWorkerSnapshot worker;
-                for (uint32_t i = 0; workersStarted && workers.GetWorker(i, worker); ++i) {
-                    if (nativeRuntime.EnableApplicationProcessor(workers, worker.apicId)) {
-                        LogValue("CONTENT AP SCHEDULER APIC ", worker.apicId);
-                        enabled = true;
-                        break;
-                    }
-                }
-                if (!enabled) printf("CONTENT AP SCHEDULER UNAVAILABLE\n");
+                const uint32_t maximum = BootOption(mbi, "content-smp-8")
+                    ? process::NativeRuntime::MaximumApplicationProcessors : 1;
+                const uint32_t available = workersStarted
+                    ? nativeRuntime.EnableApplicationProcessors(workers, maximum) : 0;
+                if (available) LogValue("CONTENT AP SCHEDULER WORKERS ", available);
+                else printf("CONTENT AP SCHEDULER UNAVAILABLE\n");
             }
         } else {
             nativeDemoReady = nativeStacksPrepared && StartNativeDemo(tasks, gdt, mbi);

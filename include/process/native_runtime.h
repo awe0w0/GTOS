@@ -39,6 +39,7 @@ namespace gtos { namespace process {
     };
     struct NativeApplicationProcessorStatistics {
         uint32_t entered, systemCalls, faults, preemptions, recalls, failures;
+        uint32_t executedCpuMask;
     };
     // The BSP owns native kernel services. The runtime, GDT, allocator and
     // template must remain alive after activation (there is no deactivation API).
@@ -47,6 +48,7 @@ namespace gtos { namespace process {
         friend struct ::gtos::NativeClockFixture;
     public:
         static const uint32_t MaximumProcesses = GTOS_THREAD_SLOT_LIMIT;
+        static const uint32_t MaximumApplicationProcessors = 7;
         static const uint32_t CodeAddress = 0x40000000U;
         static const uint32_t DataAddress = 0x40002000U;
         static const uint32_t UserStackBottom = 0xBFFFD000U;
@@ -75,6 +77,7 @@ namespace gtos { namespace process {
             uint32_t stackFrames[KernelStackPages];
             Slot* process;
             uint32_t userStackBegin, userStackEnd, stackHandle;
+            uint32_t syscallRunTick;
             uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount;
             CPUState* eventWaitFrame;
             struct CodeRange { uint32_t begin, end; } code[Elf32MaximumSegments];
@@ -82,7 +85,8 @@ namespace gtos { namespace process {
             uint32_t codeCount, dataCount;
             bool occupied, content;
             Slot() : task((uint16_t)0, 0), process(this), userStackBegin(UserStackBottom),
-                userStackEnd(UserStackTop), stackHandle(0), eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
+                userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0),
+                eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
                 codeCount(0), dataCount(0), occupied(false), content(false) {}
             memory::ProcessAddressSpace& Space() { return process->space; }
             const memory::ProcessAddressSpace& Space() const { return process->space; }
@@ -105,18 +109,23 @@ namespace gtos { namespace process {
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
         NativeSharedMemoryEndpoint* sharedMemory;
-        struct ApplicationProcessorState {
-            hardwarecommunication::CpuWorkPool* pool;
+        struct ApplicationProcessorLane {
             Slot* running;
             Slot* pending;
             uint32_t apicId, faultAddress;
-            bool relaying, interruptRequested, timerInterrupt, limited;
+            bool interruptRequested, timerInterrupt, limited;
+        };
+        struct ApplicationProcessorState {
+            hardwarecommunication::CpuWorkPool* pool;
+            ApplicationProcessorLane lanes[MaximumApplicationProcessors];
+            uint32_t count, nextReturn;
+            bool relaying;
             NativeApplicationProcessorStatistics statistics;
             bool (*recall)(NativeRuntime&, Slot& process);
         } applicationProcessor;
         static CPUState* ScheduleApplicationProcessor(NativeRuntime&, bool timer);
         static bool RecallApplicationProcessor(NativeRuntime&, Slot& process);
-        bool CollectApplicationProcessor();
+        bool CollectApplicationProcessor(uint32_t index);
         bool QuiesceApplicationProcessor(Slot& process);
         uint8_t bounce[GTOS_NATIVE_WRITE_LIMIT + 1];
         static NativeRuntime* active;
@@ -152,7 +161,7 @@ namespace gtos { namespace process {
         NativeRuntime();
         // Boot-time opt-in after the content process has been admitted. The
         // worker remains valid for the lifetime of the native runtime.
-        bool EnableApplicationProcessor(hardwarecommunication::CpuWorkPool&, uint32_t apicId);
+        uint32_t EnableApplicationProcessors(hardwarecommunication::CpuWorkPool&, uint32_t maximum);
         NativeApplicationProcessorStatistics ApplicationProcessorStatistics() const;
         // Non-owning endpoint must outlive activation; attach only once, before Activate.
         bool AttachFiles(NativeFileEndpoint& endpoint);
