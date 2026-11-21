@@ -3,6 +3,7 @@
 #undef NativeProcessSmoke
 #include "../apps/native_content_build/gtos-platform/probe/memory_record.h"
 #include <memory/criticalsection.h>
+#include <process/native_events.h>
 #include <process/native_loopback.h>
 
 namespace {
@@ -111,8 +112,10 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         (const MultibootInfo*)multiboot, 0, 0};
     Require(paging.prepareIdentity(frames, config), "loopback paging");
     NativeLoopback loopback;
+    NativeEvents events;
     NativeRuntime runtime;
     Require(runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
+        loopback.AttachEvents(events) && runtime.AttachEvents(events) &&
         runtime.PrepareStacks(paging, frames), "loopback endpoint");
     Require(paging.enable() && paging.sealForSharedProcessors(), "loopback sealed paging");
     Require(runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2),
@@ -258,15 +261,16 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     runtime.ServiceContentChildLaunch();
     Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
         queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
-    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 14);
-    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 5);
+    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 22);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 7);
     gtos_perfetto_probe::Record queueProof = {};
     Require(runtime.ReadMemory(queueParent, gtos_perfetto_probe::RecordAddress, &queueProof, sizeof(queueProof)) &&
         queueProof.base == queue.result.id && queueProof.fault_address == queue.result.channel &&
-        queueParentStatus.directory != queueChildStatus.directory && runtime.Reap() == 2 &&
+        queueParentStatus.statistics.sleeps && queueParentStatus.directory != queueChildStatus.directory &&
+        runtime.Reap() == 2 && !events.Statistics().handles && !events.Statistics().objects &&
         frames.getStatistics().freeFrames == baseline, "launch broker returns the actual child and channel");
     CheckPairCapacity(loopback);
-    printf((char*)"CONTENT CHILD BROKER PASS requests=1 user_checks=19 reaped=2\n");
+    printf((char*)"CONTENT CHILD BROKER PASS requests=1 user_checks=29 reaped=2 events=0\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");

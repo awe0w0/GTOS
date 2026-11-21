@@ -13,6 +13,8 @@
 #define GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE 0x4777U
 #define GTOS_SYS_LOOPBACK_INFO 0x4778U
 #define GTOS_SYS_LOOPBACK_CLOSE 0x4779U
+#define GTOS_SYS_LOOPBACK_READ_EVENT 0x477AU
+#define GTOS_SYS_LOOPBACK_WRITE_EVENT 0x477BU
 
 // Trusted launch metadata names the child's private connected stream. The
 // value consists of eight lowercase hexadecimal digits owned by that child.
@@ -62,6 +64,10 @@ typedef struct GtosLoopbackInfo {
 // INFO uses OptionRequest.value as the address of a GtosLoopbackInfo result.
 // PEER_CLOSED means the remote handle was closed. END_OF_STREAM describes the
 // peer's write direction and may be set while queued bytes remain readable.
+// READ_EVENT and WRITE_EVENT return an owned, wait-only native event for a
+// connected stream. Readable data, EOF, writable capacity, or a terminal write
+// error make the corresponding operation ready. Closing the stream wakes both
+// events. The caller closes each returned event through the event ABI.
 // All handles are private to the calling process. No endpoint is reachable
 // through an external network interface.
 #ifdef __cplusplus

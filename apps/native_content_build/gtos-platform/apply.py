@@ -910,6 +910,7 @@ ADDITIONS = {
     'v8/tools/gtos_isolate_diagnostic/runtime/thread-core.cc': '../../native_v8_integration/overlay/tools/gtos_isolate_diagnostic/runtime/thread-core.cc',
     'third_party/rust-toolchain/lib/rustlib/src/rust/library/std/src/os/gtos.rs': 'rust/gtos_os_ffi.rs',
     'build/config/gtos/include/process/file_abi.h': '../../../include/process/file_abi.h',
+    'build/config/gtos/include/process/content_launch_abi.h': '../../../include/process/content_launch_abi.h',
     'build/config/gtos/include/process/loopback_abi.h': '../../../include/process/loopback_abi.h',
     'build/config/gtos/include/process/realtime_abi.h': '../../../include/process/realtime_abi.h',
     'build/config/gtos/include/common/version.h': '../../../include/common/version.h',

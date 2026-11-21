@@ -3,6 +3,7 @@
 #include <process/abi.h>
 #include <process/content_launch_abi.h>
 #include <process/environment_abi.h>
+#include <process/event_abi.h>
 #include <process/loopback_abi.h>
 
 extern "C" {
@@ -250,6 +251,15 @@ int TakeLaunch(unsigned ticket, GtosContentLaunchResult* result) {
         GTOS_CONTENT_LAUNCH_ABI_VERSION, ticket, reinterpret_cast<unsigned>(result), sizeof(*result)});
 }
 
+int WaitEvent(unsigned handle, unsigned ticks) {
+    return Call(GTOS_SYS_EVENT_WAIT, GtosEventWaitRequest{GTOS_EVENT_ABI_VERSION,
+        reinterpret_cast<unsigned>(&handle), 1, ticks});
+}
+
+int EventControl(unsigned operation, unsigned handle) {
+    return Call(operation, GtosEventControlRequest{GTOS_EVENT_ABI_VERSION, handle});
+}
+
 int RunQueuedParent() {
     const char arguments[] = "--type=renderer\0--probe-marker=gtos-child";
     const char badType[] = "--type=browser";
@@ -275,10 +285,21 @@ int RunQueuedParent() {
     if (!Check(rc == GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS) ||
         !Check(TakeLaunch(ticket, &child) == 0 && !child.status && child.process_id && child.channel) ||
         !Check(TakeLaunch(ticket, &child) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND)) return 42;
+    const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, child.channel);
+    const int writable = Control(GTOS_SYS_LOOPBACK_WRITE_EVENT, child.channel);
+    if (!Check(readable > 0 && writable > 0 && readable != writable) ||
+        !Check(EventControl(GTOS_SYS_EVENT_SET, readable) == GTOS_EVENT_ERR_PERMISSION) ||
+        !Check(WaitEvent(readable, 0) == GTOS_EVENT_ERR_TIMEOUT) ||
+        !Check(WaitEvent(writable, 0) == 0)) return 43;
     const char request = 'Q';
     char reply = 0;
     if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, child.channel, &request, 1) == 1) ||
-        !Check(PairRead(child.channel, &reply, 1) == 1 && reply == 'B')) return 43;
+        !Check(WaitEvent(readable, 80) == 0) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_READ, child.channel, &reply, 1) == 1 && reply == 'B') ||
+        !Check(WaitEvent(readable, 0) == GTOS_EVENT_ERR_TIMEOUT)) return 47;
+    if (!Check(Control(GTOS_SYS_LOOPBACK_CLOSE, child.channel) == 0 && WaitEvent(readable, 0) == 0) ||
+        !Check(EventControl(GTOS_SYS_EVENT_CLOSE, readable) == 0 &&
+            EventControl(GTOS_SYS_EVENT_CLOSE, writable) == 0)) return 48;
     native_memory_record.base = child.process_id;
     native_memory_record.fault_address = child.channel;
     native_memory_record.stage = 2;
@@ -304,7 +325,13 @@ int RunQueuedChild() {
         return 45;
     char byte = 0;
     const char reply = 'B';
-    if (!Check(PairRead(handle, &byte, 1) == 1 && byte == 'Q') ||
+    const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, handle);
+    unsigned delay = 0;
+    if (!Check(readable > 0 && WaitEvent(readable, 80) == 0) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_READ, handle, &byte, 1) == 1 && byte == 'Q') ||
+        !Check(Call(GTOS_SYS_EVENT_CREATE, GtosEventCreateRequest{GTOS_EVENT_ABI_VERSION, 0,
+            reinterpret_cast<unsigned>(&delay)}) == 0 && delay &&
+            WaitEvent(delay, 3) == GTOS_EVENT_ERR_TIMEOUT && EventControl(GTOS_SYS_EVENT_CLOSE, delay) == 0) ||
         !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1)) return 46;
     native_memory_record.stage = 2;
     return 0;

@@ -234,6 +234,8 @@ NativeRuntime::Slot* NativeRuntime::FreeSlot(uint32_t& index) {
 }
 bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& id,
                            uint32_t stackPages, const NativeEnvironment* environment) {
+    // Leave the upper half of the ID space to kernel-owned service handles.
+    if (!nextId || nextId > 0x7fffffffU) return false;
     const uint32_t stackBottom = UserStackTop - stackPages * 4096;
     if (!slot.space.MapNewRange(stackBottom, stackPages * 4096, true)
         || !slot.space.Seal()) return false;
@@ -934,6 +936,8 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE:
     case GTOS_SYS_LOOPBACK_INFO:
     case GTOS_SYS_LOOPBACK_CLOSE:
+    case GTOS_SYS_LOOPBACK_READ_EVENT:
+    case GTOS_SYS_LOOPBACK_WRITE_EVENT:
         cpu->eax = loopback ? (uint32_t)loopback->Call(
             slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx)
             : (uint32_t)GTOS_LOOPBACK_ERR_UNAVAILABLE;

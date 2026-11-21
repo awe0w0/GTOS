@@ -5,10 +5,13 @@
 
 namespace gtos { namespace process {
 
+class NativeEvents;
+
 class NativeLoopback final : public NativeLoopbackEndpoint {
 public:
     static const uint32_t MaximumSockets = 16;
     NativeLoopback();
+    bool AttachEvents(NativeEvents& events);
     bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
     void CloseForOwner(uint32_t owner, uint32_t handle) override;
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
@@ -16,17 +19,20 @@ public:
     void ReclaimOwner(uint32_t owner) override;
 private:
     enum State { Free, Unbound, Bound, Listening, Pending, Connected };
+    struct Watch { uint32_t handle; bool signalled; };
     struct Socket {
         State state;
         uint32_t owner, handle, peer, listener, backlog;
         uint32_t localPort, peerPort;
         uint32_t begin, queued;
         bool writeClosed;
+        Watch readWatch, writeWatch;
         uint8_t receive[GTOS_LOOPBACK_TRANSFER_LIMIT];
     };
     Socket sockets[MaximumSockets];
     uint32_t nextHandle, nextPort;
     uint8_t bounce[GTOS_LOOPBACK_TRANSFER_LIMIT];
+    NativeEvents* events;
 
     Socket* Find(uint32_t owner, uint32_t handle);
     Socket* FindListener(uint32_t port);
@@ -37,6 +43,10 @@ private:
     void Release(Socket& socket);
     uint32_t Link(const Socket& socket) const;
     Socket* Get(uint32_t link);
+    uint32_t ConnectedReady(Socket& socket);
+    void UpdateWatches(Socket& socket);
+    void SetWatch(Watch& watch, bool signalled);
+    int32_t WatchStream(Socket& socket, bool reading);
     int32_t Bind(Socket& socket, uint32_t port);
     int32_t Listen(Socket& socket, uint32_t backlog);
     int32_t Connect(Socket& sender, uint32_t port);

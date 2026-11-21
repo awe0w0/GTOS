@@ -1,4 +1,5 @@
 #include <memory/criticalsection.h>
+#include <process/native_events.h>
 #include <process/native_loopback.h>
 
 using namespace gtos::memory;
@@ -9,6 +10,7 @@ namespace {
     const uint32_t LastPort = 65535;
     const uint32_t BufferBytes = GTOS_LOOPBACK_TRANSFER_LIMIT;
     const uint32_t LastHandle = 0x7fffffffU;
+    const uint32_t KernelEventOwner = 0xffffffffU;
 
     template<class Request>
     int32_t ReadRequest(ProcessAddressSpace& space, uint32_t address,
@@ -22,8 +24,15 @@ namespace {
 }
 
 NativeLoopback::NativeLoopback()
-    : nextHandle(1), nextPort(FirstEphemeralPort) {
+    : nextHandle(1), nextPort(FirstEphemeralPort), events(nullptr) {
     for (auto& socket : sockets) socket.state = Free;
+}
+
+bool NativeLoopback::AttachEvents(NativeEvents& service) {
+    InterruptGuard guard;
+    if (events || nextHandle != 1) return false;
+    events = &service;
+    return true;
 }
 
 NativeLoopback::Socket* NativeLoopback::Find(uint32_t owner, uint32_t handle) {
@@ -63,6 +72,7 @@ void NativeLoopback::Initialize(Socket& socket, uint32_t owner, State state) {
     socket.peer = socket.listener = socket.backlog = 0;
     socket.localPort = socket.peerPort = socket.begin = socket.queued = 0;
     socket.writeClosed = false;
+    socket.readWatch = socket.writeWatch = {};
 }
 
 NativeLoopback::Socket* NativeLoopback::Allocate(uint32_t owner, State state) {
@@ -112,12 +122,72 @@ void NativeLoopback::Release(Socket& socket) {
         const uint32_t listener = Link(socket);
         for (auto& pending : sockets) {
             if (pending.state != Pending || pending.listener != listener) continue;
-            if (Socket* peer = Get(pending.peer)) peer->peer = 0;
+            if (Socket* peer = Get(pending.peer)) {
+                peer->peer = 0;
+                UpdateWatches(*peer);
+            }
             pending.state = Free;
         }
     }
-    if (Socket* peer = Get(socket.peer)) peer->peer = 0;
+    if (Socket* peer = Get(socket.peer)) {
+        peer->peer = 0;
+        UpdateWatches(*peer);
+    }
+    Watch* watches[] = {&socket.readWatch, &socket.writeWatch};
+    for (Watch* watch : watches) {
+        if (!watch->handle) continue;
+        SetWatch(*watch, true);
+        events->Close(KernelEventOwner, watch->handle);
+        *watch = {};
+    }
     socket.state = Free;
+}
+
+uint32_t NativeLoopback::ConnectedReady(Socket& socket) {
+    Socket* peer = Get(socket.peer);
+    uint32_t ready = socket.queued ? GTOS_LOOPBACK_READABLE : 0;
+    if (!peer || peer->writeClosed) ready |= GTOS_LOOPBACK_END_OF_STREAM;
+    if (!peer) ready |= GTOS_LOOPBACK_PEER_CLOSED;
+    if (peer && !socket.writeClosed && peer->queued < BufferBytes) ready |= GTOS_LOOPBACK_WRITABLE;
+    return ready;
+}
+
+void NativeLoopback::SetWatch(Watch& watch, bool signalled) {
+    if (!watch.handle || watch.signalled == signalled) return;
+    watch.signalled = signalled;
+    if (signalled) events->Set(KernelEventOwner, watch.handle);
+    else events->Reset(KernelEventOwner, watch.handle);
+}
+
+void NativeLoopback::UpdateWatches(Socket& socket) {
+    if (!socket.readWatch.handle && !socket.writeWatch.handle) return;
+    const uint32_t ready = ConnectedReady(socket);
+    SetWatch(socket.readWatch, ready & (GTOS_LOOPBACK_READABLE | GTOS_LOOPBACK_END_OF_STREAM));
+    SetWatch(socket.writeWatch, socket.writeClosed ||
+        (ready & (GTOS_LOOPBACK_WRITABLE | GTOS_LOOPBACK_PEER_CLOSED)));
+}
+
+int32_t NativeLoopback::WatchStream(Socket& socket, bool reading) {
+    if (!events) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
+    if (socket.state != Connected) return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
+    Watch& watch = reading ? socket.readWatch : socket.writeWatch;
+    const bool create = !watch.handle;
+    if (create) {
+        const int32_t handle = events->CreateForOwner(KernelEventOwner, GTOS_EVENT_MANUAL_RESET);
+        if (handle <= 0) return GTOS_LOOPBACK_ERR_LIMIT;
+        watch.handle = static_cast<uint32_t>(handle);
+    }
+    const int32_t copy = events->DuplicateForOwner(KernelEventOwner, watch.handle,
+        socket.owner, GTOS_EVENT_RIGHT_WAIT);
+    if (copy <= 0) {
+        if (create) {
+            events->Close(KernelEventOwner, watch.handle);
+            watch = {};
+        }
+        return GTOS_LOOPBACK_ERR_LIMIT;
+    }
+    UpdateWatches(socket);
+    return copy;
 }
 
 int32_t NativeLoopback::Bind(Socket& socket, uint32_t port) {
@@ -197,6 +267,8 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
         if (!space.CopyToUser(request.buffer, bounce, count)) return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
         socket.begin = (socket.begin + count) % BufferBytes;
         socket.queued -= count;
+        UpdateWatches(socket);
+        if (peer) UpdateWatches(*peer);
         return static_cast<int32_t>(count);
     }
     if (!peer || socket.writeClosed) return GTOS_LOOPBACK_ERR_BROKEN_PIPE;
@@ -206,6 +278,8 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
     for (uint32_t i = 0; i < count; ++i)
         peer->receive[(peer->begin + peer->queued + i) % BufferBytes] = bounce[i];
     peer->queued += count;
+    UpdateWatches(socket);
+    UpdateWatches(*peer);
     return static_cast<int32_t>(count);
 }
 
@@ -220,12 +294,7 @@ int32_t NativeLoopback::Info(Socket& socket, ProcessAddressSpace& space, uint32_
             }
         }
     } else if (socket.state == Connected) {
-        const Socket* peer = Get(socket.peer);
-        if (socket.queued) info.ready |= GTOS_LOOPBACK_READABLE;
-        if (!peer || peer->writeClosed) info.ready |= GTOS_LOOPBACK_END_OF_STREAM;
-        if (!peer) info.ready |= GTOS_LOOPBACK_PEER_CLOSED;
-        if (peer && !socket.writeClosed && peer->queued < BufferBytes)
-            info.ready |= GTOS_LOOPBACK_WRITABLE;
+        info.ready = ConnectedReady(socket);
     }
     return space.CopyToUser(output, &info, sizeof(info)) ? 0 : GTOS_LOOPBACK_ERR_BAD_ADDRESS;
 }
@@ -261,7 +330,9 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
     case GTOS_SYS_LOOPBACK_OPEN:
     case GTOS_SYS_LOOPBACK_ACCEPT:
     case GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE:
-    case GTOS_SYS_LOOPBACK_CLOSE: {
+    case GTOS_SYS_LOOPBACK_CLOSE:
+    case GTOS_SYS_LOOPBACK_READ_EVENT:
+    case GTOS_SYS_LOOPBACK_WRITE_EVENT: {
         GtosLoopbackControlRequest request;
         const int32_t error = ReadRequest(space, address, bytes, request);
         if (error) return error;
@@ -273,9 +344,13 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
         Socket* socket = Find(owner, request.handle);
         if (!socket) return GTOS_LOOPBACK_ERR_BAD_HANDLE;
         if (operation == GTOS_SYS_LOOPBACK_ACCEPT) return Accept(*socket);
+        if (operation == GTOS_SYS_LOOPBACK_READ_EVENT || operation == GTOS_SYS_LOOPBACK_WRITE_EVENT)
+            return WatchStream(*socket, operation == GTOS_SYS_LOOPBACK_READ_EVENT);
         if (operation == GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE) {
             if (socket->state != Connected) return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
             socket->writeClosed = true;
+            UpdateWatches(*socket);
+            if (Socket* peer = Get(socket->peer)) UpdateWatches(*peer);
         } else {
             Release(*socket);
         }

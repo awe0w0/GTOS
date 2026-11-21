@@ -666,7 +666,7 @@ sources = ['src/gdt.cpp', 'src/multitasking.cpp', 'src/syscalls.cpp',
            'src/memory/physical.cpp', 'src/memory/bootstrap.cpp',
            'tests/i386_pure_virtual_runtime.cpp',
            'tests/' + observer]
-if args.component in ('event', 'wait', 'base_event'):
+if args.component in ('event', 'wait', 'base_event', 'loopback'):
     sources.append('src/process/native_events.cpp')
 if args.component == 'base_shared':
     sources.append('src/process/native_shared_memory.cpp')
