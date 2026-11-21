@@ -1,0 +1,24 @@
+--- a/cc/trees/layer_tree_host_impl.cc
++++ b/cc/trees/layer_tree_host_impl.cc
+@@ -1850,9 +1850,19 @@
+   DCHECK(resource_pool_);
+   // Soft limit is used for resource pool such that memory returns to soft
+   // limit after going over.
++  size_t pool_memory_limit = global_tile_state_.soft_memory_limit_in_bytes;
++#if BUILDFLAG(IS_GTOS)
++  // Software compositing can have a current tile and a returned tile when a
++  // tab is hidden. The pool's existing expiry still releases unused tiles.
++  if (!visible_ && layer_tree_frame_sink_ &&
++      !layer_tree_frame_sink_->context_provider()) {
++    constexpr size_t kHiddenSoftwareTileBudget = 1024 * 1024;
++    pool_memory_limit =
++        std::min(policy.bytes_limit_when_visible, kHiddenSoftwareTileBudget);
++  }
++#endif
+   resource_pool_->SetResourceUsageLimits(
+-      global_tile_state_.soft_memory_limit_in_bytes,
+-      global_tile_state_.num_resources_limit);
++      pool_memory_limit, global_tile_state_.num_resources_limit);
+ 
+   DidModifyTilePriorities(/*pending_update_tiles=*/false);
+ }

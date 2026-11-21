@@ -15,6 +15,7 @@ candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
 INPUTS = {
+    'cc/trees/layer_tree_host_impl.cc': 'ce4d5a1a1f1cd2a046cb595c84a4168e316198bc5dfa79439b27bff04d9d58d0',
     'chrome/app/resources/BUILD.gn': '6bd6ac5c252133784b4a6f207b766dae1ca058024c6a201f4cc95cc8affbe359',
     'chrome/common/BUILD.gn': '2f554ebf39f3c798b01deeadb6f54d1845f19763668702aad22230838529e798',
     'components/services/storage/public/cpp/filesystem/filesystem_impl.cc': 'ca76030394b7f8d26697c5c709d97abe462b22e459a123b300f08bfac8ec2374',
