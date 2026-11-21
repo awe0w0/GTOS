@@ -1,6 +1,7 @@
 #include "record.h"
 #include <process/abi.h>
 #include <process/identity_abi.h>
+#include <process/thread_slot_abi.h>
 #include <process/vm_abi.h>
 extern "C" {
 __attribute__((section(".data.process_info_record"),used))
@@ -59,8 +60,18 @@ static void Sample() {
     unsigned operation=GTOS_SYS_PROCESS_IDENTITY, process=0xffffffffU, thread=0xffffffffU, canary=0x3fffffffU;
     asm volatile("int $0x80" : "+a"(operation), "+b"(process), "+d"(thread), "+c"(canary) : : "cc");
     Require(operation==0 && process==value.process_id && thread==value.thread_id && canary==0x3fffffffU,13);
+    unsigned slot, slotThread;
+    operation=GTOS_SYS_THREAD_SLOT_IDENTITY;
+    asm volatile("int $0x80" : "+a"(operation), "=b"(slot), "=d"(slotThread) : : "cc");
     const auto identity=gtos::native::CurrentProcessIdentity();
-    Require(identity.process_id==value.process_id && identity.thread_id==value.thread_id,14);
+    const auto current=gtos::native::CurrentThreadSlot();
+    using gtos::native::detail::ReadIdentityLimit;
+    Require(operation==0 && identity.process_id==process && identity.thread_id==thread
+        && gtos::native::CurrentThreadIdentity()==thread
+        && current.index==slot && current.thread_id==thread && slotThread==thread
+        && ReadIdentityLimit(GTOS_IDENTITY_PROCESS_SELECTOR)==process
+        && ReadIdentityLimit(GTOS_IDENTITY_THREAD_SELECTOR)==thread
+        && ReadIdentityLimit(GTOS_IDENTITY_SLOT_SELECTOR)==slot+1,14);
     if(!native_process_info_record.first.version)Copy(&native_process_info_record.first,&value,sizeof(value));
     Copy(&native_process_info_record.last,&value,sizeof(value));
 }

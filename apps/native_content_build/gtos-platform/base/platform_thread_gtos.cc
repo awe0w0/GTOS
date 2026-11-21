@@ -92,7 +92,7 @@ bool StartDelegate(size_t stack_size, PlatformThreadBase::Delegate* delegate,
 }  // namespace
 
 PlatformThreadId PlatformThreadBase::CurrentId() {
-  return PlatformThreadId(gtos::native::CurrentProcessIdentity().thread_id);
+  return PlatformThreadId(gtos::native::CurrentThreadIdentity());
 }
 
 PlatformThreadRef PlatformThreadBase::CurrentRef() {

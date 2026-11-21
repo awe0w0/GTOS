@@ -1,4 +1,6 @@
 #include <gdt.h>
+#include <process/identity_abi.h>
+#include <process/thread_slot_abi.h>
 
 using namespace gtos;
 
@@ -10,6 +12,7 @@ GlobalDescriptorTable::GlobalDescriptorTable(Processor processor)
       userCodeSegmentSelector(0, 0xFFFFFFFF, 0xFA),
       userDataSegmentSelector(0, 0xFFFFFFFF, 0xF2),
       taskSegmentSelector((uint32_t)&taskState, sizeof(TaskStateSegment) - 1, 0x89),
+      userIdentity{},
       taskStateLoaded(false), taskRegisterLoaded(false) {
     static_assert(sizeof(TaskStateSegment) == 104, "i386 TSS layout");
     for (uint32_t i = 0; i < sizeof(taskState); ++i) ((uint8_t*)&taskState)[i] = 0;
@@ -22,7 +25,7 @@ void GlobalDescriptorTable::Activate() {
     struct __attribute__((packed)) {
         uint16_t limit;
         uint32_t base;
-    } gdtr = {(uint16_t)(7 * sizeof(SegmentDescriptor) - 1), (uint32_t)this};
+    } gdtr = {(uint16_t)DescriptorTableLimit(), (uint32_t)this};
 #ifndef GTOS_NATIVE_RUNTIME_HOST_TEST
     asm volatile("lgdt %0" : : "m"(gdtr) : "memory");
     asm volatile("mov $0x18, %%ax; mov %%ax, %%ds; mov %%ax, %%es; "
@@ -115,6 +118,26 @@ uint32_t GlobalDescriptorTable::SegmentDescriptor::Limit() {
 uint16_t GlobalDescriptorTable::UserCodeSegmentSelector() { return 0x23; }
 uint16_t GlobalDescriptorTable::UserDataSegmentSelector() { return 0x2B; }
 void GlobalDescriptorTable::SetKernelStack(uint32_t top) { taskState.esp0 = top; }
+
+namespace {
+    uint64_t UserIdentityDescriptor(uint32_t value) {
+        // Byte granularity, DPL 3, read-only data, P=0. LSL can inspect the
+        // limit, but a segment register cannot be loaded with this descriptor.
+        return (uint64_t(0x70) << 40) | (uint64_t(value & 0xF0000U) << 32) |
+            (value & 0xFFFFU);
+    }
+}
+
+void GlobalDescriptorTable::SetUserIdentity(uint32_t processId, uint32_t threadId, uint32_t slot) {
+    if (!processId || !threadId || processId > GTOS_IDENTITY_LIMIT || threadId > GTOS_IDENTITY_LIMIT
+        || slot >= GTOS_CONTENT_THREAD_SLOT_LIMIT) {
+        userIdentity[0] = userIdentity[1] = userIdentity[2] = 0;
+        return;
+    }
+    userIdentity[0] = UserIdentityDescriptor(processId);
+    userIdentity[1] = UserIdentityDescriptor(threadId);
+    userIdentity[2] = UserIdentityDescriptor(slot + 1);
+}
 #ifdef GTOS_NATIVE_RUNTIME_HOST_TEST
 // The host cannot execute STR, SGDT or read a descriptor table, so the host test supplies the three machine-level reads
 // through these symbols and the observation code below is the production code. The host never claims to have observed
@@ -332,5 +355,5 @@ uint32_t GlobalDescriptorTable::DescriptorTableBase() const {
     return (uint32_t)(__SIZE_TYPE__)this;
 }
 uint32_t GlobalDescriptorTable::DescriptorTableLimit() const {
-    return (uint32_t)(7 * sizeof(SegmentDescriptor) - 1);
+    return (uint32_t)((const uint8_t*)(userIdentity + 3) - (const uint8_t*)this - 1);
 }

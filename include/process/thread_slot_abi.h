@@ -28,11 +28,16 @@ static_assert(sizeof(GtosThreadSlotInfo)==12,"Thread slot response ABI");
 
 #if defined(__GTOS__) && defined(__i386__)
 #include <process/abi.h>
+#include <process/identity_abi.h>
 
 namespace gtos {
 namespace native {
 
 inline GtosThreadSlotInfo CurrentThreadSlot() {
+    const unsigned slot = detail::ReadIdentityLimit(GTOS_IDENTITY_SLOT_SELECTOR);
+    const unsigned id = detail::ReadIdentityLimit(GTOS_IDENTITY_THREAD_SELECTOR);
+    if (slot && slot <= GTOS_CONTENT_THREAD_SLOT_LIMIT && id)
+        return {GTOS_THREAD_SLOT_ABI_VERSION, slot - 1, id};
     GtosThreadSlotInfo info{GTOS_THREAD_SLOT_ABI_VERSION, 0, 0};
     unsigned call = GTOS_SYS_THREAD_SLOT_IDENTITY;
     asm volatile("int $0x80" : "+a"(call), "=b"(info.index), "=d"(info.thread_id)

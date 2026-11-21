@@ -59,7 +59,7 @@ void Task::Initialize(uint16_t codeSelector, void (*entry)()) {
     cpustate = (CPUState*)(stack + sizeof(stack) - sizeof(CPUState) - 12);
     cpustate->ds = cpustate->es = cpustate->fs = cpustate->gs = 0x18;
     userMode = false; directoryAddress = kernelStackTop = 0;
-    nativeSlot = ~0U;
+    nativeSlot = ~0U; nativeId = 0;
     cpustate->eax = cpustate->ebx = cpustate->ecx = cpustate->edx = 0;
     cpustate->esi = cpustate->edi = cpustate->ebp = 0;
     cpustate->vector = cpustate->error = 0;
@@ -196,10 +196,11 @@ CPUState* TaskManager::SelectContext(Task* task, CPUState* frame) {
         const uint32_t directory = user ? task->directoryAddress : kernelDirectory;
         if (user) {
             nativeGdt->SetKernelStack(task->kernelStackTop);
+            nativeGdt->SetUserIdentity(task->cpuProcess->nativeId, task->nativeId, task->nativeSlot);
             // Return only arithmetic flags + DF, with IF forced on. Users
             // cannot carry NT/VM/IOPL/AC or reserved flags into a resumed frame.
             frame->eflags = (frame->eflags & 0xCD5U) | 0x202U;
-        }
+        } else nativeGdt->SetUserIdentity(0, 0, 0);
         uint32_t current; asm volatile("mov %%cr3,%0" : "=r"(current));
         if (current != directory) asm volatile("mov %0,%%cr3" : : "r"(directory) : "memory");
         // Enabled ownership keeps TS guarded throughout C++ and restores only

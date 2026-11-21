@@ -28,6 +28,8 @@ namespace gtos {
             SegmentDescriptor userDataSegmentSelector;
             SegmentDescriptor taskSegmentSelector;
         private:
+            uint64_t userIdentity[3];
+
             // An absent bitmap (base beyond limit) denies every user port access.
             struct TaskStateSegment {
                 uint32_t previous, esp0, ss0, esp1, ss1, esp2, ss2, cr3;
@@ -58,6 +60,7 @@ namespace gtos {
             uint16_t UserDataSegmentSelector();
             void LoadTaskState(uint32_t kernelStackTop);
             void SetKernelStack(uint32_t kernelStackTop);
+            void SetUserIdentity(uint32_t processId, uint32_t threadId, uint32_t slot);
 
             // The runtime's own task-state identity, reported from the object the runtime initialised.
             //

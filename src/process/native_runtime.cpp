@@ -279,6 +279,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     if (!scheduler->AddTask(&slot.task)) { fp.Invalidate(slot.fp); slot.environment.Clear(); return false; }
     Zero(&slot.status, sizeof(slot.status));
     id = slot.status.id = nextId++; slot.status.directory = slot.space.DirectoryAddress();
+    slot.task.nativeId = id;
     slot.status.live = slot.occupied = true; ++statistics.created;
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
     slot.eventWaitCount = 0; slot.eventWaitFrame = 0;
@@ -606,6 +607,7 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     target->eventWaitCount = 0; target->eventWaitFrame = 0;
     target->userStackBegin = begin; target->userStackEnd = end;
     target->status.id = nextId++; target->status.directory = space.DirectoryAddress();
+    target->task.nativeId = target->status.id;
     target->status.live = target->occupied = true; ++statistics.created;
     return 0;
 }
