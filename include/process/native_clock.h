@@ -2,6 +2,7 @@
 #define __GTOS__PROCESS__NATIVE_CLOCK_H
 #include <common/types.h>
 #include <process/clock_abi.h>
+#include <process/clock_page_abi.h>
 namespace gtos {
     class TaskManager;
     struct NativeClockFixture;
@@ -49,6 +50,17 @@ namespace gtos {
                 result.pit_input_hz = GTOS_CLOCK_PIT_INPUT_HZ;
                 result.pit_divisor = GTOS_CLOCK_PIT_DIVISOR;
                 return 0;
+            }
+            void Publish(GtosClockPage& page) const {
+                const uint32_t sequence = __atomic_load_n(&page.sequence, __ATOMIC_RELAXED);
+                __atomic_store_n(&page.sequence, sequence + 1, __ATOMIC_RELAXED);
+                __atomic_thread_fence(__ATOMIC_RELEASE);
+                __atomic_store_n(&page.status, exhausted ? GTOS_CLOCK_ERR_OVERFLOW : 0, __ATOMIC_RELAXED);
+                __atomic_store_n(&page.microseconds_low, uint32_t(microseconds), __ATOMIC_RELAXED);
+                __atomic_store_n(&page.microseconds_high, uint32_t(microseconds >> 32), __ATOMIC_RELAXED);
+                __atomic_store_n(&page.ticks_low, uint32_t(deliveredTicks), __ATOMIC_RELAXED);
+                __atomic_store_n(&page.ticks_high, uint32_t(deliveredTicks >> 32), __ATOMIC_RELAXED);
+                __atomic_store_n(&page.sequence, sequence + 2, __ATOMIC_RELEASE);
             }
             NativeClockCounter(const NativeClockCounter&);
             NativeClockCounter& operator=(const NativeClockCounter&);

@@ -4,7 +4,10 @@
 
 #include <time.h>
 
+#include <limits>
 #include <optional>
+
+#include <process/monotonic_clock_page.h>
 
 #include "base/check.h"
 #include "base/notreached.h"
@@ -15,6 +18,14 @@ namespace base {
 namespace {
 
 std::optional<TimeDelta> MaybeReadClock(clockid_t clock) {
+  if (clock == CLOCK_MONOTONIC) {
+    GtosClockReadResult value;
+    if (gtos::clock_page::Read(gtos::clock_page::Map(), value) &&
+        value.microseconds <= static_cast<unsigned long long>(
+                                  std::numeric_limits<int64_t>::max())) {
+      return Microseconds(static_cast<int64_t>(value.microseconds));
+    }
+  }
   timespec value{};
   if (clock_gettime(clock, &value) != 0) {
     return std::nullopt;

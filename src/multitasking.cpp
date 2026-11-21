@@ -95,7 +95,7 @@ uint32_t Task::AffinityMask() const { return affinityMask; }
 bool Task::UserMode() const { return userMode; }
 
 TaskManager::TaskManager() : numTasks(0), currentTask(-1), bootContext(0),
-    ticks(0), clock(), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0),
+    ticks(0), clock(), clockPage(0), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0),
     nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0), applicationProcessorCount(0) {
     for (int i = 0; i < 256; ++i) tasks[i] = 0;
 }
@@ -230,10 +230,18 @@ void TaskManager::AccountUserTick(Task& task) {
     task.cpuClock.Advance();
     task.cpuProcess->processCpuClock.Advance();
 }
+void TaskManager::SetClockPage(GtosClockPage* page) {
+    clockPage = page;
+    if (page) clock.Publish(*page);
+}
 CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
     // Called with IF clear on BSP. Only real PIT dispatch advances time.
     if (!cpustate) return cpustate;
-    if (timer) { ++ticks; clock.Advance(); }
+    if (timer) {
+        ++ticks;
+        clock.Advance();
+        if (clockPage) clock.Publish(*clockPage);
+    }
     int previous = currentTask;
     if (currentTask >= 0) {
         Task* task = tasks[currentTask];

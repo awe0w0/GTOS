@@ -88,7 +88,7 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), sharedMemory(0), applicationProcessor{} {
+    tcp(0), events(0), sharedMemory(0), clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
         Zero(&slots[i].status, sizeof(NativeStatus));
@@ -251,6 +251,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.status.live = slot.occupied = true; ++statistics.created;
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
     slot.syscallRunTick = 0;
+    slot.clockPageBase = 0;
     slot.eventWaitCount = 0; slot.eventWaitFrame = 0;
     slot.userStackBegin = stackBottom; slot.userStackEnd = UserStackTop;
     return true;
@@ -502,6 +503,40 @@ void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
 }
 bool NativeRuntime::QuiesceApplicationProcessor(Slot& process) {
     return !applicationProcessor.count || applicationProcessor.recall(*this, process);
+}
+int NativeRuntime::MapClockPage(Slot& process, uint32_t& base) {
+    InterruptGuard guard;
+    if (process.clockPageBase) {
+        base = process.clockPageBase;
+        return 0;
+    }
+    if (!QuiesceApplicationProcessor(process)) return GTOS_CLOCK_ERR_BAD_STATE;
+
+    uint32_t frame = clockPageFrame;
+    if (!frame) {
+        if (!frames->allocateContiguous(1, frame)) return GTOS_VM_ERR_NO_MEMORY;
+        if (!process.space.KernelAlias(frame, GTOS_CLOCK_PAGE_BYTES, true)) {
+            frames->freeContiguous(frame, 1);
+            return GTOS_CLOCK_ERR_BAD_STATE;
+        }
+        Zero(reinterpret_cast<void*>(frame), GTOS_CLOCK_PAGE_BYTES);
+    }
+
+    uint32_t region;
+    if (!process.space.MapSharedFrames(frame, GTOS_CLOCK_PAGE_BYTES, false, base, region)) {
+        if (!clockPageFrame) frames->freeContiguous(frame, 1);
+        return VmError(process.space.GetLastError());
+    }
+    if (!clockPageFrame) {
+        auto* page = reinterpret_cast<GtosClockPage*>(frame);
+        page->version = GTOS_CLOCK_PAGE_ABI_VERSION;
+        page->resolution_us = GTOS_CLOCK_RESOLUTION_US;
+        scheduler->SetClockPage(page);
+        clockPageFrame = frame;
+    }
+    process.clockPageBase = base;
+    ++clockPageUsers;
+    return 0;
 }
 bool NativeRuntime::StackPinned(const Slot& process, uint32_t handle) const {
     if (!handle) return false;
@@ -850,6 +885,17 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         if (status < 0) cpu->eax = (uint32_t)status;
         else cpu->eax = slot->space.CopyToUser(request.result_va, &result, sizeof(result))
             ? 0 : (uint32_t)GTOS_CPU_CLOCK_ERR_BAD_ADDRESS;
+        break;
+    }
+    case GTOS_SYS_CLOCK_MAP: {
+        if (cpu->ebx != GTOS_CLOCK_PAGE_ABI_VERSION) {
+            cpu->eax = (uint32_t)GTOS_CLOCK_ERR_UNSUPPORTED; break;
+        }
+        if (cpu->ecx) { cpu->eax = (uint32_t)GTOS_CLOCK_ERR_BAD_SIZE; break; }
+        uint32_t base = 0;
+        const int status = MapClockPage(*slot, base);
+        if (!status) cpu->ebx = base;
+        cpu->eax = (uint32_t)status;
         break;
     }
     case GTOS_SYS_CLOCK_READ: {
@@ -1309,6 +1355,14 @@ uint32_t NativeRuntime::Reap() {
         if (tcp) tcp->ReclaimOwner(process.status.id);
         if (events) events->ReclaimOwner(process.status.id);
         if (!process.space.Destroy()) continue;
+        if (process.clockPageBase) {
+            process.clockPageBase = 0;
+            if (!--clockPageUsers) {
+                scheduler->SetClockPage(0);
+                frames->freeContiguous(clockPageFrame, 1);
+                clockPageFrame = 0;
+            }
+        }
         if (sharedMemory) sharedMemory->ReclaimOwner(process.status.id);
         for (uint32_t j = 0; j < slotCount; ++j) {
             Slot& member = slots[j];

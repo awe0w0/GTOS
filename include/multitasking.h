@@ -87,6 +87,7 @@ namespace gtos {
             CPUState* bootContext;
             volatile uint32_t ticks;
             process::NativeClockCounter clock;
+            GtosClockPage* clockPage;
             uint32_t bootTicks;
             uint32_t switches;
             GlobalDescriptorTable* nativeGdt;
@@ -98,6 +99,7 @@ namespace gtos {
             CPUState* Dispatch(CPUState* cpustate, bool timer);
             CPUState* DispatchReady(int slot);
             void AccountUserTick(Task&);
+            void SetClockPage(GtosClockPage*);
             CPUState* SelectContext(Task* task, CPUState* state);
             int IndexOf(Task* task) const;
             TaskManager(const TaskManager&);

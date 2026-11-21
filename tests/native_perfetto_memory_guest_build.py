@@ -14,7 +14,7 @@ parser.add_argument('--clang-bin', required=True, type=Path)
 parser.add_argument('--generated', required=True, type=Path)
 parser.add_argument('--out', required=True, type=Path)
 parser.add_argument('--component', choices=['memory', 'cpu', 'event', 'wait', 'exit', 'partition', 'boringssl',
-                                            'base_identity', 'base_event', 'base_shared', 'base_tls', 'loopback',
+                                            'base_identity', 'base_event', 'base_shared', 'base_tls', 'loopback', 'clock_page',
                                             'native_thread', 'webrtc_thread', 'vp9', 'crt_arguments',
                                             'skia_semaphore', 'expat', 'address_text', 'net_protocol',
                                             'content_capacity', 'ffmpeg_webm', 'v8_platform',
@@ -57,6 +57,8 @@ component = {
                    'native_content_base_event_kernel.cpp', 'ContentBaseEventUnusedBaseline', 1),
     'base_shared': ('native_memory_record', None, 'base_shared_memory.cpp',
                     'native_content_shared_memory_kernel.cpp', 'ContentSharedMemoryUnusedBaseline', 2),
+    'clock_page': ('native_memory_record', None, 'clock_page.cpp',
+                   'native_content_clock_page_kernel.cpp', 'ClockPageUnusedBaseline', 2),
     'base_tls': ('native_memory_record', None, 'base_tls.cpp',
                  'native_content_identity_kernel.cpp', 'ContentIdentityUnusedBaseline', 1),
     'native_thread': ('native_memory_record', None, 'native_thread.cpp',
@@ -147,6 +149,8 @@ flags = ['--target=i686-unknown-none-elf', '-D__GTOS__=1', '-ffreestanding', '-f
          '-isystem' + str(args.clang_bin.parent / 'lib/clang/24/include')]
 if args.component == 'wait':
     flags += ['-I' + str(sdk / 'include')]
+if args.component == 'clock_page':
+    flags += ['-I' + str(repo / 'include'), '-I' + str(product / 'sdk')]
 if args.component == 'exit':
     flags += ['-I' + str(args.view), '-I' + str(args.view / 'third_party/abseil-cpp'),
               '-idirafter', str(repo / 'include')]

@@ -77,7 +77,7 @@ namespace gtos { namespace process {
             uint32_t stackFrames[KernelStackPages];
             Slot* process;
             uint32_t userStackBegin, userStackEnd, stackHandle;
-            uint32_t syscallRunTick;
+            uint32_t syscallRunTick, clockPageBase;
             uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount;
             CPUState* eventWaitFrame;
             struct CodeRange { uint32_t begin, end; } code[Elf32MaximumSegments];
@@ -85,7 +85,7 @@ namespace gtos { namespace process {
             uint32_t codeCount, dataCount;
             bool occupied, content;
             Slot() : task((uint16_t)0, 0), process(this), userStackBegin(UserStackBottom),
-                userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0),
+                userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0), clockPageBase(0),
                 eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
                 codeCount(0), dataCount(0), occupied(false), content(false) {}
             memory::ProcessAddressSpace& Space() { return process->space; }
@@ -109,6 +109,7 @@ namespace gtos { namespace process {
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
         NativeSharedMemoryEndpoint* sharedMemory;
+        uint32_t clockPageFrame, clockPageUsers;
         struct ApplicationProcessorLane {
             Slot* running;
             Slot* pending;
@@ -127,6 +128,7 @@ namespace gtos { namespace process {
         static bool RecallApplicationProcessor(NativeRuntime&, Slot& process);
         bool CollectApplicationProcessor(uint32_t index);
         bool QuiesceApplicationProcessor(Slot& process);
+        int MapClockPage(Slot& process, uint32_t& base);
         uint8_t bounce[GTOS_NATIVE_WRITE_LIMIT + 1];
         static NativeRuntime* active;
         Slot* Current(uint32_t* directory = 0);
