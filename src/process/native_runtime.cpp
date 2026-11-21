@@ -838,6 +838,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_FILE_READ:
     case GTOS_SYS_FILE_WRITE:
     case GTOS_SYS_FILE_READ_AT:
+    case GTOS_SYS_FILE_READ_BULK_AT:
     case GTOS_SYS_FILE_WRITE_AT:
     case GTOS_SYS_FILE_STREAM_MODE:
     case GTOS_SYS_FILE_SEEK:

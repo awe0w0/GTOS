@@ -160,13 +160,19 @@ ssize_t transfer_at(unsigned operation, int fd, const void *buffer, size_t bytes
   if (!buffer && bytes) return fail_with(EFAULT);
   char empty;
   if (!buffer) buffer = &empty;
-  const size_t counted = bytes > GTOS_FILE_TRANSFER_LIMIT ? GTOS_FILE_TRANSFER_LIMIT : bytes;
+  const bool bulk = operation == GTOS_SYS_FILE_READ_AT && bytes > GTOS_FILE_TRANSFER_LIMIT;
+  const size_t limit = bulk ? GTOS_FILE_BULK_READ_LIMIT : GTOS_FILE_TRANSFER_LIMIT;
+  const size_t counted = bytes > limit ? limit : bytes;
   const unsigned long long bits = static_cast<unsigned long long>(offset);
-  const GtosFilePositionedTransferRequest request{
+  GtosFilePositionedTransferRequest request{
       GTOS_FILE_ABI_VERSION, static_cast<unsigned>(fd), reinterpret_cast<unsigned>(buffer),
       static_cast<unsigned>(counted),
       static_cast<unsigned>(bits), static_cast<unsigned>(bits >> 32)};
-  const int result = call(operation, &request, sizeof(request));
+  int result = call(bulk ? GTOS_SYS_FILE_READ_BULK_AT : operation, &request, sizeof(request));
+  if (bulk && result == GTOS_FILE_ERR_VERSION) {
+    request.bytes = GTOS_FILE_TRANSFER_LIMIT;
+    result = call(operation, &request, sizeof(request));
+  }
   return result < 0 ? translate(result) : static_cast<ssize_t>(result);
 }
 

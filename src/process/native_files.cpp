@@ -21,8 +21,9 @@ namespace {
         return result;
     }
 }
-NativeFiles::NativeFiles(FileStore& files,const char* directory)
-    :store(files),writeDirectory(directory),statistics() {}
+NativeFiles::NativeFiles(FileStore& files,const char* directory,
+                       uint8_t (*bulkBuffer)[GTOS_FILE_BULK_READ_LIMIT])
+    :store(files),writeDirectory(directory),bulkReadBuffer(bulkBuffer),statistics() {}
 
 bool NativeFiles::CanModifyPath(const char* path) const {
     if (!writeDirectory) return true;
@@ -71,10 +72,13 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
     }
     case GTOS_SYS_FILE_READ:
     case GTOS_SYS_FILE_READ_AT:
+    case GTOS_SYS_FILE_READ_BULK_AT:
     case GTOS_SYS_FILE_WRITE_AT:
     case GTOS_SYS_FILE_WRITE: {
-        const bool positioned=operation==GTOS_SYS_FILE_READ_AT||operation==GTOS_SYS_FILE_WRITE_AT;
-        const bool reading=operation==GTOS_SYS_FILE_READ||operation==GTOS_SYS_FILE_READ_AT;
+        const bool bulk=operation==GTOS_SYS_FILE_READ_BULK_AT;
+        if (bulk&&!bulkReadBuffer) return GTOS_FILE_ERR_VERSION;
+        const bool positioned=bulk||operation==GTOS_SYS_FILE_READ_AT||operation==GTOS_SYS_FILE_WRITE_AT;
+        const bool reading=bulk||operation==GTOS_SYS_FILE_READ||operation==GTOS_SYS_FILE_READ_AT;
         GtosFileTransferRequest request;
         int64_t offset=0;
         if (positioned) {
@@ -85,7 +89,8 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
         } else {
             int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         }
-        if (request.bytes>GTOS_FILE_TRANSFER_LIMIT) return GTOS_FILE_ERR_TOO_LARGE;
+        if (request.bytes>(bulk?GTOS_FILE_BULK_READ_LIMIT:GTOS_FILE_TRANSFER_LIMIT))
+            return GTOS_FILE_ERR_TOO_LARGE;
         auto read=[&](void* buffer,uint32_t length) {
             return positioned?store.ReadFileAt(owner,request.handle,offset,buffer,length)
                 :store.ReadFile(owner,request.handle,buffer,length);
@@ -102,9 +107,10 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
             if (!space.CopyFromUserWithCheckedLayout(bounce,request.buffer,request.bytes)) return GTOS_FILE_ERR_BAD_ADDRESS;
             return write(bounce,request.bytes);
         }
-        int32_t count=read(bounce,request.bytes);
+        uint8_t* const input=bulk?*bulkReadBuffer:bounce;
+        int32_t count=read(input,request.bytes);
         if (count<=0) return count;
-        return space.CopyToUserWithCheckedLayout(request.buffer,bounce,count)?count:GTOS_FILE_ERR_BAD_ADDRESS;
+        return space.CopyToUserWithCheckedLayout(request.buffer,input,count)?count:GTOS_FILE_ERR_BAD_ADDRESS;
     }
     case GTOS_SYS_FILE_SEEK: {
         GtosFileSeekRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;

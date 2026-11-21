@@ -24,8 +24,10 @@
 #define GTOS_SYS_FILE_READ_AT 0x476aU
 #define GTOS_SYS_FILE_WRITE_AT 0x476bU
 #define GTOS_SYS_FILE_STREAM_MODE 0x476cU
+#define GTOS_SYS_FILE_READ_BULK_AT 0x476fU
 #define GTOS_FILE_PATH_LIMIT 512U
 #define GTOS_FILE_TRANSFER_LIMIT 4096U
+#define GTOS_FILE_BULK_READ_LIMIT 65536U
 #define GTOS_FILE_READ 1U
 #define GTOS_FILE_WRITE 2U
 #define GTOS_FILE_READ_WRITE 3U
@@ -65,6 +67,9 @@ typedef struct GtosFileInfo { unsigned version,type,bytes;char name[256]; } Gtos
 // Handle info has an empty name; path stat/directory read return the real name.
 // Read/write validate the entire requested user range before disk I/O, including
 // short reads and EOF. Zero transfers still require an address in the user arena.
+// READ_BULK_AT uses the positioned request and leaves the descriptor offset
+// unchanged. It accepts up to GTOS_FILE_BULK_READ_LIMIT bytes only on volumes
+// configured for bulk reads. Other volumes report GTOS_FILE_ERR_VERSION.
 // Descriptors and source/path/output may overlap, after the complete snapshot.
 // Validation errors leave file offsets, contents, handles and outputs unchanged;
 // actual I/O errors can have partial effects and are propagated, not hidden.

@@ -606,13 +606,14 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     struct Volume {
         storage::BlockHeaderCache disk;
         storage::FileStore store;
+        uint8_t bulkRead[GTOS_FILE_BULK_READ_LIMIT];
         process::NativeFiles files;
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
 
         Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
-             files(store,writeDirectory),
+             files(store,writeDirectory,&bulkRead),
              caches{size,nullptr,storage::FileStore::BlockCacheBytes(size)} {}
         ~Volume() {
             if (caches.buffer && !frames.freeContiguous((uint32_t)caches.buffer,caches.length/4096))

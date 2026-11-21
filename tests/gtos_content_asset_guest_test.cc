@@ -55,6 +55,9 @@ int TestContentBasePlatform();
 #if defined(GTOS_CONTENT_RUST_XML_TEST)
 extern "C" int GtosRustXmlProbe();
 #endif
+#if defined(GTOS_CONTENT_BULK_READ_TEST)
+int TestContentBulkRead();
+#endif
 
 namespace {
 
@@ -178,6 +181,9 @@ extern "C" int GtosContentShellMain(int argc, const char** argv) {
         strcmp(argv[7], "file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html") != 0)
         return 5;
     Say("GTOS CONTENT INTERPRETER ARG PASS\n");
+#if defined(GTOS_CONTENT_BULK_READ_TEST)
+    if (int status = TestContentBulkRead()) return status;
+#endif
     constexpr char icu[] = GTOS_CONTENT_ASSET_DIRECTORY "/icudtl.dat";
     const int handle = Open(icu, GTOS_FILE_READ);
     if (handle == GTOS_FILE_ERR_UNAVAILABLE) {
