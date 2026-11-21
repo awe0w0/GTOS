@@ -14,7 +14,12 @@ public:
     static const uint32_t ContentMaximumHandles=2048,ContentMaximumObjects=1024;
 private:
     struct Object { uint32_t references;bool manual,signalled; } objects[ContentMaximumObjects];
-    struct Handle { uint32_t id,owner,object,rights; } handles[ContentMaximumHandles];
+    struct Handle { uint32_t id,owner,object,rights;uint16_t next; } handles[ContentMaximumHandles];
+    // Entries are slot indices plus one, so zero marks the end of a chain.
+    static const uint32_t HandleBuckets=ContentMaximumHandles;
+    static_assert(!(HandleBuckets&(HandleBuckets-1))&&ContentMaximumHandles<=0xffffU,
+                  "Event handle index bounds");
+    uint16_t handleHeads[HandleBuckets];
     uint32_t handleLimit,objectLimit;
     uint32_t nextId;
     NativeEventStatistics statistics;
@@ -22,6 +27,7 @@ private:
     void* notifyContext;
     int Find(uint32_t owner,uint32_t id) const;
     int FreeHandle() const;
+    uint32_t PublishHandle(uint32_t owner,uint32_t object,uint32_t rights,int slot);
     int PlanCreate(uint32_t owner,uint32_t flags,uint32_t rights,int& handle,int& object) const;
     uint32_t PublishCreate(uint32_t owner,uint32_t flags,uint32_t rights,int handle,int object);
     void Drop(uint32_t index);

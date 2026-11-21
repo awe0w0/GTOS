@@ -49,6 +49,42 @@ namespace {
         EventRequire(!empty.handles && !empty.objects && !events.EnableContentProfile(),
             "event storage restored; profile frozen after use");
     }
+
+    void EventHandleCollisions(NativeEvents& events) {
+        const uint32_t owner = 101, peer = 102, third = 103;
+        const int32_t first = events.CreateForOwner(owner, GTOS_EVENT_MANUAL_RESET);
+        EventRequire(first > 0, "create event retained through handle churn");
+        const auto collidingAlias = [&](uint32_t recipient) {
+            for (uint32_t i = 1; i < NativeEvents::ContentMaximumHandles; ++i) {
+                const int32_t alias = events.DuplicateForOwner(
+                    owner, first, recipient, GTOS_EVENT_RIGHT_WAIT);
+                EventRequire(alias > first && events.Close(recipient, alias) == 0,
+                    "recycle an alias slot without recycling its identity");
+            }
+            const int32_t alias = events.DuplicateForOwner(
+                owner, first, recipient, GTOS_EVENT_RIGHT_WAIT);
+            EventRequire(alias > first, "retain an alias after handle churn");
+            return static_cast<uint32_t>(alias);
+        };
+        const uint32_t middle = collidingAlias(peer);
+        const uint32_t head = collidingAlias(third);
+        EventRequire(middle - first == NativeEvents::ContentMaximumHandles &&
+            head - middle == NativeEvents::ContentMaximumHandles, "same bucket for three live handles");
+        EventRequire(events.Select(owner, &middle, 1) == GTOS_EVENT_ERR_BAD_HANDLE &&
+            events.Set(peer, middle) == GTOS_EVENT_ERR_PERMISSION, "owner and rights checked at a collision");
+        EventRequire(events.Set(owner, first) == 0 && events.Select(peer, &middle, 1) == 0 &&
+            events.Select(third, &head, 1) == 0, "colliding aliases share the original signal");
+        EventRequire(events.Close(peer, middle) == 0 &&
+            events.Select(peer, &middle, 1) == GTOS_EVENT_ERR_BAD_HANDLE, "unlink a middle alias");
+        events.ReclaimOwner(owner);
+        const uint32_t stale = static_cast<uint32_t>(first);
+        EventRequire(events.Select(owner, &stale, 1) == GTOS_EVENT_ERR_BAD_HANDLE &&
+            events.Select(third, &head, 1) == 0, "reclaim the original while the head survives");
+        EventRequire(events.Close(third, head) == 0 &&
+            events.Select(third, &head, 1) == GTOS_EVENT_ERR_BAD_HANDLE, "unlink the final alias");
+        const auto empty = events.Statistics();
+        EventRequire(!empty.handles && !empty.objects, "colliding handles reclaimed");
+    }
 }
 
 extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
@@ -69,6 +105,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     EventRequire(contentEvents.EnableContentProfile() && !contentEvents.EnableContentProfile(),
         "one Content profile selection");
     EventCapacity(contentEvents, NativeEvents::ContentMaximumObjects, NativeEvents::ContentMaximumHandles);
+    EventHandleCollisions(contentEvents);
+    printf((char*)"NATIVE EVENT HANDLE COLLISIONS PASS\n");
     printf((char*)"NATIVE EVENT CAPACITY PASS\n");
     NativeEvents events;
     NativeRuntime runtime;
