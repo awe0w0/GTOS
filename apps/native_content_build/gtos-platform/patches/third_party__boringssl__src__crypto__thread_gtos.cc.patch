@@ -1,6 +1,35 @@
 --- a/third_party/boringssl/src/crypto/thread_gtos.cc
 +++ b/third_party/boringssl/src/crypto/thread_gtos.cc
-@@ -50,5 +50,6 @@
+@@ -18,7 +18,7 @@
+ #if defined(OPENSSL_GTOS_THREADS)
+ 
+ #include <process/abi.h>
+-#include <process/info_abi.h>
++#include <process/identity_abi.h>
+ 
+ extern "C" int __cxa_thread_atexit(void (*)(void *), void *, void *) noexcept;
+ extern "C" void *__dso_handle;
+@@ -26,7 +26,17 @@ extern "C" void *__dso_handle;
+ BSSL_NAMESPACE_BEGIN
+ namespace {
+ 
+-GtosProcessInfoResult CurrentThread() {
++struct ThreadInfo {
++  uint32_t thread_id;
++  uint32_t maximum_parallel_threads;
++};
++
++std::atomic<uint32_t> g_max_parallel_threads{0};
++
++ThreadInfo CurrentThread() {
++  // The native runtime fixes this limit before admitting its processes.
++  const uint32_t maximum = g_max_parallel_threads.load(std::memory_order_acquire);
++  if (maximum) return {gtos::native::CurrentThreadIdentity(), maximum};
+   GtosProcessInfoResult result = {};
+   GtosProcessInfoRequest request = {
+       GTOS_PROCESS_INFO_ABI_VERSION, 0,
+@@ -49,14 +59,16 @@ GtosProcessInfoResult CurrentThread() {
+              result.page_bytes == 4096 && result.maximum_pages >= 2 &&
               result.maximum_regions > 0 && result.scheduler_cpu_count == 1 &&
               (result.maximum_parallel_threads == 1 ||
 -              result.maximum_parallel_threads == 4) &&
@@ -8,21 +37,38 @@
 +               result.maximum_parallel_threads == GTOS_CONTENT_THREAD_SLOT_LIMIT) &&
               (result.maximum_parallel_threads != 1 ||
                result.thread_id == result.process_id));
-@@ -57,5 +58,5 @@
+-  return result;
++  g_max_parallel_threads.store(result.maximum_parallel_threads, std::memory_order_release);
++  return {result.thread_id, result.maximum_parallel_threads};
+ }
  
- void Yield(const GtosProcessInfoResult &info) {
+-void Yield(const GtosProcessInfoResult &info) {
 -  BSSL_CHECK(info.maximum_parallel_threads == 4);
++void Yield(const ThreadInfo &info) {
 +  BSSL_CHECK(info.maximum_parallel_threads > 1);
    unsigned call = GTOS_SYS_YIELD;
    asm volatile("int $0x80" : "+a"(call) : "b"(0U), "c"(0U) : "memory", "cc");
-@@ -100,5 +101,5 @@
+   BSSL_CHECK(call == 0);
+@@ -64,7 +76,7 @@ void Yield(const GtosProcessInfoResult &info) {
+ 
+ class GateGuard {
+  public:
+-  GateGuard(std::atomic<uint32_t> &gate, const GtosProcessInfoResult &info)
++  GateGuard(std::atomic<uint32_t> &gate, const ThreadInfo &info)
+       : gate_(gate) {
+     uint32_t expected = 0;
+     while (!gate_.compare_exchange_strong(expected, info.thread_id,
+@@ -99,7 +111,7 @@ struct ThreadLocalState {
+ };
  
  std::atomic<uint32_t> g_thread_local_gate{0};
 -ThreadLocalState g_thread_locals[4];
 +ThreadLocalState g_thread_locals[GTOS_CONTENT_THREAD_SLOT_LIMIT];
  thread_local_destructor_t g_destructors[NUM_OPENSSL_THREAD_LOCALS] = {};
  
-@@ -183,5 +184,6 @@
+ void ThreadLocalCleanup(void *arg) {
+@@ -182,7 +194,8 @@ void StaticMutex::LockWrite() {
+     for (const auto &reader : lock_.readers) {
        BSSL_CHECK(reader.owner != info.thread_id);
      }
 -    BSSL_CHECK(lock_.next_ticket - lock_.serving_ticket < 4);
@@ -30,3 +76,4 @@
 +               info.maximum_parallel_threads);
      ticket = lock_.next_ticket++;
    }
+   for (;;) {
