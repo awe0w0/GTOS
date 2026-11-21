@@ -1,4 +1,5 @@
 #include <process/abi.h>
+#include <process/environment_abi.h>
 #include <string.h>
 
 namespace {
@@ -26,12 +27,12 @@ extern "C" int GtosContentShellMain(int argc, const char** argv) {
     if (!initialized) return 5;
     if (!argv || !argv[0] || strcmp(argv[0], "content_shell") != 0) return 2;
     if (argc == 1 && !argv[1]) return 37;
-    if (argc == 17 && !argv[17]) {
+    if (argc == static_cast<int>(GTOS_ENVIRONMENT_MAXIMUM_ENTRIES) && !argv[argc]) {
         for (int i = 1; i < argc; ++i) {
-            if (!argv[i]) return 6;
+            const char expected[] = {char('0' + i / 10), char('0' + i % 10), 0};
+            if (!argv[i] || strcmp(argv[i], expected) != 0) return 6;
         }
-        return strcmp(argv[9], "nine") == 0 && strcmp(argv[10], "ten") == 0 &&
-               strcmp(argv[16], "sixteen") == 0 ? 74 : 7;
+        return 74;
     }
     if (argc != 4 || !argv[1] || !argv[2] || !argv[3] || argv[4]) return 3;
     if (strcmp(argv[1], "--single-process") != 0 ||

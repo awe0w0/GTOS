@@ -17,18 +17,10 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
                          "GTOS_CONTENT_ARG_03=\0";
     const char missing[] = "GTOS_CONTENT_ARG_COUNT=2\0"
                            "GTOS_CONTENT_ARG_01=--single-process\0";
-    const char overflow[] = "GTOS_CONTENT_ARG_COUNT=17\0";
+    static_assert(GTOS_ENVIRONMENT_MAXIMUM_ENTRIES == 64, "fixture count matches environment ABI");
+    const char overflow[] = "GTOS_CONTENT_ARG_COUNT=64\0";
     const char malformed[] = "GTOS_CONTENT_ARG_COUNT=1x\0";
     const char empty[] = "GTOS_CONTENT_ARG_COUNT=0\0";
-    const char maximum[] = "GTOS_CONTENT_ARG_COUNT=16\0"
-                           "GTOS_CONTENT_ARG_01=a\0GTOS_CONTENT_ARG_02=a\0"
-                           "GTOS_CONTENT_ARG_03=a\0GTOS_CONTENT_ARG_04=a\0"
-                           "GTOS_CONTENT_ARG_05=a\0GTOS_CONTENT_ARG_06=a\0"
-                           "GTOS_CONTENT_ARG_07=a\0GTOS_CONTENT_ARG_08=a\0"
-                           "GTOS_CONTENT_ARG_09=nine\0GTOS_CONTENT_ARG_10=ten\0"
-                           "GTOS_CONTENT_ARG_11=a\0GTOS_CONTENT_ARG_12=a\0"
-                           "GTOS_CONTENT_ARG_13=a\0GTOS_CONTENT_ARG_14=a\0"
-                           "GTOS_CONTENT_ARG_15=a\0GTOS_CONTENT_ARG_16=sixteen\0";
     NativeEnvironment environment;
     uint32_t expected = 64;
     if (Contains(scene, "case=valid")) {
@@ -40,7 +32,19 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     } else if (Contains(scene, "case=default")) {
         expected = 37;
     } else if (Contains(scene, "case=maximum")) {
-        Require(environment.Assign(maximum, sizeof(maximum) - 1), "maximum launch arguments");
+        char maximum[GTOS_ENVIRONMENT_DATA_BYTES] = "GTOS_CONTENT_ARG_COUNT=63";
+        unsigned bytes = sizeof("GTOS_CONTENT_ARG_COUNT=63");
+        for (unsigned i = 1; i < GTOS_ENVIRONMENT_MAXIMUM_ENTRIES; ++i) {
+            char key[] = "GTOS_CONTENT_ARG_00=";
+            const char tens = '0' + i / 10, units = '0' + i % 10;
+            key[sizeof(key) - 4] = tens;
+            key[sizeof(key) - 3] = units;
+            for (unsigned j = 0; j + 1 < sizeof(key); ++j) maximum[bytes++] = key[j];
+            maximum[bytes++] = tens;
+            maximum[bytes++] = units;
+            maximum[bytes++] = 0;
+        }
+        Require(environment.Assign(maximum, bytes), "maximum launch arguments");
         expected = 74;
     } else if (Contains(scene, "case=missing")) {
         Require(environment.Assign(missing, sizeof(missing) - 1), "missing argument fixture");

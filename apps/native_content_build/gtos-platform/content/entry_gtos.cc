@@ -7,6 +7,8 @@
 #include <array>
 #include <string_view>
 
+#include <process/environment_abi.h>
+
 #include "base/compiler_specific.h"
 
 #ifndef GTOS_EXECUTABLE_MAIN
@@ -29,7 +31,9 @@ extern "C" Initializer __init_array_start[], __init_array_end[];
 
 namespace {
 
-constexpr unsigned kMaximumExtraArguments = 16;
+// One immutable environment entry holds the count, with one entry per argument.
+constexpr unsigned kMaximumExtraArguments = GTOS_ENVIRONMENT_MAXIMUM_ENTRIES - 1;
+static_assert(kMaximumExtraArguments < 100, "launch argument key uses two digits");
 using Arguments = std::array<const char*, kMaximumExtraArguments + 2>;
 
 int ReadLaunchArguments(Arguments& argv) {
