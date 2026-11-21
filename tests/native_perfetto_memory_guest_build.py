@@ -52,7 +52,7 @@ component = {
     'base_identity': ('native_memory_record', None, 'base_identity.cpp',
                       'native_content_identity_kernel.cpp', 'ContentIdentityUnusedBaseline', 1),
     'loopback': ('native_memory_record', None, 'loopback.cpp',
-                 'native_content_loopback_kernel.cpp', 'ContentLoopbackUnusedBaseline', 6),
+                 'native_content_loopback_kernel.cpp', 'ContentLoopbackUnusedBaseline', 8),
     'base_event': ('native_memory_record', None, 'base_event.cpp',
                    'native_content_base_event_kernel.cpp', 'ContentBaseEventUnusedBaseline', 1),
     'base_shared': ('native_memory_record', None, 'base_shared_memory.cpp',

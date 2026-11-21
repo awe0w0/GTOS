@@ -1,6 +1,7 @@
 #include "memory_record.h"
 
 #include <process/abi.h>
+#include <process/content_launch_abi.h>
 #include <process/environment_abi.h>
 #include <process/loopback_abi.h>
 
@@ -239,11 +240,82 @@ int RunConnected(bool child) {
     return 0;
 }
 
+int Queue(const char* arguments, unsigned bytes, unsigned count) {
+    return Call(GTOS_SYS_CONTENT_LAUNCH, GtosContentLaunchRequest{
+        GTOS_CONTENT_LAUNCH_ABI_VERSION, count, reinterpret_cast<unsigned>(arguments), bytes});
+}
+
+int TakeLaunch(unsigned ticket, GtosContentLaunchResult* result) {
+    return Call(GTOS_SYS_CONTENT_LAUNCH_RESULT, GtosContentLaunchResultRequest{
+        GTOS_CONTENT_LAUNCH_ABI_VERSION, ticket, reinterpret_cast<unsigned>(result), sizeof(*result)});
+}
+
+int RunQueuedParent() {
+    const char arguments[] = "--type=renderer\0--probe-marker=gtos-child";
+    const char badType[] = "--type=browser";
+    const char hiddenType[] = "--\0--type=renderer";
+    const char duplicateType[] = "--type=renderer\0-type=utility";
+    if (!Check(Queue(arguments, sizeof(arguments), 1) == GTOS_CONTENT_LAUNCH_ERR_INVALID) ||
+        !Check(Queue(badType, sizeof(badType), 1) == GTOS_CONTENT_LAUNCH_ERR_INVALID) ||
+        !Check(Queue(hiddenType, sizeof(hiddenType), 2) == GTOS_CONTENT_LAUNCH_ERR_INVALID) ||
+        !Check(Queue(duplicateType, sizeof(duplicateType), 2) == GTOS_CONTENT_LAUNCH_ERR_INVALID) ||
+        !Check(Queue(nullptr, sizeof(arguments), 2) == GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS)) return 40;
+    const int ticket = Queue(arguments, sizeof(arguments), 2);
+    GtosContentLaunchResult child{};
+    if (!Check(ticket > 0) ||
+        !Check(Queue(arguments, sizeof(arguments), 2) == GTOS_CONTENT_LAUNCH_ERR_BUSY) ||
+        !Check(TakeLaunch(ticket + 1, &child) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND) ||
+        !Check(TakeLaunch(ticket, &child) == GTOS_CONTENT_LAUNCH_ERR_PENDING)) return 41;
+    native_memory_record.stage = 1;
+    int rc = GTOS_CONTENT_LAUNCH_ERR_PENDING;
+    for (unsigned attempt = 0; attempt < 10000 && rc == GTOS_CONTENT_LAUNCH_ERR_PENDING; ++attempt) {
+        Yield();
+        rc = TakeLaunch(ticket, nullptr);
+    }
+    if (!Check(rc == GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS) ||
+        !Check(TakeLaunch(ticket, &child) == 0 && !child.status && child.process_id && child.channel) ||
+        !Check(TakeLaunch(ticket, &child) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND)) return 42;
+    const char request = 'Q';
+    char reply = 0;
+    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, child.channel, &request, 1) == 1) ||
+        !Check(PairRead(child.channel, &reply, 1) == 1 && reply == 'B')) return 43;
+    native_memory_record.base = child.process_id;
+    native_memory_record.fault_address = child.channel;
+    native_memory_record.stage = 2;
+    return 0;
+}
+
+int RunQueuedChild() {
+    static GtosEnvironmentReadResult environment;
+    constexpr char expected[] = "GTOS_CONTENT_ASSET_DIR=/content\0GTOS_CONTENT_ARG_COUNT=02\0"
+        "GTOS_CONTENT_ARG_01=--type=renderer\0GTOS_CONTENT_ARG_02=--probe-marker=gtos-child\0"
+        GTOS_CONTENT_CHANNEL_ENV "=";
+    const GtosEnvironmentReadRequest request{GTOS_ENVIRONMENT_ABI_VERSION, 0,
+        reinterpret_cast<unsigned>(&environment), sizeof(environment)};
+    if (!Check(Call(GTOS_SYS_ENVIRONMENT_READ, request) == 0 && environment.count == 5 &&
+        environment.data_bytes == sizeof(expected) + 8)) return 44;
+    bool correct = true;
+    for (unsigned i = 0; i + 1 < sizeof(expected); ++i)
+        correct = correct && environment.data[i] == expected[i];
+    unsigned handle = 0;
+    if (!Check(correct && !environment.data[sizeof(expected) + 7] &&
+        HexHandle(environment.data + sizeof(expected) - 1, handle)) ||
+        !Check(Queue("--type=renderer", sizeof("--type=renderer"), 1) == GTOS_CONTENT_LAUNCH_ERR_DENIED))
+        return 45;
+    char byte = 0;
+    const char reply = 'B';
+    if (!Check(PairRead(handle, &byte, 1) == 1 && byte == 'Q') ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1)) return 46;
+    native_memory_record.stage = 2;
+    return 0;
+}
+
 }
 
 extern "C" int NativeEntry() {
     if (GTOS_LOOPBACK_GUEST_MODE == 0) return Listen();
     if (GTOS_LOOPBACK_GUEST_MODE == 1) return Connect();
     if (GTOS_LOOPBACK_GUEST_MODE < 4) return RunPair(GTOS_LOOPBACK_GUEST_MODE == 2);
-    return RunConnected(GTOS_LOOPBACK_GUEST_MODE == 5);
+    if (GTOS_LOOPBACK_GUEST_MODE < 6) return RunConnected(GTOS_LOOPBACK_GUEST_MODE == 5);
+    return GTOS_LOOPBACK_GUEST_MODE == 6 ? RunQueuedParent() : RunQueuedChild();
 }

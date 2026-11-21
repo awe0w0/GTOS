@@ -3,6 +3,7 @@
 #include <memory/process_address_space.h>
 #include <multitasking.h>
 #include <process/abi.h>
+#include <process/content_launch_abi.h>
 #include <process/native_fp.h>
 #include <process/native_realtime.h>
 #include <process/native_file_endpoint.h>
@@ -50,6 +51,8 @@ namespace gtos { namespace process {
     class NativeRuntime {
         friend struct ::gtos::NativeClockFixture;
     public:
+        using ContentBootstrap = int32_t (*)(void*, NativeRuntime&, uint32_t,
+            const NativeEnvironment&, NativeContentChild&);
         static const uint32_t MaximumProcesses = GTOS_THREAD_SLOT_LIMIT;
         static const uint32_t MaximumApplicationProcessors = 7;
         static const uint32_t CodeAddress = 0x40000000U;
@@ -112,6 +115,14 @@ namespace gtos { namespace process {
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
         NativeSharedMemoryEndpoint* sharedMemory;
+        struct ContentLaunch {
+            ContentBootstrap bootstrap;
+            void* context;
+            uint32_t owner, ticket, nextTicket, count;
+            bool complete;
+            GtosContentLaunchResult result;
+            char arguments[GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES];
+        } contentLaunch;
         uint32_t clockPageFrame, clockPageUsers;
         struct ApplicationProcessorLane {
             Slot* running;
@@ -147,6 +158,8 @@ namespace gtos { namespace process {
         bool ExecutableEntry(const Slot&, uint32_t entry) const;
         bool LoadedDataRange(const Slot&, uint32_t address, uint32_t bytes) const;
         bool SafeKernelContext() const;
+        bool LiveContentRoot(uint32_t id) const;
+        int32_t LaunchContentCall(Slot&, const CPUState&);
         bool TrustedImage(const uint8_t*, uint32_t, uint32_t) const;
         Slot* FreeSlot(uint32_t& index);
         bool Admit(Slot&, uint32_t index, uint32_t entry, uint32_t& id, uint32_t stackPages = 2,
@@ -212,6 +225,8 @@ namespace gtos { namespace process {
         bool CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
             bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild&,
             const NativeElfLaunchProfile&, const NativeEnvironment&);
+        bool EnableContentChildLaunch(uint32_t parent, ContentBootstrap, void* context);
+        void ServiceContentChildLaunch();
         // Boot/desktop context only, never from a trap or on a victim stack.
         uint32_t Reap();
         bool RequestExit(uint32_t id, uint32_t code);

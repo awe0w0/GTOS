@@ -27,6 +27,22 @@ namespace {
         }
     };
 
+    struct QueueFixture {
+        ModuleSource source;
+        NativeContentChild result;
+        uint32_t calls;
+        static int32_t Boot(void* context, NativeRuntime& runtime, uint32_t parent,
+            const NativeEnvironment& environment, NativeContentChild& child) {
+            auto& fixture = *static_cast<QueueFixture*>(context);
+            ++fixture.calls;
+            if (!runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
+                    &fixture.source, fixture.source.bytes, child, connectedProfile, environment))
+                return GTOS_CONTENT_LAUNCH_ERR_EXEC;
+            fixture.result = child;
+            return 0;
+        }
+    };
+
     bool PairEnvironment(NativeEnvironment& input, uint32_t local, uint32_t remote) {
         const char digits[] = "0123456789abcdef";
         char data[] = "GTOS_TEST_LOOPBACK_PAIR=0000000000000000";
@@ -70,11 +86,11 @@ namespace {
     }
 
     NativeStatus CheckConnectedExit(NativeRuntime& runtime, TaskManager& tasks, uint32_t id,
-        unsigned mode) {
+        unsigned mode, unsigned checks = 4) {
         const NativeStatus status = WaitStopped(runtime, tasks, id);
         gtos_perfetto_probe::Record record = {};
         Require(runtime.ReadMemory(id, gtos_perfetto_probe::RecordAddress, &record, sizeof(record)) &&
-            record.version == 1 && record.mode == mode && record.stage == 2 && record.checks == 4 &&
+            record.version == 1 && record.mode == mode && record.stage == 2 && record.checks == checks &&
             !record.failures && !status.exitCode && !status.faultVector && status.observedCs == 0x23,
             "connected child launch and exchange");
         return status;
@@ -105,7 +121,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Task ring0(&gdt, Ring0Task);
     Require(tasks.AddTask(&ring0), "loopback kernel peer");
     const auto* boot = static_cast<const MultibootInfo*>(multiboot);
-    Require((boot->flags & 8) && boot->moduleCount == 6, "six loopback consumers");
+    Require((boot->flags & 8) && boot->moduleCount == 8, "eight loopback consumers");
     const auto* modules = reinterpret_cast<const MultibootModule*>(boot->modules);
     auto moduleSource = [&](unsigned mode) {
         const auto& module = modules[mode];
@@ -118,7 +134,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         for (uint32_t i = 0; i < source.bytes; ++i) image[i] = source.data[i];
         uint32_t id = 0;
         bool ready;
-        if (mode == 4) {
+        if (mode == 4 || mode == 6) {
             Require(environment, "connected parent has a launch environment");
             ready = runtime.CreateContentElf(image, source.bytes, id, connectedProfile, *environment);
         } else if (environment) {
@@ -224,7 +240,33 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     const NativeStatus childStatus = CheckConnectedExit(runtime, tasks, launched.id, 5);
     Require(parentStatus.directory != childStatus.directory && runtime.Reap() == 2 &&
         frames.getStatistics().freeFrames == baseline, "connected child exact final accounting");
+
+    QueueFixture queue{moduleSource(7), {}, 0};
+    uint32_t queueParent;
+    {
+        InterruptGuard guard;
+        NativeEnvironment empty;
+        queueParent = admit(6, &empty);
+        Require(!runtime.EnableContentChildLaunch(parent, QueueFixture::Boot, &queue) &&
+            runtime.EnableContentChildLaunch(queueParent, QueueFixture::Boot, &queue) &&
+            !runtime.EnableContentChildLaunch(queueParent, QueueFixture::Boot, &queue),
+            "only one live root can enable launch broker");
+    }
+    WaitReady(runtime, tasks, queueParent);
+    Require(!queue.calls && !queue.source.reads, "queued request does not load in the trap");
+    runtime.ServiceContentChildLaunch();
+    runtime.ServiceContentChildLaunch();
+    Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
+        queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
+    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 14);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 5);
+    gtos_perfetto_probe::Record queueProof = {};
+    Require(runtime.ReadMemory(queueParent, gtos_perfetto_probe::RecordAddress, &queueProof, sizeof(queueProof)) &&
+        queueProof.base == queue.result.id && queueProof.fault_address == queue.result.channel &&
+        queueParentStatus.directory != queueChildStatus.directory && runtime.Reap() == 2 &&
+        frames.getStatistics().freeFrames == baseline, "launch broker returns the actual child and channel");
     CheckPairCapacity(loopback);
+    printf((char*)"CONTENT CHILD BROKER PASS requests=1 user_checks=19 reaped=2\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");

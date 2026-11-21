@@ -1,4 +1,5 @@
 #include <process/native_runtime.h>
+#include <storage/content_volume_layout.h>
 #include <memorymanagement.h>
 #include <process/resources.h>
 #include <process/native_surface.h>
@@ -88,7 +89,7 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), sharedMemory(0), clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
+    tcp(0), events(0), sharedMemory(0), contentLaunch{}, clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
         Zero(&slots[i].status, sizeof(NativeStatus));
@@ -217,6 +218,14 @@ bool NativeRuntime::Activate(TaskManager& tasks, GlobalDescriptorTable& descript
 bool NativeRuntime::SafeKernelContext() const {
     return BootstrapProcessor() && enabled && scheduler && !scheduler->CurrentTask()
         && Cr3() == paging->getStatistics().directoryAddress;
+}
+bool NativeRuntime::LiveContentRoot(uint32_t id) const {
+    for (uint32_t i = 0; id && i < slotCount; ++i) {
+        const Slot& slot = slots[i];
+        if (slot.occupied && slot.process == &slot && slot.content &&
+            slot.status.id == id && slot.status.live) return true;
+    }
+    return false;
 }
 NativeRuntime::Slot* NativeRuntime::FreeSlot(uint32_t& index) {
     for (index = 0; index < slotCount; ++index)
@@ -375,14 +384,8 @@ bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt r
     InterruptGuard guard;
     ContentElfReader reader(read, close, source);
     result = {};
-    if (!loopback || !read || !close || !SafeKernelContext() || !parent || !nextId) return false;
-    bool parentLive = false;
-    for (uint32_t i = 0; i < slotCount; ++i) {
-        const Slot& slot = slots[i];
-        if (slot.occupied && slot.process == &slot && slot.content &&
-            slot.status.id == parent && slot.status.live) { parentLive = true; break; }
-    }
-    if (!parentLive) return false;
+    if (!loopback || !read || !close || !SafeKernelContext() || !nextId || !LiveContentRoot(parent))
+        return false;
 
     char entry[] = GTOS_CONTENT_CHANNEL_ENV "=00000000";
     const GtosEnvironmentReadResult& input = environment.Snapshot();
@@ -407,6 +410,126 @@ bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt r
     loopback->CloseForOwner(parent, pair.first);
     loopback->CloseForOwner(child, pair.second);
     return false;
+}
+
+namespace {
+    constexpr char ChildLaunchHeader[] =
+        "GTOS_CONTENT_ASSET_DIR=" GTOS_CONTENT_ASSET_DIRECTORY "\0GTOS_CONTENT_ARG_COUNT=00";
+    constexpr char ChildArgumentKey[] = "GTOS_CONTENT_ARG_00=";
+    constexpr unsigned ChildChannelBytes = sizeof(GTOS_CONTENT_CHANNEL_ENV "=00000000");
+
+    bool Matches(const char* argument, uint32_t bytes, const char* text, bool prefix = false) {
+        uint32_t index = 0;
+        while (text[index] && index < bytes && argument[index] == text[index]) ++index;
+        return !text[index] && (prefix || index == bytes);
+    }
+
+    bool ValidChildArguments(const char* arguments, uint32_t length, uint32_t count) {
+        uint32_t offset = 0;
+        bool hasType = false;
+        bool switches = true;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t first = offset;
+            while (offset < length && arguments[offset]) ++offset;
+            if (offset == length) return false;
+            const char* argument = arguments + first;
+            const uint32_t bytes = offset - first;
+            if (switches && Matches(argument, bytes, "--")) switches = false;
+            if (switches && (Matches(argument, bytes, "-type") ||
+                Matches(argument, bytes, "-type=", true) || Matches(argument, bytes, "--type")))
+                return false;
+            if (switches && Matches(argument, bytes, "--type=", true)) {
+                if (hasType || (!Matches(argument, bytes, "--type=renderer") &&
+                    !Matches(argument, bytes, "--type=utility") &&
+                    !Matches(argument, bytes, "--type=gpu-process"))) return false;
+                hasType = true;
+            }
+            ++offset;
+        }
+        return hasType && offset == length;
+    }
+
+    bool MakeChildEnvironment(const char* arguments, uint32_t count, NativeEnvironment& environment) {
+        char data[GTOS_ENVIRONMENT_DATA_BYTES];
+        uint32_t at = 0, arg = 0;
+        for (char c : ChildLaunchHeader) data[at++] = c;
+        data[at - 3] = static_cast<char>('0' + count / 10);
+        data[at - 2] = static_cast<char>('0' + count % 10);
+        for (uint32_t i = 1; i <= count; ++i) {
+            for (unsigned j = 0; j + 1 < sizeof(ChildArgumentKey); ++j)
+                data[at++] = ChildArgumentKey[j];
+            data[at - 3] = static_cast<char>('0' + i / 10);
+            data[at - 2] = static_cast<char>('0' + i % 10);
+            do { data[at++] = arguments[arg]; } while (arguments[arg++]);
+        }
+        return environment.Assign(data, at);
+    }
+}
+
+bool NativeRuntime::EnableContentChildLaunch(uint32_t parent, ContentBootstrap bootstrap, void* context) {
+    InterruptGuard guard;
+    if (!bootstrap || contentLaunch.bootstrap || !loopback || !SafeKernelContext() ||
+        !LiveContentRoot(parent)) return false;
+    contentLaunch.owner = parent;
+    contentLaunch.bootstrap = bootstrap;
+    contentLaunch.context = context;
+    contentLaunch.nextTicket = 1;
+    return true;
+}
+
+int32_t NativeRuntime::LaunchContentCall(Slot& slot, const CPUState& cpu) {
+    if (!contentLaunch.bootstrap) return GTOS_CONTENT_LAUNCH_ERR_UNAVAILABLE;
+    if (slot.status.id != contentLaunch.owner) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+    if (cpu.eax == GTOS_SYS_CONTENT_LAUNCH) {
+        GtosContentLaunchRequest request;
+        if (cpu.ecx != sizeof(request)) return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+        if (!slot.space.CheckCopyLayout() ||
+            !slot.space.CopyFromUserWithCheckedLayout(&request, cpu.ebx, sizeof(request)))
+            return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+        if (request.version != GTOS_CONTENT_LAUNCH_ABI_VERSION || !request.count ||
+            request.count > GTOS_CONTENT_LAUNCH_ARGUMENT_LIMIT || !request.arguments_bytes ||
+            request.arguments_bytes > sizeof(contentLaunch.arguments) ||
+            sizeof(ChildLaunchHeader) + request.count * (sizeof(ChildArgumentKey) - 1) +
+                request.arguments_bytes + ChildChannelBytes > GTOS_ENVIRONMENT_DATA_BYTES)
+            return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+        if (contentLaunch.ticket) return GTOS_CONTENT_LAUNCH_ERR_BUSY;
+        if (contentLaunch.nextTicket > 0x7fffffffU) return GTOS_CONTENT_LAUNCH_ERR_LIMIT;
+        if (!slot.space.CopyFromUserWithCheckedLayout(contentLaunch.arguments, request.arguments_va,
+                request.arguments_bytes)) return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+        if (!ValidChildArguments(contentLaunch.arguments, request.arguments_bytes, request.count))
+            return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+        contentLaunch.count = request.count;
+        contentLaunch.complete = false;
+        contentLaunch.ticket = contentLaunch.nextTicket++;
+        return static_cast<int32_t>(contentLaunch.ticket);
+    }
+    GtosContentLaunchResultRequest request;
+    if (cpu.ecx != sizeof(request)) return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+    if (!slot.space.CheckCopyLayout() ||
+        !slot.space.CopyFromUserWithCheckedLayout(&request, cpu.ebx, sizeof(request)))
+        return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+    if (request.version != GTOS_CONTENT_LAUNCH_ABI_VERSION ||
+        request.result_bytes != sizeof(contentLaunch.result)) return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+    if (!request.ticket || request.ticket != contentLaunch.ticket) return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
+    if (!contentLaunch.complete) return GTOS_CONTENT_LAUNCH_ERR_PENDING;
+    if (!slot.space.CopyToUserWithCheckedLayout(request.result_va, &contentLaunch.result,
+            sizeof(contentLaunch.result))) return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+    contentLaunch.ticket = 0;
+    return 0;
+}
+
+void NativeRuntime::ServiceContentChildLaunch() {
+    InterruptGuard guard;
+    if (!contentLaunch.bootstrap || !contentLaunch.ticket || contentLaunch.complete ||
+        !SafeKernelContext()) return;
+    if (!LiveContentRoot(contentLaunch.owner)) { contentLaunch.ticket = 0; return; }
+    NativeEnvironment environment;
+    NativeContentChild child = {};
+    const int32_t status = MakeChildEnvironment(contentLaunch.arguments, contentLaunch.count, environment)
+        ? contentLaunch.bootstrap(contentLaunch.context, *this, contentLaunch.owner, environment, child)
+        : GTOS_CONTENT_LAUNCH_ERR_INVALID;
+    contentLaunch.result = {status, status ? 0 : child.id, status ? 0 : child.channel};
+    contentLaunch.complete = true;
 }
 bool NativeRuntime::CreateElfWithBudget(const uint8_t* image, uint32_t bytes, uint32_t& id,
                                         uint32_t imagePageLimit, uint32_t stackPages,
@@ -814,6 +937,10 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         cpu->eax = loopback ? (uint32_t)loopback->Call(
             slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx)
             : (uint32_t)GTOS_LOOPBACK_ERR_UNAVAILABLE;
+        break;
+    case GTOS_SYS_CONTENT_LAUNCH:
+    case GTOS_SYS_CONTENT_LAUNCH_RESULT:
+        cpu->eax = static_cast<uint32_t>(LaunchContentCall(*slot, *cpu));
         break;
     case GTOS_SYS_EVENT_CREATE:
     case GTOS_SYS_EVENT_DUP:
