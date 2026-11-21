@@ -99,7 +99,8 @@ namespace {
                 asm volatile("pause");
             }
             Require(result.apicId==apics[index] && result.directory==directory && result.codeSelector==0x23
-                && result.stack==stacks[index] && result.value==0x43504c33,"actual AP CPL3, CR3 and distinct user stack");
+                && result.stack==stacks[index] && result.value==0x43504c33,
+                "actual AP CPL3, CR3, distinct user stack and preserved segment state");
             const uint32_t transitions=useFp?(index?1:2):0;
             Require(result.fpSaves==transitions && result.fpRestores==transitions
                 && result.fpInvalidated==(uint32_t)useFp,"AP-local x87/SSE contexts saved, restored and retired");

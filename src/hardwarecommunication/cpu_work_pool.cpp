@@ -2,6 +2,7 @@
 #include <gdt.h>
 #ifdef GTOS_CPU_WORK_POOL_TEST
 #include <memory/process_address_space.h>
+#include <multitasking.h>
 #include <process/native_fp.h>
 #endif
 
@@ -27,10 +28,8 @@ extern "C" {
     void gtos_work_spurious_interrupt();
     void gtos_work_unexpected_interrupt();
 #ifdef GTOS_CPU_WORK_POOL_TEST
-    void gtos_work_user_probe_resume(uint32_t* savedStack, uint32_t directory, const void* frame,
+    void gtos_work_user_probe_resume(uint32_t* savedStack, uint32_t directory, const CPUState* frame,
                                      process::NativeFpTransition*);
-    void gtos_work_user_probe_enter(uint32_t* savedStack, uint32_t directory,
-                                    uint32_t entry, uint32_t userStack, process::NativeFpTransition*);
     void gtos_work_user_probe_interrupt();
     void gtos_work_user_probe_preempt_interrupt();
 #endif
@@ -43,8 +42,6 @@ namespace {
 #ifdef GTOS_CPU_WORK_POOL_TEST
     enum UserProbeState { UserProbeIdle, UserProbeRequested, UserProbeRunning,
                           UserProbePaused, UserProbeResumeRequested, UserProbeComplete };
-    struct UserProbeFrame { uint32_t edi,esi,ebp,esp,ebx,edx,ecx,eax,eip,cs,flags,userEsp,userSs; };
-    static_assert(sizeof(UserProbeFrame)==13*sizeof(uint32_t),"AP register frame matches diagnostic assembly");
 #endif
     struct Worker {
         CpuWorkQueue queue;
@@ -64,11 +61,11 @@ namespace {
 #endif
 #ifdef GTOS_CPU_WORK_POOL_TEST
         volatile uint32_t userProbeState;
-        uint32_t userProbeDirectory, userProbeEntry, userProbeStack, userProbeSavedStack;
+        uint32_t userProbeDirectory, userProbeSavedStack;
         memory::ProcessAddressSpace* userProbeSpace;
         memory::ProcessAddressSpace::RemoteExecution userProbeExecution;
         CpuWorkUserObservation userProbeObservation;
-        UserProbeFrame userProbeResumeFrame;
+        CPUState userProbeFrame;
         bool userProbePreempted, userProbeEnableFp;
         process::NativeFp userProbeFp;
         process::NativeFpRecord userProbeFpRecords[GTOS_THREAD_SLOT_LIMIT];
@@ -426,13 +423,8 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
             }
             process::NativeFpTransition* transition=fp.PrepareReturn(&record,0,1,true);
             __atomic_store_n(&worker->userProbeState,UserProbeRunning,__ATOMIC_RELEASE);
-            if (request==UserProbeRequested) {
-                gtos_work_user_probe_enter(&worker->userProbeSavedStack,worker->userProbeDirectory,
-                                          worker->userProbeEntry,worker->userProbeStack,transition);
-            } else {
-                gtos_work_user_probe_resume(&worker->userProbeSavedStack,worker->userProbeDirectory,
-                                           &worker->userProbeResumeFrame,transition);
-            }
+            gtos_work_user_probe_resume(&worker->userProbeSavedStack,worker->userProbeDirectory,
+                                       &worker->userProbeFrame,transition);
             descriptors.SetKernelStack(stackTop);
             if (Cr3()!=pool->directory) for (;;) asm volatile("cli; hlt");
             if (!worker->userProbePreempted && fp.Enabled()) {
@@ -728,30 +720,30 @@ namespace {
         return activePool->byApic[apicId];
     }
 
-    bool MatchesUserFrame(const Worker& worker,const UserProbeFrame* frame) {
+    bool MatchesUserFrame(const Worker& worker,const CPUState* frame) {
         const uint32_t trapTop=(uint32_t)(worker.userProbeTrapStack+sizeof(worker.userProbeTrapStack));
         return __atomic_load_n(&worker.userProbeState,__ATOMIC_ACQUIRE)==UserProbeRunning
-            && (uint32_t)frame==trapTop-sizeof(UserProbeFrame) && Cr3()==worker.userProbeDirectory
-            && frame->cs==0x23 && frame->userSs==0x2b;
+            && (uint32_t)frame==trapTop-sizeof(CPUState) && Cr3()==worker.userProbeDirectory
+            && frame->cs==0x23 && frame->ss==0x2b;
     }
 }
-extern "C" uint32_t gtos_work_user_probe_return(const UserProbeFrame* frame) {
+extern "C" uint32_t gtos_work_user_probe_return(const CPUState* frame) {
     Worker* worker=CurrentWorker();
     if (!worker || !MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
     worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,0x80);
-    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->userEsp,frame->eax,0,0,0};
+    worker->userProbeObservation={worker->apicId,Cr3(),frame->cs,frame->esp,frame->eax,0,0,0};
     asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
     return worker->userProbeSavedStack;
 }
-extern "C" uint32_t gtos_work_user_probe_preempt(const UserProbeFrame* frame) {
+extern "C" uint32_t gtos_work_user_probe_preempt(const CPUState* frame) {
     Worker* worker=CurrentWorker();
     if (!worker) for (;;) asm volatile("cli; hlt");
     ((volatile uint32_t*)activePool->localApic)[0xB0/4]=0;
     if ((frame->cs&3)==0) return 0;
     if (!MatchesUserFrame(*worker,frame)) for (;;) asm volatile("cli; hlt");
     worker->userProbeFp.EnterKernel(&worker->userProbeFpRecords[0],0,1,true,0xF1);
-    worker->userProbeResumeFrame=*frame;
-    worker->userProbeResumeFrame.flags=(frame->flags&0xCD5U)|0x202U;
+    worker->userProbeFrame=*frame;
+    worker->userProbeFrame.eflags=(frame->eflags&0xCD5U)|0x202U;
     worker->userProbePreempted=true;
     asm volatile("movl %0,%%cr3" :: "r"(activePool->directory) : "memory");
     return worker->userProbeSavedStack;
@@ -769,8 +761,11 @@ extern "C" bool GtosWorkStartUserProbe(uint32_t apicId,memory::ProcessAddressSpa
         || !space.RetainRemoteExecution(worker->userProbeExecution)) return false;
     worker->userProbeSpace=&space;
     worker->userProbeDirectory=directory;
-    worker->userProbeEntry=entry;
-    worker->userProbeStack=stack;
+    CPUState& frame=worker->userProbeFrame;
+    frame={};
+    frame.cs=0x23;
+    frame.ds=frame.es=frame.fs=frame.gs=frame.ss=0x2b;
+    frame.eip=entry;frame.esp=stack;frame.eflags=0x202;
     worker->userProbeEnableFp=enableFp;
     __atomic_store_n(&worker->userProbeState,UserProbeRequested,__ATOMIC_RELEASE);
     return SendWake(activePool,apicId);

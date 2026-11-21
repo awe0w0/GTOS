@@ -38,40 +38,52 @@ WorkSmokeUnexpectedEntry:
 
 # The diagnostic AP enters a sealed native address space, then a CPL3 trap
 # restores its parked ring-0 continuation on a separate supervisor stack.
-.global gtos_work_user_probe_enter
-.extern native_fp_restore_asm
-gtos_work_user_probe_enter:
+.macro SaveNativeFrame vector
+    pushl $0
+    pushl $\vector
     pushl %ebp
-    pushl %ebx
-    pushl %esi
     pushl %edi
-    movl 20(%esp),%eax
-    movl %esp,(%eax)
-    movl 36(%esp),%eax
-    testl %eax,%eax
-    jz .Lprobe_enter_integer
+    pushl %esi
+    pushl %edx
+    pushl %ecx
+    pushl %ebx
     pushl %eax
-    call native_fp_restore_asm
-    addl $4,%esp
-.Lprobe_enter_integer:
-    movl 24(%esp),%eax
-    movl %eax,%cr3
-    movl 28(%esp),%edx
-    movl 32(%esp),%ecx
-    movw $0x2b,%ax
+    xorl %eax,%eax
+    movw %ds,%ax
+    pushl %eax
+    movw %es,%ax
+    pushl %eax
+    movw %fs,%ax
+    pushl %eax
+    movw %gs,%ax
+    pushl %eax
+    movw $0x18,%ax
     movw %ax,%ds
     movw %ax,%es
     movw %ax,%fs
     movw %ax,%gs
-    pushl $0x2b
-    pushl %ecx
-    pushl $0x202
-    pushl $0x23
-    pushl %edx
-    iret
+    cld
+.endm
 
-# Restore the saved pushal/iret frame instead of restarting the entry point.
+.macro RestoreNativeFrame
+    popl %gs
+    popl %fs
+    popl %es
+    popl %ds
+    popl %eax
+    popl %ebx
+    popl %ecx
+    popl %edx
+    popl %esi
+    popl %edi
+    popl %ebp
+    addl $8,%esp
+    iret
+.endm
+
+# Enter or resume using the same CPUState layout as the BSP.
 .global gtos_work_user_probe_resume
+.extern native_fp_restore_asm
 gtos_work_user_probe_resume:
     pushl %ebp
     pushl %ebx
@@ -89,29 +101,17 @@ gtos_work_user_probe_resume:
     movl 24(%esp),%eax
     movl %eax,%cr3
     movl 28(%esp),%esi
-    subl $52,%esp
+    subl $72,%esp
     movl %esp,%edi
-    movl $13,%ecx
+    movl $18,%ecx
     cld
     rep movsl
-    movw $0x2b,%ax
-    movw %ax,%ds
-    movw %ax,%es
-    movw %ax,%fs
-    movw %ax,%gs
-    popal
-    iret
+    RestoreNativeFrame
 
 .global gtos_work_user_probe_interrupt
 .extern gtos_work_user_probe_return
 gtos_work_user_probe_interrupt:
-    pushal
-    cld
-    movw $0x18,%ax
-    movw %ax,%ds
-    movw %ax,%es
-    movw %ax,%fs
-    movw %ax,%gs
+    SaveNativeFrame 0x80
     movl %esp,%eax
     andl $-16,%esp
     subl $12,%esp
@@ -122,13 +122,7 @@ gtos_work_user_probe_interrupt:
 .global gtos_work_user_probe_preempt_interrupt
 .extern gtos_work_user_probe_preempt
 gtos_work_user_probe_preempt_interrupt:
-    pushal
-    cld
-    movw $0x18,%ax
-    movw %ax,%ds
-    movw %ax,%es
-    movw %ax,%fs
-    movw %ax,%gs
+    SaveNativeFrame 0xf1
     movl %esp,%ebp
     andl $-16,%esp
     subl $12,%esp
@@ -137,8 +131,7 @@ gtos_work_user_probe_preempt_interrupt:
     testl %eax,%eax
     jnz .Lprobe_leave_user
     movl %ebp,%esp
-    popal
-    iret
+    RestoreNativeFrame
 
 .Lprobe_leave_user:
     movl %eax,%esp
@@ -165,6 +158,8 @@ WorkSmokeUserStart:
     fildl (%esp)
     addl $4,%esp
 .Lprobe_skip_fp_init:
+    xorl %eax,%eax
+    movw %ax,%fs
     movl $0x11111111,%ebx
     movl $0x22222222,%ecx
     movl $0x33333333,%ebp
@@ -188,6 +183,9 @@ WorkSmokeUserStart:
     cmpl %esp,%eax
     jne 4f
 .Lprobe_skip_fp_check:
+    movw %fs,%ax
+    testw %ax,%ax
+    jne 4f
     movl %edx,%eax
     cmpl $0x11111111,%ebx
     jne 4f
