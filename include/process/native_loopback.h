@@ -6,12 +6,14 @@
 namespace gtos { namespace process {
 
 class NativeEvents;
+class NativeSharedMemory;
 
 class NativeLoopback final : public NativeLoopbackEndpoint {
 public:
     static const uint32_t MaximumSockets = 16;
     NativeLoopback();
     bool AttachEvents(NativeEvents& events);
+    bool AttachSharedMemory(NativeSharedMemory& memory);
     bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
     void CloseForOwner(uint32_t owner, uint32_t handle) override;
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
@@ -26,13 +28,16 @@ private:
         uint32_t localPort, peerPort;
         uint32_t begin, queued;
         bool writeClosed;
-        Watch readWatch, writeWatch;
+        Watch readWatch, writeWatch, grantWatch;
+        uint32_t grantBegin, grants;
+        uint32_t sharedHandles[GTOS_LOOPBACK_SHARED_LIMIT];
         uint8_t receive[GTOS_LOOPBACK_TRANSFER_LIMIT];
     };
     Socket sockets[MaximumSockets];
     uint32_t nextHandle, nextPort;
     uint8_t bounce[GTOS_LOOPBACK_TRANSFER_LIMIT];
     NativeEvents* events;
+    NativeSharedMemory* sharedMemory;
 
     Socket* Find(uint32_t owner, uint32_t handle);
     Socket* FindListener(uint32_t port);
@@ -46,7 +51,9 @@ private:
     uint32_t ConnectedReady(Socket& socket);
     void UpdateWatches(Socket& socket);
     void SetWatch(Watch& watch, bool signalled);
-    int32_t WatchStream(Socket& socket, bool reading);
+    int32_t WatchStream(Socket& socket, uint32_t operation);
+    int32_t SendShared(Socket& socket, uint32_t handle);
+    int32_t TakeShared(Socket& socket);
     int32_t Bind(Socket& socket, uint32_t port);
     int32_t Listen(Socket& socket, uint32_t backlog);
     int32_t Connect(Socket& sender, uint32_t port);

@@ -5,6 +5,7 @@
 #include <process/environment_abi.h>
 #include <process/event_abi.h>
 #include <process/loopback_abi.h>
+#include <process/shared_memory_abi.h>
 
 extern "C" {
 __attribute__((section(".data.vm_record"), used))
@@ -36,6 +37,10 @@ int Transfer(unsigned op, unsigned handle, const void* data, unsigned bytes) {
         version, handle, reinterpret_cast<unsigned>(data), bytes});
 }
 
+int SendShared(unsigned channel, unsigned object) {
+    return Call(GTOS_SYS_LOOPBACK_SHARED_SEND, GtosLoopbackSharedRequest{version, channel, object});
+}
+
 bool Check(bool value) {
     native_memory_record.checks = native_memory_record.checks + 1;
     if (!value) native_memory_record.failures = native_memory_record.failures + 1;
@@ -59,6 +64,7 @@ int Listen() {
         peer = Control(GTOS_SYS_LOOPBACK_ACCEPT, handle);
     }
     if (!Check(peer > handle)) return 3;
+    if (!Check(SendShared(peer, 0) == GTOS_LOOPBACK_ERR_NOT_CONNECTED)) return 11;
     const char proof[] = "owned";
     if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, peer, proof, sizeof(proof)) ==
         sizeof(proof))) return 4;
@@ -260,6 +266,46 @@ int EventControl(unsigned operation, unsigned handle) {
     return Call(operation, GtosEventControlRequest{GTOS_EVENT_ABI_VERSION, handle});
 }
 
+constexpr unsigned memoryVersion = GTOS_SHARED_MEMORY_ABI_VERSION;
+constexpr unsigned memorySize = GTOS_SHARED_MEMORY_PAGE_BYTES;
+
+int MapShared(unsigned handle, bool writable, unsigned& base) {
+    return Call(GTOS_SYS_SHARED_MEMORY_MAP, GtosSharedMemoryMapRequest{
+        memoryVersion, handle, 0, memorySize, writable, reinterpret_cast<unsigned>(&base)});
+}
+
+bool CloseShared(unsigned handle, unsigned base) {
+    return Call(GTOS_SYS_SHARED_MEMORY_UNMAP, GtosSharedMemoryUnmapRequest{
+        memoryVersion, base, memorySize}) == 0 &&
+        Call(GTOS_SYS_SHARED_MEMORY_CLOSE, GtosSharedMemoryControlRequest{memoryVersion, handle}) == 0;
+}
+
+bool OfferShared(unsigned channel) {
+    const int handle = Call(GTOS_SYS_SHARED_MEMORY_CREATE,
+        GtosSharedMemoryCreateRequest{memoryVersion, memorySize, GTOS_SHARED_MEMORY_WRITABLE});
+    unsigned base = 0;
+    if (!Check(handle > 0) || !Check(MapShared(handle, true, base) == 0 && base) ||
+        !Check(SendShared(channel, handle) == GTOS_SHARED_MEMORY_ERR_PERMISSION)) return false;
+    auto* bytes = reinterpret_cast<volatile unsigned char*>(base);
+    bytes[0] = 0xA4;
+    bytes[memorySize - 1] = 0x7D;
+    if (!Check(Call(GTOS_SYS_SHARED_MEMORY_CONVERT, GtosSharedMemoryConvertRequest{
+            memoryVersion, static_cast<unsigned>(handle), GTOS_SHARED_MEMORY_READ_ONLY}) == 0)) return false;
+    unsigned sent = 0;
+    while (sent < GTOS_LOOPBACK_SHARED_LIMIT && SendShared(channel, handle) == 0) ++sent;
+    return Check(sent == GTOS_LOOPBACK_SHARED_LIMIT) &&
+        Check(SendShared(channel, handle) == GTOS_LOOPBACK_ERR_AGAIN) && Check(CloseShared(handle, base));
+}
+
+bool ConsumeShared(unsigned channel) {
+    const int handle = Control(GTOS_SYS_LOOPBACK_SHARED_TAKE, channel);
+    unsigned base = 0;
+    if (!Check(handle > 0) || !Check(MapShared(handle, true, base) == GTOS_SHARED_MEMORY_ERR_PERMISSION && !base) ||
+        !Check(MapShared(handle, false, base) == 0 && base)) return false;
+    const auto* bytes = reinterpret_cast<const volatile unsigned char*>(base);
+    return Check(bytes[0] == 0xA4 && bytes[memorySize - 1] == 0x7D && CloseShared(handle, base));
+}
+
 int RunQueuedParent() {
     const char arguments[] = "--type=renderer\0--probe-marker=gtos-child";
     const char badType[] = "--type=browser";
@@ -287,19 +333,24 @@ int RunQueuedParent() {
         !Check(TakeLaunch(ticket, &child) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND)) return 42;
     const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, child.channel);
     const int writable = Control(GTOS_SYS_LOOPBACK_WRITE_EVENT, child.channel);
+    const int grants = Control(GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT, child.channel);
     if (!Check(readable > 0 && writable > 0 && readable != writable) ||
         !Check(EventControl(GTOS_SYS_EVENT_SET, readable) == GTOS_EVENT_ERR_PERMISSION) ||
         !Check(WaitEvent(readable, 0) == GTOS_EVENT_ERR_TIMEOUT) ||
-        !Check(WaitEvent(writable, 0) == 0)) return 43;
+        !Check(WaitEvent(writable, 0) == 0) ||
+        !Check(grants > 0 && WaitEvent(grants, 0) == 0)) return 43;
     const char request = 'Q';
     char reply = 0;
-    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, child.channel, &request, 1) == 1) ||
+    if (!OfferShared(child.channel) || !Check(WaitEvent(grants, 0) == GTOS_EVENT_ERR_TIMEOUT) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, child.channel, &request, 1) == 1) ||
         !Check(WaitEvent(readable, 80) == 0) ||
         !Check(Transfer(GTOS_SYS_LOOPBACK_READ, child.channel, &reply, 1) == 1 && reply == 'B') ||
-        !Check(WaitEvent(readable, 0) == GTOS_EVENT_ERR_TIMEOUT)) return 47;
+        !Check(WaitEvent(readable, 0) == GTOS_EVENT_ERR_TIMEOUT) ||
+        !Check(WaitEvent(grants, 0) == 0)) return 47;
     if (!Check(Control(GTOS_SYS_LOOPBACK_CLOSE, child.channel) == 0 && WaitEvent(readable, 0) == 0) ||
         !Check(EventControl(GTOS_SYS_EVENT_CLOSE, readable) == 0 &&
-            EventControl(GTOS_SYS_EVENT_CLOSE, writable) == 0)) return 48;
+            EventControl(GTOS_SYS_EVENT_CLOSE, writable) == 0 &&
+            EventControl(GTOS_SYS_EVENT_CLOSE, grants) == 0)) return 48;
     native_memory_record.base = child.process_id;
     native_memory_record.fault_address = child.channel;
     native_memory_record.stage = 2;
@@ -328,11 +379,12 @@ int RunQueuedChild() {
     const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, handle);
     unsigned delay = 0;
     if (!Check(readable > 0 && WaitEvent(readable, 80) == 0) ||
-        !Check(Transfer(GTOS_SYS_LOOPBACK_READ, handle, &byte, 1) == 1 && byte == 'Q') ||
+        !Check(PairRead(handle, &byte, 1) == 1 && byte == 'Q') || !ConsumeShared(handle) ||
         !Check(Call(GTOS_SYS_EVENT_CREATE, GtosEventCreateRequest{GTOS_EVENT_ABI_VERSION, 0,
             reinterpret_cast<unsigned>(&delay)}) == 0 && delay &&
             WaitEvent(delay, 3) == GTOS_EVENT_ERR_TIMEOUT && EventControl(GTOS_SYS_EVENT_CLOSE, delay) == 0) ||
-        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1)) return 46;
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1) ||
+        !Check(PairRead(handle, &byte, 1) == 0 && Control(GTOS_SYS_LOOPBACK_CLOSE, handle) == 0)) return 46;
     native_memory_record.stage = 2;
     return 0;
 }

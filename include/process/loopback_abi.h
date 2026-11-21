@@ -15,6 +15,9 @@
 #define GTOS_SYS_LOOPBACK_CLOSE 0x4779U
 #define GTOS_SYS_LOOPBACK_READ_EVENT 0x477AU
 #define GTOS_SYS_LOOPBACK_WRITE_EVENT 0x477BU
+#define GTOS_SYS_LOOPBACK_SHARED_SEND 0x477CU
+#define GTOS_SYS_LOOPBACK_SHARED_TAKE 0x477DU
+#define GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT 0x477EU
 
 // Trusted launch metadata names the child's private connected stream. The
 // value consists of eight lowercase hexadecimal digits owned by that child.
@@ -27,6 +30,8 @@
 #define GTOS_LOOPBACK_ACCEPTABLE 4U
 #define GTOS_LOOPBACK_END_OF_STREAM 8U
 #define GTOS_LOOPBACK_PEER_CLOSED 16U
+#define GTOS_LOOPBACK_SHARED_READY 32U
+#define GTOS_LOOPBACK_SHARED_LIMIT 16U
 
 #define GTOS_LOOPBACK_ERR_BAD_HANDLE (-9)
 #define GTOS_LOOPBACK_ERR_AGAIN (-11)
@@ -55,6 +60,10 @@ typedef struct GtosLoopbackInfo {
     unsigned local_port, peer_port, ready;
 } GtosLoopbackInfo;
 
+typedef struct GtosLoopbackSharedRequest {
+    unsigned version, handle, shared_handle;
+} GtosLoopbackSharedRequest;
+
 // OPEN requires handle zero and returns a positive owned handle. BIND takes
 // a port (zero selects an ephemeral port) and LISTEN takes a backlog in 1..16.
 // CONNECT takes the listening port. ACCEPT returns a new handle or -AGAIN.
@@ -68,6 +77,11 @@ typedef struct GtosLoopbackInfo {
 // connected stream. Readable data, EOF, writable capacity, or a terminal write
 // error make the corresponding operation ready. Closing the stream wakes both
 // events. The caller closes each returned event through the event ABI.
+// SHARED_SEND puts a read-only or unsafe-memory grant in the private peer's
+// FIFO. SHARED_TAKE transfers one queued grant to the receiver, returns zero
+// at EOF, or returns -AGAIN when empty. Read events also signal queued grants.
+// SHARED_WRITE_EVENT signals capacity for a grant or a terminal write error.
+// Byte and grant FIFOs are independent. Close drops any untaken grants.
 // All handles are private to the calling process. No endpoint is reachable
 // through an external network interface.
 #ifdef __cplusplus
@@ -75,6 +89,7 @@ static_assert(sizeof(GtosLoopbackControlRequest) == 8, "loopback control ABI");
 static_assert(sizeof(GtosLoopbackOptionRequest) == 12, "loopback option ABI");
 static_assert(sizeof(GtosLoopbackTransferRequest) == 16, "loopback transfer ABI");
 static_assert(sizeof(GtosLoopbackInfo) == 12, "loopback info ABI");
+static_assert(sizeof(GtosLoopbackSharedRequest) == 12, "loopback shared request ABI");
 #endif
 
 #endif

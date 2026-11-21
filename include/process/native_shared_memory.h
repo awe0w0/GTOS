@@ -15,6 +15,11 @@ public:
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
         uint32_t operation, uint32_t request, uint32_t bytes) override;
     void ReclaimOwner(uint32_t owner) override;
+    // Trusted local transport only. Neither operation accepts a recipient PID
+    // from userspace. A queued grant keeps the object alive under a kernel owner.
+    int32_t DuplicateForOwner(uint32_t owner, uint32_t id, uint32_t recipient);
+    int32_t MoveForOwner(uint32_t owner, uint32_t id, uint32_t recipient);
+    int32_t CloseForOwner(uint32_t owner, uint32_t id);
 
 private:
     struct Object {

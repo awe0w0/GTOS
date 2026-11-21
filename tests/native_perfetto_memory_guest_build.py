@@ -668,7 +668,7 @@ sources = ['src/gdt.cpp', 'src/multitasking.cpp', 'src/syscalls.cpp',
            'tests/' + observer]
 if args.component in ('event', 'wait', 'base_event', 'loopback'):
     sources.append('src/process/native_events.cpp')
-if args.component == 'base_shared':
+if args.component in ('base_shared', 'loopback'):
     sources.append('src/process/native_shared_memory.cpp')
 if args.component == 'loopback':
     sources.append('src/process/native_loopback.cpp')

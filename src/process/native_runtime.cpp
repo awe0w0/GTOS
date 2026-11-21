@@ -938,6 +938,9 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_LOOPBACK_CLOSE:
     case GTOS_SYS_LOOPBACK_READ_EVENT:
     case GTOS_SYS_LOOPBACK_WRITE_EVENT:
+    case GTOS_SYS_LOOPBACK_SHARED_SEND:
+    case GTOS_SYS_LOOPBACK_SHARED_TAKE:
+    case GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT:
         cpu->eax = loopback ? (uint32_t)loopback->Call(
             slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx)
             : (uint32_t)GTOS_LOOPBACK_ERR_UNAVAILABLE;

@@ -5,6 +5,7 @@
 #include <memory/criticalsection.h>
 #include <process/native_events.h>
 #include <process/native_loopback.h>
+#include <process/native_shared_memory.h>
 
 namespace {
     uint8_t image[65536];
@@ -113,9 +114,11 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(paging.prepareIdentity(frames, config), "loopback paging");
     NativeLoopback loopback;
     NativeEvents events;
+    NativeSharedMemory shared(frames);
     NativeRuntime runtime;
     Require(runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
         loopback.AttachEvents(events) && runtime.AttachEvents(events) &&
+        loopback.AttachSharedMemory(shared) && runtime.AttachSharedMemory(shared) &&
         runtime.PrepareStacks(paging, frames), "loopback endpoint");
     Require(paging.enable() && paging.sealForSharedProcessors(), "loopback sealed paging");
     Require(runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2),
@@ -156,7 +159,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     const NativeStatus serverStatus = WaitStopped(runtime, tasks, server);
     Require(runtime.ReadMemory(server, gtos_perfetto_probe::RecordAddress,
         &serverRecord, sizeof(serverRecord)) && serverRecord.version == 1 &&
-        serverRecord.mode == 0 && serverRecord.stage == 2 && serverRecord.checks == 5 && !serverRecord.failures &&
+        serverRecord.mode == 0 && serverRecord.stage == 2 && serverRecord.checks == 6 && !serverRecord.failures &&
         !serverStatus.exitCode && !serverStatus.faultVector && serverStatus.observedCs == 0x23,
         "loopback server CPL3 and transferred payload");
     Require(runtime.Reap() == 1, "loopback server cleanup");
@@ -261,8 +264,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     runtime.ServiceContentChildLaunch();
     Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
         queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
-    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 22);
-    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 7);
+    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 32);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 12);
     gtos_perfetto_probe::Record queueProof = {};
     Require(runtime.ReadMemory(queueParent, gtos_perfetto_probe::RecordAddress, &queueProof, sizeof(queueProof)) &&
         queueProof.base == queue.result.id && queueProof.fault_address == queue.result.channel &&
@@ -270,7 +273,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         runtime.Reap() == 2 && !events.Statistics().handles && !events.Statistics().objects &&
         frames.getStatistics().freeFrames == baseline, "launch broker returns the actual child and channel");
     CheckPairCapacity(loopback);
-    printf((char*)"CONTENT CHILD BROKER PASS requests=1 user_checks=29 reaped=2 events=0\n");
+    printf((char*)"CONTENT CHILD BROKER PASS requests=1 user_checks=44 reaped=2 events=0\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");

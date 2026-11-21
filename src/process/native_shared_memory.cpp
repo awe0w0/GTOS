@@ -101,6 +101,32 @@ int32_t NativeSharedMemory::Duplicate(uint32_t owner, Object& object) {
     return GTOS_SHARED_MEMORY_ERR_LIMIT;
 }
 
+int32_t NativeSharedMemory::DuplicateForOwner(uint32_t owner, uint32_t id, uint32_t recipient) {
+    InterruptGuard guard;
+    if (!owner || !recipient || owner == recipient) return GTOS_SHARED_MEMORY_ERR_INVALID;
+    Handle* handle = FindHandle(owner, id);
+    return handle ? Duplicate(recipient, *handle->object) : GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
+}
+
+int32_t NativeSharedMemory::MoveForOwner(uint32_t owner, uint32_t id, uint32_t recipient) {
+    InterruptGuard guard;
+    if (!owner || !recipient || owner == recipient) return GTOS_SHARED_MEMORY_ERR_INVALID;
+    Handle* handle = FindHandle(owner, id);
+    if (!handle) return GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
+    if (handle->object->mode == GTOS_SHARED_MEMORY_WRITABLE) return GTOS_SHARED_MEMORY_ERR_PERMISSION;
+    handle->owner = recipient;
+    return static_cast<int32_t>(id);
+}
+
+int32_t NativeSharedMemory::CloseForOwner(uint32_t owner, uint32_t id) {
+    InterruptGuard guard;
+    Handle* handle = FindHandle(owner, id);
+    if (!handle) return GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
+    DropReference(*handle->object);
+    *handle = {};
+    return 0;
+}
+
 int32_t NativeSharedMemory::Map(uint32_t owner, ProcessAddressSpace& space,
                                 uint32_t handle, uint32_t offset, uint32_t bytes,
                                 uint32_t writable, uint32_t result) {
@@ -157,12 +183,10 @@ int32_t NativeSharedMemory::Call(uint32_t owner, ProcessAddressSpace& space,
         GtosSharedMemoryControlRequest request;
         const int32_t error = Snapshot(space, address, bytes, request);
         if (error) return error;
+        if (operation == GTOS_SYS_SHARED_MEMORY_CLOSE) return CloseForOwner(owner, request.handle);
         Handle* handle = FindHandle(owner, request.handle);
         if (!handle) return GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
-        if (operation == GTOS_SYS_SHARED_MEMORY_DUP) return Duplicate(owner, *handle->object);
-        DropReference(*handle->object);
-        *handle = {};
-        return 0;
+        return Duplicate(owner, *handle->object);
     }
     case GTOS_SYS_SHARED_MEMORY_CONVERT: {
         GtosSharedMemoryConvertRequest request;
