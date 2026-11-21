@@ -765,6 +765,7 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'chrome/browser/shell_integration_gtos.cc': 'browser/shell_integration_gtos.cc',
     'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
     'content/shell/browser/shell_platform_delegate_gtos.cc': 'browser/shell_platform_delegate_gtos.cc',
     'build/config/gtos/runtime/platform_file.cpp': '../../native_v8_integration/overlay/tools/gtos_isolate_diagnostic/native-c-file/platform_file.cpp',
@@ -1009,6 +1010,7 @@ PATCHED_ADDITIONS = {
 
 # These provider bytes are pinned by the source locks or supplied SDK.
 ADDITION_SHA256 = {
+    'chrome/browser/shell_integration_gtos.cc': '9fc9feb9a9938f152bd96cde9851b0f4df1898f37fee415b7b3bf4663ee24e9a',
     'chrome/common/chrome_paths_gtos.cc': '3cbbe55f78885f9da96b4bffd47ffea4f274bfebd782dd4a8f1d6ae2c19d36fb',
     'third_party/libc++abi/src/src/gtos/cxa_guard.cpp': '97dbc2a48acb2233301bd7c11717cda173b23c73e7da64eb1710332c3b19f54d',
     'third_party/libc++abi/src/src/gtos/cxa_guard_impl.h': 'a797e74fdd91db19cfe8df5ce8a8a8b5ac1ecc0386fe9675476c786b40d34853',
