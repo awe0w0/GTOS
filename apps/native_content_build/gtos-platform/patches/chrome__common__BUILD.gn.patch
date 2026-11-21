@@ -1,0 +1,12 @@
+--- a/chrome/common/BUILD.gn
++++ b/chrome/common/BUILD.gn
+@@ -617,7 +617,9 @@
+   if (is_linux || is_chromeos) {
+     sources += [ "chrome_paths_linux.cc" ]
+     deps += [ ":channel_info" ]
++  } else if (is_gtos) {
++    sources += [ "chrome_paths_gtos.cc" ]
+   }
+   if (is_mac) {
+     sources += [ "chrome_paths_mac.mm" ]
+   }

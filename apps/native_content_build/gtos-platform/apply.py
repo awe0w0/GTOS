@@ -15,6 +15,7 @@ spec.loader.exec_module(candidate)
 
 INPUTS = {
     'chrome/app/resources/BUILD.gn': '6bd6ac5c252133784b4a6f207b766dae1ca058024c6a201f4cc95cc8affbe359',
+    'chrome/common/BUILD.gn': '2f554ebf39f3c798b01deeadb6f54d1845f19763668702aad22230838529e798',
     'components/services/storage/public/cpp/filesystem/filesystem_impl.cc': 'ca76030394b7f8d26697c5c709d97abe462b22e459a123b300f08bfac8ec2374',
     'components/services/storage/public/cpp/filesystem/filesystem_proxy.cc': 'fa0af3b31502c198b4b0659d140574162cd5af4ca058c1566d1c12d0251b10f0',
     'ui/compositor/BUILD.gn': 'a5a5f7c08e8d4be004c1d501edb3203daddb12028a1317cceb769e5797b9def1',
@@ -764,6 +765,7 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
     'content/shell/browser/shell_platform_delegate_gtos.cc': 'browser/shell_platform_delegate_gtos.cc',
     'build/config/gtos/runtime/platform_file.cpp': '../../native_v8_integration/overlay/tools/gtos_isolate_diagnostic/native-c-file/platform_file.cpp',
     'base/sync_socket_gtos.cc': 'base/sync_socket_gtos.cc',
@@ -1005,6 +1007,7 @@ PATCHED_ADDITIONS = {
 
 # These provider bytes are pinned by the source locks or supplied SDK.
 ADDITION_SHA256 = {
+    'chrome/common/chrome_paths_gtos.cc': '3cbbe55f78885f9da96b4bffd47ffea4f274bfebd782dd4a8f1d6ae2c19d36fb',
     'third_party/libc++abi/src/src/gtos/cxa_guard.cpp': '97dbc2a48acb2233301bd7c11717cda173b23c73e7da64eb1710332c3b19f54d',
     'third_party/libc++abi/src/src/gtos/cxa_guard_impl.h': 'a797e74fdd91db19cfe8df5ce8a8a8b5ac1ecc0386fe9675476c786b40d34853',
     'build/config/gtos/runtime/platform_file.cpp': 'ea166301180799dcac8e599d167fe743820e3afb4ad1d7d7e5dc9ec9336ed86b',
