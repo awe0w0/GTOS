@@ -436,6 +436,8 @@ bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uin
     }
     if ((!close || close(source)) && Admit(slot, index, plan.entry, id, stackPages, environment)) {
         slot.content = content;
+        if (content && applicationProcessor.count)
+            scheduler->SetAffinity(&slot.task, (1U << scheduler->OnlineProcessors()) - 1);
         slot.codeCount = slot.dataCount = 0;
         for (uint32_t i = 0; i < plan.segmentCount; ++i) {
             const Elf32LoadSegment& segment = plan.segments[i];

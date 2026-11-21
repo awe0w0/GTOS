@@ -1,0 +1,158 @@
+#define NativeProcessSmoke NativeApplicationProcessorsUnusedBaseline
+#define GTOS_NATIVE_PROCESS_REAL_ALLOCATOR
+#include "native_process_smoke.cpp"
+#undef GTOS_NATIVE_PROCESS_REAL_ALLOCATOR
+#undef NativeProcessSmoke
+#include <hardwarecommunication/cpu_work_pool.h>
+#include <process/identity_abi.h>
+
+extern "C" uint8_t ApplicationProbeStart[], ApplicationProbeEnd[];
+static_assert(GTOS_SYS_PROCESS_IDENTITY == 0x4718, "probe syscall");
+asm(R"(
+    .pushsection .rodata
+    .global ApplicationProbeStart
+    .global ApplicationProbeEnd
+ApplicationProbeStart:
+    movl $0x40001000, %esi
+    movl $0x4718, %eax
+    int $0x80
+    movl %ebx, 12(%esi)
+1:
+    movl $1, %eax
+    cpuid
+    shrl $24, %ebx
+    andl $31, %ebx
+    btsl %ebx, 4(%esi)
+    incl 8(%esi)
+    testl $0xfffff, 8(%esi)
+    jnz 1b
+    movl $0x4718, %eax
+    int $0x80
+    movl %ebx, 12(%esi)
+    jmp 1b
+ApplicationProbeEnd:
+    .popsection
+)");
+
+namespace {
+    const uint32_t Code = 0x40000000, Data = 0x40001000, PageBytes = 4096;
+    struct ApplicationProbe {
+        uint32_t marker, cpus, progress, owner;
+    };
+    alignas(4096) uint32_t applicationImage[3 * PageBytes / sizeof(uint32_t)];
+
+    uint32_t AdmitApplication(NativeRuntime& runtime, uint32_t marker) {
+        const uint32_t codeBytes = ApplicationProbeEnd - ApplicationProbeStart;
+        Require(codeBytes && codeBytes <= PageBytes, "bounded probe instructions");
+        const uint32_t header[] = {0x464c457f, 0x00010101, 0, 0, 0x00030002,
+            1, Code, 52, 0, 0, (32U << 16) | 52U, 2, 0};
+        const uint32_t program[] = {
+            1, PageBytes, Code, Code, codeBytes, codeBytes, 5, PageBytes,
+            1, 2 * PageBytes, Data, Data, sizeof(ApplicationProbe), PageBytes, 6, PageBytes,
+        };
+        for (uint32_t i = 0; i < sizeof(header) / sizeof(header[0]); ++i)
+            applicationImage[i] = header[i];
+        for (uint32_t i = 0; i < sizeof(program) / sizeof(program[0]); ++i)
+            applicationImage[13 + i] = program[i];
+        auto* bytes = reinterpret_cast<uint8_t*>(applicationImage);
+        for (uint32_t i = 0; i < codeBytes; ++i) bytes[PageBytes + i] = ApplicationProbeStart[i];
+        applicationImage[2 * PageBytes / sizeof(uint32_t)] = marker;
+        uint32_t id = 0;
+        const NativeElfLaunchProfile profile{8, 2, ProcessAddressSpace::MaximumPages};
+        Require(runtime.CreateContentElf(bytes, sizeof(applicationImage), id, profile, NativeEnvironment()),
+                "load a trusted standalone application");
+        return id;
+    }
+
+    ApplicationProbe ReadApplication(NativeRuntime& runtime, uint32_t id, uint32_t marker) {
+        ApplicationProbe record = {};
+        Require(runtime.ReadMemory(id, Data, &record, sizeof(record)) && record.marker == marker,
+                "same virtual address retains the original process data");
+        return record;
+    }
+
+    void AwaitApplications(NativeRuntime& runtime, TaskManager& tasks, const uint32_t* ids,
+                           const uint32_t* markers, uint32_t count) {
+        Require(count == 2 || count == 3, "bounded fixture process count");
+        const uint32_t deadline = tasks.Ticks() + 150;
+        ApplicationProbe observed[3] = {};
+        uint32_t workerMask = 0;
+        bool everyOwner = false;
+        do {
+            WaitTicks(tasks, 1);
+            for (uint32_t i = 0; i < count; ++i)
+                observed[i] = ReadApplication(runtime, ids[i], markers[i]);
+            workerMask = (observed[0].cpus | observed[1].cpus | observed[2].cpus) & ~1U;
+            everyOwner = true;
+            for (uint32_t i = 0; i < count; ++i)
+                everyOwner &= observed[i].owner == ids[i] && observed[i].progress;
+            if (everyOwner && (count == 2 ? workerMask != 0
+                : (workerMask & (workerMask - 1)) && (observed[2].cpus & ~1U))) break;
+        } while ((int32_t)(tasks.Ticks() - deadline) < 0);
+        NativeStatus states[3] = {};
+        printf((char*)"APPLICATION CPU MASKS");
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& state = states[i];
+            Require(runtime.Status(ids[i], states[i]) && state.live &&
+                    state.observedCr3 == state.directory && state.observedCs == 0x23,
+                    "each root remains live with its own CPL3 frame");
+            for (uint32_t j = 0; j < i; ++j)
+                Require(state.directory != states[j].directory, "independent application CR3s");
+            printf((char*)" "); printfHex32(observed[i].cpus);
+        }
+        printf((char*)"\n");
+        Require(everyOwner && (count == 2 ? workerMask != 0
+            : (workerMask & (workerMask - 1)) && (observed[2].cpus & ~1U)),
+            "independent applications execute on available APs");
+    }
+}
+
+extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
+    printf((char*)"APPLICATION PROCESSORS CROSS ROOT BOOT\n");
+    GlobalDescriptorTable gdt;
+    TaskManager tasks;
+    InterruptsManager interrupts(0x20, &gdt, &tasks);
+    SyscallHandler syscalls(&interrupts, 0x80);
+    const auto* boot = static_cast<const MultibootInfo*>(multiboot);
+    const uint32_t limit = ((boot->memUpper + 2047) / 1024) * 1024 * 1024;
+    CpuManager cpu;
+    cpu.Detect(limit);
+    Require(cpu.DetectedLogicalProcessors() == 8, "eight firmware CPUs");
+    PhysicalMemoryManager frames;
+    Require(frames.initialize(multiboot, magic, (uint32_t)&kernel_start, (uint32_t)&kernel_end,
+                0, 0, CpuManager::PaeAddressBits()) && frames.getHighStatistics().freeFrames,
+            "physical memory above 4 GiB");
+    CpuStartup startup;
+    CpuWorkPool pool;
+    Require(startup.Prepare(cpu.GetInfo(), frames, limit) && pool.Prepare(startup, frames, true, true),
+            "prepare APs with private hardware contexts");
+    KernelPaging paging;
+    const PagingDeviceRange device = {0xFEE00000, 4096};
+    const PagingConfig config = {(uint32_t)&kernel_start, (uint32_t)&kernel_end,
+        (uint32_t)&kernel_readonly_start, (uint32_t)&kernel_readonly_end, boot, &device, 1};
+    NativeRuntime runtime;
+    Require(paging.prepareIdentity(frames, config, true) && runtime.PrepareStacks(paging, frames, true),
+            "PAE template and native stacks");
+    Require(pool.Start(paging) && pool.GetReport().readyWorkers == 7 && paging.enable() &&
+            runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2, true), "activate native scheduler on eight CPUs");
+    const uint32_t baseline = frames.getStatistics().freeFrames;
+    const uint32_t markers[] = {0x11223344, 0x55667788, 0xa1b2c3d4};
+    uint32_t ids[3] = {AdmitApplication(runtime, markers[0]), AdmitApplication(runtime, markers[1]), 0};
+    Require(runtime.EnableApplicationProcessors(pool, 7) == 7, "enable seven application processors");
+    asm volatile("outb %0,$0x43" :: "a"((uint8_t)0x36));
+    asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR & 255)));
+    asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR >> 8)));
+    interrupts.Activate();
+    AwaitApplications(runtime, tasks, ids, markers, 2);
+    ids[2] = AdmitApplication(runtime, markers[2]);
+    AwaitApplications(runtime, tasks, ids, markers, 3);
+    const auto ap = runtime.ApplicationProcessorStatistics();
+    Require(ap.entered && ap.systemCalls && ap.preemptions && !ap.failures && !ap.faults,
+            "real AP traps and preemption without failure");
+    Require(runtime.RequestExit(ids[1], 12) && runtime.Reap() == 1, "recall and reap one live root");
+    Require(runtime.RequestExit(ids[2], 13) && runtime.RequestExit(ids[0], 11) && runtime.Reap() == 2 &&
+            !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
+            "all process mappings and leases reclaimed");
+    printf((char*)"APPLICATION PROCESSORS CROSS ROOT PASS\n");
+    Finish(true);
+}

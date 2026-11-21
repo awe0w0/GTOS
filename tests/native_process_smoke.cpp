@@ -17,7 +17,9 @@ void printfHex32(uint32_t value) {
     }
 }
 void printfHex(uint8_t value) { printfHex32(value); }
+#ifndef GTOS_NATIVE_PROCESS_REAL_ALLOCATOR
 void operator delete(void*) {}
+#endif
 namespace {
     volatile uint32_t ring0Progress;
     uint32_t protectedSentinel = 0xC0DEC0DE;

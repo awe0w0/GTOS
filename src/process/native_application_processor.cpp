@@ -6,6 +6,26 @@ using namespace gtos;
 using namespace gtos::hardwarecommunication;
 using namespace gtos::process;
 
+namespace {
+    // The scheduler runs on the BSP with interrupts disabled. When another
+    // process owns the BSP's CR3, use the shared supervisor mappings for the
+    // worker's lease operation and then restore the interrupted address space.
+    class WorkerAddressSpace {
+        uint32_t previous;
+    public:
+        WorkerAddressSpace(uint32_t kernel, bool switchToKernel) : previous(0) {
+            if (!switchToKernel) return;
+            asm volatile("mov %%cr3,%0; mov %1,%%cr3"
+                         : "=&r"(previous) : "r"(kernel) : "memory");
+        }
+        ~WorkerAddressSpace() {
+            if (previous) asm volatile("mov %0,%%cr3" :: "r"(previous) : "memory");
+        }
+        WorkerAddressSpace(const WorkerAddressSpace&) = delete;
+        WorkerAddressSpace& operator=(const WorkerAddressSpace&) = delete;
+    };
+}
+
 uint32_t NativeRuntime::EnableApplicationProcessors(CpuWorkPool& pool, uint32_t maximum) {
     memory::InterruptGuard guard;
     if (!SafeKernelContext() || !threadsEnabled || !fp.Enabled() || !pool.Started()
@@ -40,10 +60,13 @@ bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
     ApplicationProcessorLane& lane = ap.lanes[index];
     Slot& thread = *lane.running;
     Task* local = scheduler->CurrentTask();
-    if (local && local->userMode && local->directoryAddress != thread.task.directoryAddress)
-        return false;
     CpuWorkUserResult result;
-    const CpuWorkCollectStatus status = ap.pool->CollectUser(lane.apicId, result);
+    CpuWorkCollectStatus status;
+    {
+        WorkerAddressSpace root(scheduler->kernelDirectory,
+            local && local->userMode && local->directoryAddress != thread.task.directoryAddress);
+        status = ap.pool->CollectUser(lane.apicId, result);
+    }
     if (status == CpuWorkPending) return false;
     if (status == CpuWorkTicketInvalid) {
         if (!lane.limited) ++ap.statistics.failures;
@@ -159,10 +182,12 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         return next;
     }
 
-    // Leave a runnable thread on the BSP. The first AP retains the existing
-    // round-robin policy, while further APs take sustained compute work.
+    // Leave a runnable thread on the BSP. The first AP normally receives
+    // recently syscall-active threads. When it is occupied, another process
+    // with no active worker may use one of the remaining lanes.
     const int start = scheduler.currentTask < 0 ? 0 : scheduler.currentTask + 1;
-    Slot* local = 0;
+    bool reservedForBootstrap = false;
+    const Task* previous = scheduler.CurrentTask();
     for (int offset = 0; idle && offset < scheduler.numTasks; ++offset) {
         const int slot = (start + offset) % scheduler.numTasks;
         Task& task = *scheduler.tasks[slot];
@@ -170,18 +195,31 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             || task.nativeSlot >= runtime.slotCount) continue;
         Slot& thread = runtime.slots[task.nativeSlot];
         if (!thread.status.live || &thread.task != &task || !thread.process->content) continue;
-        if (!local) { local = &thread; continue; }
-        if (thread.process != local->process) continue;
-        Task* previous = scheduler.CurrentTask();
-        if (previous && previous->userMode && previous->directoryAddress != task.directoryAddress) return 0;
+        if (!reservedForBootstrap && (task.affinityMask & 1U)) {
+            reservedForBootstrap = true;
+            continue;
+        }
         uint32_t eligible = idle & task.affinityMask;
-        if (task.statistics.runTicks - thread.syscallRunTick < 2) eligible &= 2U;
+        if (task.statistics.runTicks - thread.syscallRunTick < 2) {
+            const Slot* primary = ap.lanes[0].running;
+            bool independent = primary && primary->process != thread.process;
+            for (uint32_t i = 1; independent && i < ap.count; ++i) {
+                const Slot* running = ap.lanes[i].running;
+                if (running && running->process == thread.process) independent = false;
+            }
+            if (!independent) eligible &= 2U;
+        }
         if (!eligible) continue;
         const uint32_t index = __builtin_ctz(eligible) - 1;
         ApplicationProcessorLane& lane = ap.lanes[index];
         const CpuWorkUserRequest request {*task.cpustate, thread.process->status.id,
             thread.status.id, task.nativeSlot, NativeFpSse2, &thread.fp.image};
-        const CpuWorkSubmitStatus submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
+        CpuWorkSubmitStatus submitted;
+        {
+            WorkerAddressSpace root(scheduler.kernelDirectory,
+                previous && previous->userMode && previous->directoryAddress != task.directoryAddress);
+            submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
+        }
         if (submitted == CpuWorkAccepted || submitted == CpuWorkAcceptedWakeFailed) {
             task.state = TaskOnApplicationProcessor;
             ++task.statistics.dispatches;
