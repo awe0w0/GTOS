@@ -1,0 +1,19 @@
+--- a/v8/tools/gtos_isolate_diagnostic/runtime/emutls.cc
++++ b/v8/tools/gtos_isolate_diagnostic/runtime/emutls.cc
+@@ -68,6 +68,16 @@
+ extern "C" void* __emutls_get_address(GtosEmutlsControl* control) {
+   if (control == nullptr) v8::base::gtos::UnsupportedService();
+   auto& state = v8::base::gtos::CurrentNativeThreadState();
++  const uintptr_t cached_index =
++      __atomic_load_n(&control->object.index, __ATOMIC_ACQUIRE);
++  auto* owned_array = static_cast<AddressArray*>(state.tls_array);
++  if (owned_array != nullptr && cached_index && cached_index <= owned_array->size) {
++    // Only this native thread can grow, populate, or release its array.
++    // A populated entry has already passed index validation under the lock.
++    if (void* cached = Data(owned_array)[cached_index - 1]) {
++      return cached;
++    }
++  }
+   StorageGuard guard;
+   uintptr_t index = __atomic_load_n(&control->object.index, __ATOMIC_ACQUIRE);
+   if (index == 0) {
