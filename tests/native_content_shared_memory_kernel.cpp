@@ -46,12 +46,13 @@ namespace {
         if (content) RequireShared(shared.EnableContentProfile(), "enable Content shared profile");
         ProcessAddressSpace space;
         // Isolate the endpoint bounds from the address-space region bound.
-        uint32_t capacity = mappings + 1;
+        uint32_t capacity = mappings + 2;
         if (capacity < ProcessAddressSpace::MaximumPages)
             capacity = ProcessAddressSpace::MaximumPages;
         RequireShared(space.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit),
                       "prepare capacity address space");
         RequireShared(space.MapNewPage(address, true), "map capacity request page");
+        RequireShared(space.MapNewPage(address + page, true), "map adjacent result page");
         RequireShared(space.Seal(), "seal capacity address space");
         const GtosSharedMemoryCreateRequest create{version, page, GTOS_SHARED_MEMORY_UNSAFE};
         uint32_t objectHandles[NativeSharedMemory::ContentMaximumObjects];
@@ -77,11 +78,27 @@ namespace {
 
         const uint32_t directory = space.DirectoryAddress();
         asm volatile("movl %0, %%cr3" : : "r"(directory) : "memory");
-        GtosSharedMemoryMapRequest map{version, 0, 0, page, 0, address + 64};
+        GtosSharedMemoryMapRequest map{version, objectHandles[0], 0, page, 0, address + 2 * page - 2};
+        uint16_t marker = 0x9b37, intact = 0;
+        RequireShared(space.CopyToUser(map.result, &marker, sizeof(marker)), "seed split result");
+        RequireShared(CallShared(shared, space, owner, GTOS_SYS_SHARED_MEMORY_MAP, map) ==
+                          GTOS_SHARED_MEMORY_ERR_BAD_ADDRESS,
+                      "refuse result spanning an unmapped page");
+        RequireShared(space.CopyFromUser(&intact, map.result, sizeof(intact)) && intact == marker,
+                      "refusal preserves the accessible half of the result");
+        map.result = address + page - 2;
         for (uint32_t i = 0; i < mappings; ++i) {
             map.handle = objectHandles[i % objects];
             RequireShared(CallShared(shared, space, owner, GTOS_SYS_SHARED_MEMORY_MAP, map) == 0,
                           "fill shared mappings");
+            if (!i) {
+                uint32_t alias = 0;
+                RequireShared(space.CopyFromUser(&alias, map.result, sizeof(alias)) &&
+                                  alias >= ProcessAddressSpace::DynamicBase &&
+                                  space.ValidateUserRange(alias, page, false),
+                              "accept a result crossing two writable pages");
+                map.result = address + 64;
+            }
         }
         RequireShared(CallShared(shared, space, owner, GTOS_SYS_SHARED_MEMORY_MAP, map) ==
                           GTOS_SHARED_MEMORY_ERR_LIMIT,

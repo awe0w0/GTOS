@@ -74,7 +74,10 @@ namespace gtos { namespace memory {
             return pae ? words[2 * index] | ((uint64_t)words[2 * index + 1] << 32) : words[index];
         }
         void writeEntry(uint32_t page, uint32_t index, uint64_t value);
-        uint64_t leafLocked(uint32_t address) const;
+        uint64_t leafLocked(uint32_t address) const {
+            const uint32_t table = tables[directoryIndex(address)];
+            return directory && table ? entry(table, leafIndex(address)) : 0;
+        }
         bool queryLocked(uint32_t address, PagingMapping& result) const;
         void invalidate(uint32_t virtualAddress);
         KernelPaging(const KernelPaging&);

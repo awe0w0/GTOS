@@ -50,10 +50,6 @@ void KernelPaging::writeEntry(uint32_t page, uint32_t index, uint64_t value) {
         words[index] = (uint32_t)value;
     }
 }
-uint64_t KernelPaging::leafLocked(uint32_t address) const {
-    const uint32_t table = tables[directoryIndex(address)];
-    return directory && table ? entry(table, leafIndex(address)) : 0;
-}
 bool KernelPaging::ensureTable(uint32_t di) {
     if (!tables[di]) {
         uint32_t frame;

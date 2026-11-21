@@ -111,7 +111,8 @@ int32_t NativeSharedMemory::Map(uint32_t owner, ProcessAddressSpace& space,
         bytes > object.bytes - offset || writable > 1) return GTOS_SHARED_MEMORY_ERR_INVALID;
     if (writable && object.mode == GTOS_SHARED_MEMORY_READ_ONLY)
         return GTOS_SHARED_MEMORY_ERR_PERMISSION;
-    if (!space.ValidateUserRange(result, sizeof(uint32_t), true))
+    // Call snapshots the request with a checked layout under this guard.
+    if (!space.CheckCopyRange(result, sizeof(uint32_t), true))
         return GTOS_SHARED_MEMORY_ERR_BAD_ADDRESS;
     Mapping* mapping = 0;
     for (uint32_t i = 0; i < mappingLimit; ++i)
@@ -120,14 +121,10 @@ int32_t NativeSharedMemory::Map(uint32_t owner, ProcessAddressSpace& space,
 
     uint32_t base = 0, region = 0;
     if (!space.MapSharedFrames(object.firstFrame + offset, Pages(bytes) * PageBytes,
-                               writable != 0, base, region))
+                               writable != 0, base, region, result))
         return MapError(space.GetLastError());
     *mapping = {owner, base, bytes, region, &object};
     ++object.references;
-    if (!space.CopyToUser(result, &base, sizeof(base))) {
-        Unmap(owner, space, base, bytes);
-        return GTOS_SHARED_MEMORY_ERR_BAD_ADDRESS;
-    }
     return 0;
 }
 

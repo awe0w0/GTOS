@@ -219,7 +219,7 @@ bool ProcessAddressSpace::AllocateDataFrame(uint32_t& number) {
     number = low >> 12;
     return true;
 }
-bool ProcessAddressSpace::ValidDataFrame(uint32_t number) const {
+inline bool ProcessAddressSpace::ValidDataFrame(uint32_t number) const {
     if (HighFrame(number))
         return kernel->highWindow && frames->isHighAllocated(FrameAddress(number));
     const uint32_t address = number << 12;
@@ -539,6 +539,12 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     uint32_t* layoutAddresses = LayoutIndex(false);
     uint32_t* layoutFrames = LayoutIndex(true);
     for (uint32_t i = 0; i < slots; ++i) layoutAddresses[i] = layoutFrames[i] = 0;
+    uint32_t nonzeroLeaves = 0, presentPages = 0;
+    if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
+    uint16_t sharedCounts[MaximumContentRegions] = {};
+    bool hasUnreservedDynamicPages = false;
+    const uint32_t directoryShift = kernel->pae ? 21 : 22;
+    const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = pages[i];
         uint32_t slot = LayoutHash(page.address >> 12, slots), count = 0;
@@ -560,13 +566,6 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
             slot = (slot + 1) & (slots - 1);
         }
         layoutFrames[slot] = i + 1;
-    }
-    uint32_t nonzeroLeaves = 0, presentPages = 0;
-    if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
-    uint16_t sharedCounts[MaximumContentRegions] = {};
-    bool hasUnreservedDynamicPages = false;
-    for (uint32_t i = 0; i < pageCount; ++i) {
-        const Page& page = pages[i];
         if (page.region) {
             const int index = FindRegion(page.region);
             if (index < 0 || page.address < regions[index].base
@@ -589,10 +588,13 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
                         return Fail(ProcessMemoryBadMapping);
             }
         }
-        if (!page.present && page.writable) return Fail(ProcessMemoryBadMapping);
-        const uint32_t table = OwnTable(kernel->directoryIndex(page.address));
-        if (!UserPage(page.address) || !table || !ValidDataFrame(page.frameNumber)
-            || (kernel->entry(table, kernel->leafIndex(page.address)) & ~(Accessed | Dirty))
+        if ((!page.present && page.writable) || !UserPage(page.address))
+            return Fail(ProcessMemoryBadMapping);
+        // A validated page in the user arena indexes only owned user tables.
+        const uint32_t table = tables[(page.address - UserBase) >> directoryShift];
+        const uint32_t index = (page.address >> 12) & leafMask;
+        if (!table || !ValidDataFrame(page.frameNumber)
+            || (kernel->entry(table, index) & ~(Accessed | Dirty))
                 != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
             return Fail(ProcessMemoryBadMapping);
         presentPages += page.present;
@@ -823,7 +825,8 @@ bool ProcessAddressSpace::ReserveChecked(uint32_t bytes, uint32_t alignment, uin
     return true;
 }
 bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, bool writable,
-                                          uint32_t& outBase, uint32_t& outHandle) {
+                                          uint32_t& outBase, uint32_t& outHandle,
+                                          uint32_t checkedResult) {
     InterruptGuard guard;
     bool unreservedDynamicPages = false;
     if (!RuntimeMutable(&unreservedDynamicPages)) return false;
@@ -869,6 +872,10 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
         }
         pendingTables[pendingTableCount++] = {di, table};
     }
+    // The reservation is disjoint from the checked result and the recorded
+    // pages have not moved. After allocation there is no failure path. Write
+    // the result before appending leaves invalidates these checked indexes.
+    if (checkedResult) WriteCheckedUserBytes(checkedResult, &base, sizeof(base));
     contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pendingTableCount; ++i) {
         const PendingTable& pending = pendingTables[i];

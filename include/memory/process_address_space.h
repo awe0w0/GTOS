@@ -158,8 +158,10 @@ namespace gtos { namespace memory {
         void InvalidatePage(uint32_t address) const;
         void RemoveRegionPages(uint32_t handle, uint32_t base, uint32_t bytes, bool releaseFrames = true);
         // The endpoint owns the supplied frames until unmap or Destroy().
+        // A nonzero result address must already be checked writable under the
+        // caller's interrupt guard. The result is published with the mapping.
         bool MapSharedFrames(uint32_t firstFrame, uint32_t bytes, bool writable,
-                             uint32_t& outBase, uint32_t& outHandle);
+                             uint32_t& outBase, uint32_t& outHandle, uint32_t checkedResult = 0);
         bool UnmapSharedFrames(uint32_t handle);
         ProcessAddressSpace(const ProcessAddressSpace&);
         ProcessAddressSpace& operator=(const ProcessAddressSpace&);
