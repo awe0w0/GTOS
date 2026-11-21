@@ -27,6 +27,9 @@ namespace gtos { namespace process {
     struct NativeElfLaunchProfile {
         uint32_t imagePageLimit, stackPages, runtimePages;
     };
+    struct NativeContentChild {
+        uint32_t id, channel;
+    };
     struct NativeStatus {
         uint32_t id, directory, exitCode, faultVector, faultError, faultAddress;
         uint32_t observedCs, observedCr3, observedEflags, systemCalls;
@@ -204,6 +207,11 @@ namespace gtos { namespace process {
         bool CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*), void* source,
                                   uint32_t bytes, uint32_t& id, const NativeElfLaunchProfile&,
                                   const NativeEnvironment&);
+        // The same stable file contract, plus a private connected stream to a
+        // live Content parent. The child receives its handle in its environment.
+        bool CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
+            bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild&,
+            const NativeElfLaunchProfile&, const NativeEnvironment&);
         // Boot/desktop context only, never from a trap or on a victim stack.
         uint32_t Reap();
         bool RequestExit(uint32_t id, uint32_t code);

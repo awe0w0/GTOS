@@ -14,6 +14,10 @@
 #define GTOS_SYS_LOOPBACK_INFO 0x4778U
 #define GTOS_SYS_LOOPBACK_CLOSE 0x4779U
 
+// Trusted launch metadata names the child's private connected stream. The
+// value consists of eight lowercase hexadecimal digits owned by that child.
+#define GTOS_CONTENT_CHANNEL_ENV "GTOS_CONTENT_CHANNEL"
+
 #define GTOS_LOOPBACK_BACKLOG_LIMIT 16U
 #define GTOS_LOOPBACK_TRANSFER_LIMIT 4096U
 #define GTOS_LOOPBACK_READABLE 1U

@@ -2,10 +2,83 @@
 #include "native_process_smoke.cpp"
 #undef NativeProcessSmoke
 #include "../apps/native_content_build/gtos-platform/probe/memory_record.h"
+#include <memory/criticalsection.h>
 #include <process/native_loopback.h>
 
 namespace {
     uint8_t image[65536];
+    constexpr NativeElfLaunchProfile connectedProfile{32, 2, 256};
+
+    struct ModuleSource {
+        const uint8_t* data;
+        uint32_t bytes, reads, closes;
+        bool refuseClose;
+        static bool Read(void* context, uint32_t offset, void* output, uint32_t count) {
+            auto& source = *static_cast<ModuleSource*>(context);
+            if (source.closes || offset > source.bytes || count > source.bytes - offset) return false;
+            ++source.reads;
+            auto* target = static_cast<uint8_t*>(output);
+            for (uint32_t i = 0; i < count; ++i) target[i] = source.data[offset + i];
+            return true;
+        }
+        static bool Close(void* context) {
+            auto& source = *static_cast<ModuleSource*>(context);
+            return ++source.closes == 1 && !source.refuseClose;
+        }
+    };
+
+    bool PairEnvironment(NativeEnvironment& input, uint32_t local, uint32_t remote) {
+        const char digits[] = "0123456789abcdef";
+        char data[] = "GTOS_TEST_LOOPBACK_PAIR=0000000000000000";
+        constexpr unsigned first = sizeof(data) - 17;
+        for (unsigned i = 0; i < 8; ++i) {
+            data[first + i] = digits[(local >> (28 - 4 * i)) & 15];
+            data[first + 8 + i] = digits[(remote >> (28 - 4 * i)) & 15];
+        }
+        return input.Assign(data, sizeof(data));
+    }
+
+    void WaitReady(NativeRuntime& runtime, TaskManager& tasks, uint32_t id) {
+        gtos_perfetto_probe::Record record = {};
+        const uint32_t start = tasks.Ticks();
+        do {
+            Require(runtime.ReadMemory(id, gtos_perfetto_probe::RecordAddress, &record, sizeof(record)),
+                "loopback initial state");
+            if (record.stage == 1) return;
+            WaitTicks(tasks, 1);
+        } while (tasks.Ticks() - start < 80);
+        Require(false, "loopback consumer ready");
+    }
+
+    void CheckPairCapacity(NativeLoopback& loopback) {
+        NativeLoopback::Pair last = {};
+        for (uint32_t i = 0; i < NativeLoopback::MaximumSockets / 2; ++i)
+            Require(loopback.CreatePair(100 + i, 200 + i, last), "fill pair capacity");
+        loopback.ReclaimOwner(100);
+        NativeLoopback::Pair pair{1, 1};
+        Require(!loopback.CreatePair(300, 400, pair) && !pair.first && !pair.second,
+            "one free socket cannot publish half a pair");
+        loopback.ReclaimOwner(200);
+        Require(loopback.CreatePair(300, 400, pair) && pair.first == last.second + 1 &&
+            pair.second == pair.first + 1, "failed reservation did not consume a handle");
+        for (uint32_t i = 1; i < NativeLoopback::MaximumSockets / 2; ++i) {
+            loopback.ReclaimOwner(100 + i);
+            loopback.ReclaimOwner(200 + i);
+        }
+        loopback.ReclaimOwner(300);
+        loopback.ReclaimOwner(400);
+    }
+
+    NativeStatus CheckConnectedExit(NativeRuntime& runtime, TaskManager& tasks, uint32_t id,
+        unsigned mode) {
+        const NativeStatus status = WaitStopped(runtime, tasks, id);
+        gtos_perfetto_probe::Record record = {};
+        Require(runtime.ReadMemory(id, gtos_perfetto_probe::RecordAddress, &record, sizeof(record)) &&
+            record.version == 1 && record.mode == mode && record.stage == 2 && record.checks == 4 &&
+            !record.failures && !status.exitCode && !status.faultVector && status.observedCs == 0x23,
+            "connected child launch and exchange");
+        return status;
+    }
 }
 
 extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
@@ -32,28 +105,34 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Task ring0(&gdt, Ring0Task);
     Require(tasks.AddTask(&ring0), "loopback kernel peer");
     const auto* boot = static_cast<const MultibootInfo*>(multiboot);
-    Require((boot->flags & 8) && boot->moduleCount == 2, "two loopback consumers");
+    Require((boot->flags & 8) && boot->moduleCount == 6, "six loopback consumers");
     const auto* modules = reinterpret_cast<const MultibootModule*>(boot->modules);
-    auto admit = [&](unsigned mode) {
+    auto moduleSource = [&](unsigned mode) {
         const auto& module = modules[mode];
         const uint32_t bytes = module.end - module.start;
         Require(module.end > module.start && bytes <= sizeof(image), "loopback bounded ELF");
-        for (uint32_t i = 0; i < bytes; ++i) image[i] = ((const uint8_t*)module.start)[i];
+        return ModuleSource{reinterpret_cast<const uint8_t*>(module.start), bytes, 0, 0, false};
+    };
+    auto admit = [&](unsigned mode, const NativeEnvironment* environment = nullptr) {
+        const ModuleSource source = moduleSource(mode);
+        for (uint32_t i = 0; i < source.bytes; ++i) image[i] = source.data[i];
         uint32_t id = 0;
-        Require(runtime.CreateElf(image, bytes, id), "loopback admission");
+        bool ready;
+        if (mode == 4) {
+            Require(environment, "connected parent has a launch environment");
+            ready = runtime.CreateContentElf(image, source.bytes, id, connectedProfile, *environment);
+        } else if (environment) {
+            ready = runtime.CreateElf(image, source.bytes, id, *environment);
+        } else {
+            ready = runtime.CreateElf(image, source.bytes, id);
+        }
+        Require(ready, "loopback admission");
         return id;
     };
     const uint32_t server = admit(0);
     interrupts.Activate();
+    WaitReady(runtime, tasks, server);
     gtos_perfetto_probe::Record serverRecord = {};
-    const auto start = tasks.Ticks();
-    do {
-        Require(runtime.ReadMemory(server, gtos_perfetto_probe::RecordAddress,
-            &serverRecord, sizeof(serverRecord)), "loopback listener state");
-        if (serverRecord.stage == 1) break;
-        WaitTicks(tasks, 1);
-    } while (tasks.Ticks() - start < 80);
-    Require(serverRecord.stage == 1, "loopback listener ready");
     const uint32_t client = admit(1);
     const NativeStatus serverStatus = WaitStopped(runtime, tasks, server);
     Require(runtime.ReadMemory(server, gtos_perfetto_probe::RecordAddress,
@@ -72,6 +151,82 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     const uint32_t reaped = runtime.Reap();
     Require(reaped == 1 && frames.getStatistics().freeFrames == baseline,
         "loopback exact frames after both reaps");
+
+    // This observer is the only admitting caller. Bind each upcoming owner
+    // before it runs, and pass the two handles through the launch environment.
+    NativeLoopback::Pair pair{1, 1};
+    Require(!loopback.CreatePair(0, client + 1, pair) && !pair.first && !pair.second &&
+        !loopback.CreatePair(client + 1, client + 1, pair) && !pair.first && !pair.second,
+        "zero and identical pair owners refused");
+    Require(loopback.CreatePair(client + 1, client + 2, pair) && pair.first && pair.second,
+        "private pair admission");
+    NativeEnvironment environment;
+    Require(PairEnvironment(environment, pair.first, pair.second), "private sender environment");
+    const uint32_t sender = admit(2, &environment);
+    Require(sender == client + 1, "sender owns its prebound endpoint");
+    WaitReady(runtime, tasks, sender);
+    Require(PairEnvironment(environment, pair.second, pair.first), "private receiver environment");
+    const uint32_t receiver = admit(3, &environment);
+    Require(receiver == client + 2, "receiver owns its prebound endpoint");
+    const NativeStatus senderStatus = WaitStopped(runtime, tasks, sender);
+    gtos_perfetto_probe::Record senderRecord = {};
+    Require(runtime.ReadMemory(sender, gtos_perfetto_probe::RecordAddress,
+        &senderRecord, sizeof(senderRecord)) && senderRecord.version == 1 && senderRecord.mode == 2 &&
+        senderRecord.stage == 2 && senderRecord.checks == 9 && !senderRecord.failures &&
+        !senderStatus.exitCode && !senderStatus.faultVector && senderStatus.observedCs == 0x23,
+        "paired sender CPL3, bounded queue and half close");
+    const uint32_t pairedReaped = runtime.Reap();
+    const NativeStatus receiverStatus = WaitStopped(runtime, tasks, receiver);
+    gtos_perfetto_probe::Record receiverRecord = {};
+    Require(runtime.ReadMemory(receiver, gtos_perfetto_probe::RecordAddress,
+        &receiverRecord, sizeof(receiverRecord)) && receiverRecord.version == 1 &&
+        receiverRecord.mode == 3 && receiverRecord.stage == 2 && receiverRecord.checks == 9 &&
+        !receiverRecord.failures && !receiverStatus.exitCode && !receiverStatus.faultVector &&
+        receiverStatus.observedCs == 0x23 && receiverStatus.directory != senderStatus.directory,
+        "paired receiver CPL3 and transferred private payload");
+    Require(pairedReaped == 1 && runtime.Reap() == 1 && frames.getStatistics().freeFrames == baseline,
+        "private pair exact frames after both reaps");
+
+    uint32_t parent = 0;
+    NativeContentChild launched = {};
+    {
+        InterruptGuard guard;
+        NativeLoopback::Pair marker;
+        Require(loopback.CreatePair(91, 92, marker), "reserve handle sequence control");
+        loopback.CloseForOwner(91, marker.first);
+        loopback.CloseForOwner(92, marker.second);
+        // The first launch reserves a pair then fails closing its source. The
+        // parent learns the following pair and does not run until admission.
+        const uint32_t parentHandle = marker.second + 3, childHandle = parentHandle + 1;
+        Require(PairEnvironment(environment, parentHandle, childHandle), "connected parent environment");
+        parent = admit(4, &environment);
+        Require(PairEnvironment(environment, childHandle, parentHandle), "connected child test argument");
+        ModuleSource stale = moduleSource(5);
+        Require(!runtime.CreateConnectedContentElfFile(receiver, ModuleSource::Read, ModuleSource::Close,
+            &stale, stale.bytes, launched, connectedProfile, environment) &&
+            !stale.reads && stale.closes == 1 && !launched.id && !launched.channel,
+            "retired parent cannot start child");
+        ModuleSource rejected = moduleSource(5);
+        rejected.refuseClose = true;
+        const uint32_t parentFrames = frames.getStatistics().freeFrames;
+        Require(!runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
+            &rejected, rejected.bytes, launched, connectedProfile, environment) &&
+            rejected.reads && rejected.closes == 1 && !launched.id && !launched.channel &&
+            frames.getStatistics().freeFrames == parentFrames,
+            "file close failure rolls back connected child");
+        ModuleSource source = moduleSource(5);
+        Require(runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
+            &source, source.bytes, launched, connectedProfile, environment) && source.reads &&
+            source.closes == 1 && launched.id && launched.channel == parentHandle,
+            "connect a child during actual file ELF admission");
+    }
+    const NativeStatus parentStatus = CheckConnectedExit(runtime, tasks, parent, 4);
+    const NativeStatus childStatus = CheckConnectedExit(runtime, tasks, launched.id, 5);
+    Require(parentStatus.directory != childStatus.directory && runtime.Reap() == 2 &&
+        frames.getStatistics().freeFrames == baseline, "connected child exact final accounting");
+    CheckPairCapacity(loopback);
+    printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
+    printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");
     printfHex32(frames.getStatistics().freeFrames);
     printf((char*)" expected=");

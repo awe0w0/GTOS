@@ -9,6 +9,8 @@ class NativeLoopback final : public NativeLoopbackEndpoint {
 public:
     static const uint32_t MaximumSockets = 16;
     NativeLoopback();
+    bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
+    void CloseForOwner(uint32_t owner, uint32_t handle) override;
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
         uint32_t operation, uint32_t address, uint32_t bytes) override;
     void ReclaimOwner(uint32_t owner) override;
@@ -30,6 +32,7 @@ private:
     Socket* FindListener(uint32_t port);
     bool PortInUse(uint32_t port) const;
     uint32_t FindEphemeralPort() const;
+    void Initialize(Socket& socket, uint32_t owner, State state);
     Socket* Allocate(uint32_t owner, State state);
     void Release(Socket& socket);
     uint32_t Link(const Socket& socket) const;

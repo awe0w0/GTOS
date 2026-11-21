@@ -369,6 +369,45 @@ bool NativeRuntime::CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*),
     return LoadElf(plan, 0, id, profile.stackPages, profile.runtimePages, &environment,
                    ContentElf, ContentElfReader::Read, &reader, ContentElfReader::Close);
 }
+bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
+    bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild& result,
+    const NativeElfLaunchProfile& profile, const NativeEnvironment& environment) {
+    InterruptGuard guard;
+    ContentElfReader reader(read, close, source);
+    result = {};
+    if (!loopback || !read || !close || !SafeKernelContext() || !parent || !nextId) return false;
+    bool parentLive = false;
+    for (uint32_t i = 0; i < slotCount; ++i) {
+        const Slot& slot = slots[i];
+        if (slot.occupied && slot.process == &slot && slot.content &&
+            slot.status.id == parent && slot.status.live) { parentLive = true; break; }
+    }
+    if (!parentLive) return false;
+
+    char entry[] = GTOS_CONTENT_CHANNEL_ENV "=00000000";
+    const GtosEnvironmentReadResult& input = environment.Snapshot();
+    if (input.data_bytes > GTOS_ENVIRONMENT_DATA_BYTES - sizeof(entry)) return false;
+    NativeLoopbackEndpoint::Pair pair;
+    const uint32_t child = nextId;
+    if (!loopback->CreatePair(parent, child, pair)) return false;
+
+    const char digits[] = "0123456789abcdef";
+    for (unsigned i = 0; i < 8; ++i)
+        entry[sizeof(entry) - 9 + i] = digits[(pair.second >> (28 - 4 * i)) & 15];
+    char data[GTOS_ENVIRONMENT_DATA_BYTES];
+    for (unsigned i = 0; i < input.data_bytes; ++i) data[i] = input.data[i];
+    for (unsigned i = 0; i < sizeof(entry); ++i) data[input.data_bytes + i] = entry[i];
+    NativeEnvironment launch;
+    if (launch.Assign(data, input.data_bytes + sizeof(entry)) &&
+        CreateContentElfFile(ContentElfReader::Read, ContentElfReader::Close, &reader,
+                             bytes, result.id, profile, launch)) {
+        result.channel = pair.first;
+        return true;
+    }
+    loopback->CloseForOwner(parent, pair.first);
+    loopback->CloseForOwner(child, pair.second);
+    return false;
+}
 bool NativeRuntime::CreateElfWithBudget(const uint8_t* image, uint32_t bytes, uint32_t& id,
                                         uint32_t imagePageLimit, uint32_t stackPages,
                                         uint32_t runtimePages, const NativeEnvironment* environment,

@@ -52,7 +52,7 @@ component = {
     'base_identity': ('native_memory_record', None, 'base_identity.cpp',
                       'native_content_identity_kernel.cpp', 'ContentIdentityUnusedBaseline', 1),
     'loopback': ('native_memory_record', None, 'loopback.cpp',
-                 'native_content_loopback_kernel.cpp', 'ContentLoopbackUnusedBaseline', 2),
+                 'native_content_loopback_kernel.cpp', 'ContentLoopbackUnusedBaseline', 6),
     'base_event': ('native_memory_record', None, 'base_event.cpp',
                    'native_content_base_event_kernel.cpp', 'ContentBaseEventUnusedBaseline', 1),
     'base_shared': ('native_memory_record', None, 'base_shared_memory.cpp',
@@ -149,6 +149,8 @@ flags = ['--target=i686-unknown-none-elf', '-D__GTOS__=1', '-ffreestanding', '-f
          '-isystem' + str(args.clang_bin.parent / 'lib/clang/24/include')]
 if args.component == 'wait':
     flags += ['-I' + str(sdk / 'include')]
+if args.component == 'loopback':
+    flags += ['-I' + str(repo / 'include')]
 if args.component == 'clock_page':
     flags += ['-I' + str(repo / 'include'), '-I' + str(product / 'sdk')]
 if args.component == 'exit':
@@ -331,6 +333,10 @@ else:
         # The real adapter reserves cells for all 64 Content thread slots.
         layout_text = layout_text.replace('<= 4096, "VM probe data exceeds one page"',
                                           '<= 12288, "Base TLS probe data exceeds three pages"')
+    elif args.component == 'loopback':
+        # The private endpoint test needs one full ABI environment and a full stream ring.
+        layout_text = layout_text.replace('<= 4096, "VM probe data exceeds one page"',
+                                          '<= 12288, "Loopback probe data exceeds three pages"')
     if args.component == 'content_capacity':
         layout_text = layout_text.replace('*(.bss*)', '*(.bss)').replace(
             '    /DISCARD/',
@@ -505,7 +511,10 @@ for optimization in (() if args.component == 'crt_arguments' else (0, 2)):
         objects.append(output)
     source = product / ('probe/' + consumer)
     bind(source)
-    for mode, negative in [(value, False) for value in range(mode_count)] + [(0, True)]:
+    cases = [(value, False) for value in range(mode_count)] + [(0, True)]
+    if args.component == 'loopback':
+        cases.append((2, True))
+    for mode, negative in cases:
         name = 'mode' + str(mode) + ('-bad' if negative else '')
         output = directory / (name + '.o')
         run(directory.name + '-' + name, [args.clang_bin / 'clang', *flags, '-O' + str(optimization),

@@ -8,6 +8,7 @@ namespace {
     const uint32_t FirstEphemeralPort = 49152;
     const uint32_t LastPort = 65535;
     const uint32_t BufferBytes = GTOS_LOOPBACK_TRANSFER_LIMIT;
+    const uint32_t LastHandle = 0x7fffffffU;
 
     template<class Request>
     int32_t ReadRequest(ProcessAddressSpace& space, uint32_t address,
@@ -55,19 +56,47 @@ uint32_t NativeLoopback::FindEphemeralPort() const {
     return 0;
 }
 
+void NativeLoopback::Initialize(Socket& socket, uint32_t owner, State state) {
+    socket.state = state;
+    socket.owner = owner;
+    socket.handle = nextHandle++;
+    socket.peer = socket.listener = socket.backlog = 0;
+    socket.localPort = socket.peerPort = socket.begin = socket.queued = 0;
+    socket.writeClosed = false;
+}
+
 NativeLoopback::Socket* NativeLoopback::Allocate(uint32_t owner, State state) {
-    if (nextHandle > 0x7fffffffU) return nullptr;
+    if (nextHandle > LastHandle) return nullptr;
     for (auto& socket : sockets) {
         if (socket.state != Free) continue;
-        socket.state = state;
-        socket.owner = owner;
-        socket.handle = nextHandle++;
-        socket.peer = socket.listener = socket.backlog = 0;
-        socket.localPort = socket.peerPort = socket.begin = socket.queued = 0;
-        socket.writeClosed = false;
+        Initialize(socket, owner, state);
         return &socket;
     }
     return nullptr;
+}
+
+bool NativeLoopback::CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) {
+    InterruptGuard guard;
+    result = {};
+    if (!firstOwner || !secondOwner || firstOwner == secondOwner || nextHandle >= LastHandle)
+        return false;
+    Socket* first = nullptr;
+    for (auto& socket : sockets) {
+        if (socket.state != Free) continue;
+        if (!first) { first = &socket; continue; }
+        Initialize(*first, firstOwner, Connected);
+        Initialize(socket, secondOwner, Connected);
+        first->peer = Link(socket);
+        socket.peer = Link(*first);
+        result = {first->handle, socket.handle};
+        return true;
+    }
+    return false;
+}
+
+void NativeLoopback::CloseForOwner(uint32_t owner, uint32_t handle) {
+    InterruptGuard guard;
+    if (Socket* socket = Find(owner, handle)) Release(*socket);
 }
 
 uint32_t NativeLoopback::Link(const Socket& socket) const {
