@@ -597,7 +597,8 @@ static void ProbeNvme(PeripheralComponentInterconnectController& pci,
                ? "NVME DMA REAP PASS\n" : "NVME DMA REAP FAIL\n");
 }
 static storage::FileStore *contentVolume;
-static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint32_t blockBytes) {
+static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint32_t blockBytes,
+                                bool chromium) {
     if (!disk.Identify() ||
         disk.SectorCount() <= GTOS_CONTENT_VOLUME_FIRST_SECTOR) return false;
 
@@ -605,19 +606,21 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     struct Volume {
         storage::BlockHeaderCache disk;
         storage::FileStore store;
-        process::NativeFiles files{store};
+        process::NativeFiles files;
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
 
-        explicit Volume(storage::BlockDevice& source, uint32_t size)
+        Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
+             files(store,writeDirectory),
              caches{size,nullptr,storage::FileStore::BlockCacheBytes(size)} {}
         ~Volume() {
             if (caches.buffer && !frames.freeContiguous((uint32_t)caches.buffer,caches.length/4096))
                 printf("CONTENT ASSET CACHE REAP FAILED\n");
         }
     };
-    Volume *volume = new Volume(disk,blockBytes);
+    const char* profile = chromium ? GTOS_CHROMIUM_PROFILE_DIRECTORY : nullptr;
+    Volume *volume = new Volume(disk,blockBytes,profile);
     if (!volume) return false;
     // Reserve the mount's buffers separately from the desktop heap, in the
     // identity-mapped kernel range used by the block drivers.
@@ -634,7 +637,14 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         disk.SectorCount() - GTOS_CONTENT_VOLUME_FIRST_SECTOR, !writable,
         writable ? &volume->allocation : nullptr, &volume->caches);
     if (mounted) LogValue("CONTENT ASSET MOUNT ERROR ",(uint32_t)mounted);
-    if (mounted == 0 &&
+    int32_t profileStatus = 0;
+    if (!mounted && profile) {
+        profileStatus = volume->store.Stat(profile,info);
+        if (profileStatus==LFS_ERR_NOENT && writable) profileStatus=volume->store.MakeDirectory(profile);
+        else if (!profileStatus && info.type!=LFS_TYPE_DIR) profileStatus=LFS_ERR_NOTDIR;
+        if (profileStatus) LogValue("CHROMIUM BROWSER PROFILE ERROR ",(uint32_t)profileStatus);
+    }
+    if (mounted == 0 && profileStatus == 0 &&
         volume->store.Stat(GTOS_CONTENT_ASSET_DIRECTORY, info) == 0 &&
         info.type == LFS_TYPE_DIR && nativeRuntime.AttachFiles(volume->files)) {
         contentVolume = &volume->store;
@@ -1314,7 +1324,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     "GTOS_CONTENT_ARG_01=--ozone-platform=gtos\0" \
     "GTOS_CONTENT_ARG_02=--disable-gpu\0" \
     "GTOS_CONTENT_ARG_03=--js-flags=--jitless\0" \
-    "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CONTENT_ASSET_DIRECTORY "/chromium-profile\0"
+    "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CHROMIUM_PROFILE_DIRECTORY "\0"
     static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(5)
         "GTOS_CONTENT_ARG_05=about:blank\0";
     static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
@@ -3406,7 +3416,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         // Live boot must not probe any internal ATA device.
         const bool writable = contentBoot && BootOption(mbi, "content-profile-write");
         contentAssetsReady = !liveBoot && contentDisk.ConfigureWaitClock(DiskWaitTicks, 500U) &&
-                             AttachContentAssets(contentDisk, writable, contentBlockBytes);
+                             AttachContentAssets(contentDisk, writable, contentBlockBytes, chromiumBoot);
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT ATA\n");
             printf("CONTENT ASSET VOLUME READY\n");
@@ -3586,7 +3596,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     if (contentNvme) {
         const bool writable = BootOption(mbi, "content-profile-write");
         contentAssetsReady = nvmeFound && filesDisk.Start(nvmeController, paging) &&
-                             AttachContentAssets(contentNvmeDisk, writable, contentBlockBytes);
+                             AttachContentAssets(contentNvmeDisk, writable, contentBlockBytes, chromiumBoot);
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT NVME\n");
             LogValue("CONTENT NVME COMMAND BYTES ", filesDisk.MaxReadBytes());

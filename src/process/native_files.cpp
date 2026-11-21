@@ -21,7 +21,25 @@ namespace {
         return result;
     }
 }
-NativeFiles::NativeFiles(FileStore& files):store(files),statistics() {}
+NativeFiles::NativeFiles(FileStore& files,const char* directory)
+    :store(files),writeDirectory(directory),statistics() {}
+
+bool NativeFiles::CanModifyPath(const char* path) const {
+    if (!writeDirectory) return true;
+    for (const char* prefix=writeDirectory;*prefix;++prefix,++path)
+        if (*path!=*prefix) return false;
+    if (*path!='/'||!path[1]) return false;
+    // LittleFS resolves dot components and repeated separators. Only accept
+    // canonical descendants so neither rename operand can leave the directory.
+    for (++path;;) {
+        const char* end=path;
+        while (*end&&*end!='/') ++end;
+        if (end==path||(path[0]=='.'&&(end-path==1||(end-path==2&&path[1]=='.'))))
+            return false;
+        if (!*end) return true;
+        path=end+1;
+    }
+}
 template<class Request>
 int32_t NativeFiles::Snapshot(ProcessAddressSpace& space,uint32_t address,uint32_t bytes,Request& request) {
     if (bytes!=sizeof(request)) return GTOS_FILE_ERR_INVALID;
@@ -47,6 +65,8 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
     case GTOS_SYS_FILE_OPEN: {
         GtosFileOpenRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (((request.flags&3)!=GTOS_FILE_READ||(request.flags&GTOS_FILE_CREATE))
+            &&!CanModifyPath(paths[0])) return FileStore::ReadOnly;
         return store.Open(owner,paths[0],request.flags);
     }
     case GTOS_SYS_FILE_READ:
@@ -116,6 +136,7 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
     case GTOS_SYS_FILE_DIR_OPEN: {
         GtosFilePathRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (operation!=GTOS_SYS_FILE_DIR_OPEN&&!CanModifyPath(paths[0])) return FileStore::ReadOnly;
         if (operation==GTOS_SYS_FILE_MKDIR) return store.MakeDirectory(paths[0]);
         if (operation==GTOS_SYS_FILE_REMOVE) return store.Remove(paths[0]);
         return store.OpenDirectory(owner,paths[0]);
@@ -124,12 +145,14 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
         GtosFileRenameRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.old_path,request.old_bytes);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.new_path,request.new_bytes,1);if (error) return error;
+        if (!CanModifyPath(paths[0])||!CanModifyPath(paths[1])) return FileStore::ReadOnly;
         return store.Rename(paths[0],paths[1]);
     }
     case GTOS_SYS_FILE_REMOVE_TYPED: {
         GtosFileRemoveTypedRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         if (request.type!=GTOS_FILE_TYPE_REGULAR&&request.type!=GTOS_FILE_TYPE_DIRECTORY) return GTOS_FILE_ERR_INVALID;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (!CanModifyPath(paths[0])) return FileStore::ReadOnly;
         FileStore::Info value={};error=store.Stat(paths[0],value);if (error) return error;
         if (value.type!=request.type) return request.type==GTOS_FILE_TYPE_REGULAR?LFS_ERR_ISDIR:LFS_ERR_NOTDIR;
         return store.Remove(paths[0]);

@@ -7,6 +7,7 @@ namespace gtos { namespace process {
 struct NativeFileStatistics { uint32_t calls,reclaims,released,reclaimFailures;int32_t lastReclaimError; };
 class NativeFiles:public NativeFileEndpoint {
     storage::FileStore& store;
+    const char* const writeDirectory;
     uint8_t bounce[GTOS_FILE_TRANSFER_LIMIT];
     char paths[2][GTOS_FILE_PATH_LIMIT];
     NativeFileStatistics statistics;
@@ -14,10 +15,13 @@ class NativeFiles:public NativeFileEndpoint {
     int32_t Snapshot(memory::ProcessAddressSpace& space,uint32_t address,uint32_t bytes,Request& request);
     int32_t ReadPathWithCheckedLayout(memory::ProcessAddressSpace& space,uint32_t address,
         uint32_t bytes,uint32_t index=0);
+    bool CanModifyPath(const char* path) const;
     NativeFiles(const NativeFiles&);
     NativeFiles& operator=(const NativeFiles&);
 public:
-    explicit NativeFiles(storage::FileStore& files);
+    // The optional absolute directory must outlive this endpoint. It permits
+    // changes to its descendants while protecting the mount's other paths.
+    explicit NativeFiles(storage::FileStore& files,const char* writeDirectory=0);
     virtual int32_t Call(uint32_t owner,memory::ProcessAddressSpace& space,
         uint32_t operation,uint32_t request,uint32_t bytes);
     virtual void ReclaimOwner(uint32_t owner);
