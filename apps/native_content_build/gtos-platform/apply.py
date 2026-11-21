@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+TYPESCRIPT_LIBRARY = 'third_party/typescript/linux-amd64/src/lib'
 spec = importlib.util.spec_from_file_location('candidate', HERE.parent / 'port-candidate-r20/candidate.py')
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
@@ -1112,6 +1113,62 @@ def private_target(view, rel):
     return parent / Path(rel).name
 
 
+def materialize_typescript(view, expected_origin=None):
+    """Keep the compiler's adjacent standard declarations inside the GN view."""
+    view = view.resolve()
+    receipt = view / 'gtos-typescript-toolchain.json'
+    if candidate.under_shared(view) or not (view / '.gn').is_file():
+        raise SystemExit('expected an existing private composed GN view: ' + str(view))
+    if receipt.exists() or receipt.is_symlink():
+        raise SystemExit('refusing to overwrite this TypeScript toolchain: ' + str(receipt))
+    origin = (view / TYPESCRIPT_LIBRARY).resolve(strict=True)
+    if view in origin.parents or (expected_origin and origin != expected_origin.resolve(strict=True)):
+        raise SystemExit('unexpected TypeScript toolchain origin: ' + str(origin))
+    members = sorted(origin.iterdir())
+    names = {member.name for member in members}
+    if not {'tsc', 'lib.es5.d.ts', 'lib.esnext.full.d.ts'} <= names or any(
+            not member.is_file() or (member.name not in ('tsc', 'tsc.sig')
+                                      and not member.name.endswith('.d.ts')) for member in members):
+        raise SystemExit('incomplete or unexpected TypeScript package: ' + str(origin))
+    with (origin / 'tsc').open('rb') as compiler:
+        elf = compiler.read(20)
+    if elf[:6] != b'\x7fELF\x02\x01' or elf[18:20] != b'\x3e\x00':
+        raise SystemExit('expected the Linux x86-64 TypeScript compiler')
+
+    target = private_target(view, TYPESCRIPT_LIBRARY)
+    if not target.is_symlink() or target.resolve(strict=True) != origin:
+        raise SystemExit('expected the TypeScript toolchain link to its checked origin')
+    temporary = target.with_name('lib-materialized')
+    temporary.mkdir()
+
+    def identity(path):
+        return {'bytes': path.stat().st_size, 'sha256': candidate.digest(path)}
+
+    files = {}
+    for member in members:
+        expected = identity(member)
+        destination = temporary / member.name
+        with member.open('rb') as source, destination.open('xb') as output:
+            shutil.copyfileobj(source, output)
+        destination.chmod(0o555 if member.name == 'tsc' else 0o444)
+        if identity(destination) != expected or identity(member) != expected:
+            raise SystemExit('TypeScript toolchain changed during copy: ' + str(member))
+        files[member.name] = expected
+    original_link = os.readlink(target)
+    target.unlink()
+    try:
+        temporary.rename(target)
+    except OSError:
+        target.symlink_to(original_link)
+        raise
+    record = {'directory': str(target), 'origin': str(origin),
+              'executable': str(target / 'tsc'), 'files': files}
+    with receipt.open('x') as stream:
+        json.dump(record, stream, indent=2)
+    receipt.chmod(0o444)
+    return record
+
+
 def addition_source(view, target, source):
     if source.startswith('//'):
         relative = Path(source[2:])
@@ -1215,4 +1272,10 @@ def apply(view):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('view', type=Path)
-    apply(parser.parse_args().view)
+    parser.add_argument('--materialize-typescript', action='store_true',
+                        help='copy native TypeScript tools and declarations into a private browser view')
+    args = parser.parse_args()
+    if args.materialize_typescript:
+        print(json.dumps(materialize_typescript(args.view)))
+    else:
+        apply(args.view)
