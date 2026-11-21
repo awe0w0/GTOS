@@ -89,7 +89,8 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), sharedMemory(0), contentLaunch{}, clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
+    tcp(0), events(0), sharedMemory(0), contentLaunch{}, stoppedContentChildren(0),
+    clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
         Zero(&slots[i].status, sizeof(NativeStatus));
@@ -263,6 +264,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
     slot.syscallRunTick = 0;
     slot.clockPageBase = 0;
+    slot.contentParent = 0;
     slot.eventWaitCount = 0; slot.eventWaitFrame = 0;
     slot.userStackBegin = stackBottom; slot.userStackEnd = UserStackTop;
     return true;
@@ -407,6 +409,10 @@ bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt r
         CreateContentElfFile(ContentElfReader::Read, ContentElfReader::Close, &reader,
                              bytes, result.id, profile, launch)) {
         result.channel = pair.first;
+        for (uint32_t i = 0; i < slotCount; ++i) {
+            Slot& slot = slots[i];
+            if (slot.occupied && slot.status.id == result.id) { slot.contentParent = parent; break; }
+        }
         return true;
     }
     loopback->CloseForOwner(parent, pair.first);
@@ -525,6 +531,15 @@ void NativeRuntime::ServiceContentChildLaunch() {
     if (!contentLaunch.bootstrap || !contentLaunch.ticket || contentLaunch.complete ||
         !SafeKernelContext()) return;
     if (!LiveContentRoot(contentLaunch.owner)) { contentLaunch.ticket = 0; return; }
+    ChildRecord* record = nullptr;
+    for (auto& entry : contentLaunch.children) {
+        if (!entry.id) { record = &entry; break; }
+    }
+    if (!record) {
+        contentLaunch.result = {GTOS_CONTENT_LAUNCH_ERR_LIMIT, 0, 0};
+        contentLaunch.complete = true;
+        return;
+    }
     NativeEnvironment environment;
     NativeContentChild child = {};
     const int32_t status = MakeChildEnvironment(contentLaunch.arguments, contentLaunch.count, environment)
@@ -532,6 +547,52 @@ void NativeRuntime::ServiceContentChildLaunch() {
         : GTOS_CONTENT_LAUNCH_ERR_INVALID;
     contentLaunch.result = {status, status ? 0 : child.id, status ? 0 : child.channel};
     contentLaunch.complete = true;
+    if (!status) *record = {child.id, 1, {GTOS_CONTENT_LAUNCH_ABI_VERSION, GTOS_CONTENT_CHILD_RUNNING, 0, 0}};
+}
+
+NativeRuntime::ChildRecord* NativeRuntime::FindContentChild(uint32_t id) {
+    for (auto& child : contentLaunch.children) if (id && child.id == id) return &child;
+    return nullptr;
+}
+
+int32_t NativeRuntime::ContentChildCall(Slot& slot, const CPUState& cpu) {
+    if (!contentLaunch.bootstrap) return GTOS_CONTENT_LAUNCH_ERR_UNAVAILABLE;
+    if (slot.status.id != contentLaunch.owner) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+    GtosContentChildRequest request;
+    if (cpu.ecx != sizeof(request)) return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+    if (!slot.space.CheckCopyLayout() ||
+        !slot.space.CopyFromUserWithCheckedLayout(&request, cpu.ebx, sizeof(request)))
+        return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+    const bool status = cpu.eax == GTOS_SYS_CONTENT_CHILD_STATUS;
+    const bool exit = cpu.eax == GTOS_SYS_CONTENT_CHILD_EXIT;
+    if (request.version != GTOS_CONTENT_LAUNCH_ABI_VERSION ||
+        request.result_bytes != (status ? sizeof(GtosContentChildStatus) : 0) ||
+        (!status && !exit && request.value)) return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+    ChildRecord* record = FindContentChild(request.process_id);
+    if (!record || !record->references) return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
+    if (status) {
+        return slot.space.CopyToUserWithCheckedLayout(request.value, &record->status, sizeof(record->status))
+            ? 0 : GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
+    }
+    if (exit) {
+        if (!(record->status.flags & GTOS_CONTENT_CHILD_RUNNING)) return 0;
+        for (uint32_t i = 0; i < slotCount; ++i) {
+            Slot& child = slots[i];
+            if (!child.occupied || child.status.id != record->id || child.contentParent != slot.status.id)
+                continue;
+            ++statistics.exited;
+            StopGroup(child, request.value);
+            return 0;
+        }
+        return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
+    }
+    if (cpu.eax == GTOS_SYS_CONTENT_CHILD_RETAIN) {
+        if (record->references == 0xffffffffU) return GTOS_CONTENT_LAUNCH_ERR_LIMIT;
+        ++record->references;
+    } else if (!--record->references && (record->status.flags & GTOS_CONTENT_CHILD_REAPED)) {
+        *record = {};
+    }
+    return 0;
 }
 bool NativeRuntime::CreateElfWithBudget(const uint8_t* image, uint32_t bytes, uint32_t& id,
                                         uint32_t imagePageLimit, uint32_t stackPages,
@@ -650,6 +711,7 @@ CPUState* NativeRuntime::Stop(Slot& slot, CPUState* cpu, uint32_t code) {
     return scheduler->Reschedule(cpu);
 }
 void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
+    const bool wasLive = process.status.live;
     const bool quiesced = QuiesceApplicationProcessor(process);
     for (uint32_t i = 0; i < applicationProcessor.count; ++i) {
         ApplicationProcessorLane& lane = applicationProcessor.lanes[i];
@@ -665,6 +727,14 @@ void NativeRuntime::StopGroup(Slot& process, uint32_t code) {
         member.status.live = false; member.status.exitCode = code;
         member.eventWaitCount = 0; member.eventWaitFrame = 0;
         scheduler->TerminateTask(&member.task);
+    }
+    if (wasLive && process.contentParent) {
+        ++stoppedContentChildren;
+        if (ChildRecord* record = FindContentChild(process.status.id)) {
+            record->status.flags = 0;
+            record->status.exit_code = code;
+            record->status.fault_vector = process.status.faultVector;
+        }
     }
 }
 bool NativeRuntime::QuiesceApplicationProcessor(Slot& process) {
@@ -948,6 +1018,12 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_CONTENT_LAUNCH:
     case GTOS_SYS_CONTENT_LAUNCH_RESULT:
         cpu->eax = static_cast<uint32_t>(LaunchContentCall(*slot, *cpu));
+        break;
+    case GTOS_SYS_CONTENT_CHILD_STATUS:
+    case GTOS_SYS_CONTENT_CHILD_EXIT:
+    case GTOS_SYS_CONTENT_CHILD_RETAIN:
+    case GTOS_SYS_CONTENT_CHILD_RELEASE:
+        cpu->eax = static_cast<uint32_t>(ContentChildCall(*slot, *cpu));
         break;
     case GTOS_SYS_EVENT_CREATE:
     case GTOS_SYS_EVENT_DUP:
@@ -1509,13 +1585,31 @@ CPUState* NativeRuntime::HandleFault(CPUState* cpu, uint32_t address) {
     }
     return Stop(*slot, cpu, 0x80000000U | cpu->vector);
 }
-uint32_t NativeRuntime::Reap() {
+uint32_t NativeRuntime::Reap(bool childrenOnly) {
     InterruptGuard guard;
-    if (!SafeKernelContext()) return 0;
+    if ((childrenOnly && !stoppedContentChildren) || !SafeKernelContext()) return 0;
+    if (!childrenOnly) {
+        if (contentLaunch.owner && !LiveContentRoot(contentLaunch.owner)) {
+            contentLaunch.ticket = 0;
+            for (auto& child : contentLaunch.children) {
+                child.references = 0;
+                if (child.status.flags & GTOS_CONTENT_CHILD_REAPED) child = {};
+            }
+        }
+        for (uint32_t i = 0; i < slotCount; ++i) {
+            Slot& child = slots[i];
+            if (child.occupied && child.process == &child && child.contentParent && child.status.live &&
+                !LiveContentRoot(child.contentParent)) {
+                ++statistics.exited;
+                StopGroup(child, 0xF004);
+            }
+        }
+    }
     uint32_t reaped = 0;
     for (uint32_t i = 0; i < slotCount; ++i) {
         Slot& process = slots[i];
-        if (!process.occupied || process.process != &process || process.status.live) continue;
+        if (!process.occupied || process.process != &process || process.status.live ||
+            (childrenOnly && !process.contentParent)) continue;
         if (!QuiesceApplicationProcessor(process)) continue;
         bool removed = true;
         for (uint32_t j = 0; j < slotCount; ++j) {
@@ -1544,6 +1638,14 @@ uint32_t NativeRuntime::Reap() {
             }
         }
         if (sharedMemory) sharedMemory->ReclaimOwner(process.status.id);
+        if (process.contentParent) {
+            --stoppedContentChildren;
+            if (ChildRecord* record = FindContentChild(process.status.id)) {
+                record->status.flags = GTOS_CONTENT_CHILD_REAPED;
+                if (!record->references) *record = {};
+            }
+            process.contentParent = 0;
+        }
         for (uint32_t j = 0; j < slotCount; ++j) {
             Slot& member = slots[j];
             if (!member.occupied || member.process != &process) continue;

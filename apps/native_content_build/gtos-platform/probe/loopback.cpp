@@ -257,6 +257,26 @@ int TakeLaunch(unsigned ticket, GtosContentLaunchResult* result) {
         GTOS_CONTENT_LAUNCH_ABI_VERSION, ticket, reinterpret_cast<unsigned>(result), sizeof(*result)});
 }
 
+int ChildControl(unsigned operation, unsigned id, unsigned value = 0) {
+    return Call(operation, GtosContentChildRequest{GTOS_CONTENT_LAUNCH_ABI_VERSION, id, value, 0});
+}
+
+int ChildStatus(unsigned id, GtosContentChildStatus& result) {
+    return Call(GTOS_SYS_CONTENT_CHILD_STATUS, GtosContentChildRequest{
+        GTOS_CONTENT_LAUNCH_ABI_VERSION, id, reinterpret_cast<unsigned>(&result), sizeof(result)});
+}
+
+bool WaitReaped(unsigned id, unsigned exitCode) {
+    for (unsigned attempt = 0; attempt < 10000; ++attempt) {
+        GtosContentChildStatus status = {};
+        if (ChildStatus(id, status) || status.version != GTOS_CONTENT_LAUNCH_ABI_VERSION) return false;
+        if (status.flags == GTOS_CONTENT_CHILD_REAPED)
+            return status.exit_code == exitCode && !status.fault_vector;
+        Yield();
+    }
+    return false;
+}
+
 int WaitEvent(unsigned handle, unsigned ticks) {
     return Call(GTOS_SYS_EVENT_WAIT, GtosEventWaitRequest{GTOS_EVENT_ABI_VERSION,
         reinterpret_cast<unsigned>(&handle), 1, ticks});
@@ -331,6 +351,11 @@ int RunQueuedParent() {
     if (!Check(rc == GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS) ||
         !Check(TakeLaunch(ticket, &child) == 0 && !child.status && child.process_id && child.channel) ||
         !Check(TakeLaunch(ticket, &child) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND)) return 42;
+    GtosContentChildStatus running = {};
+    if (!Check(ChildStatus(child.process_id, running) == 0 && running.flags == GTOS_CONTENT_CHILD_RUNNING &&
+        !running.exit_code && !running.fault_vector) ||
+        !Check(ChildControl(GTOS_SYS_CONTENT_CHILD_RETAIN, child.process_id) == 0 &&
+            ChildControl(GTOS_SYS_CONTENT_CHILD_RELEASE, child.process_id) == 0)) return 49;
     const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, child.channel);
     const int writable = Control(GTOS_SYS_LOOPBACK_WRITE_EVENT, child.channel);
     const int grants = Control(GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT, child.channel);
@@ -353,8 +378,39 @@ int RunQueuedParent() {
             EventControl(GTOS_SYS_EVENT_CLOSE, grants) == 0)) return 48;
     native_memory_record.base = child.process_id;
     native_memory_record.fault_address = child.channel;
+    if (!Check(WaitReaped(child.process_id, 0))) return 50;
+
+    const char utility[] = "--type=utility\0--probe-marker=gtos-terminate";
+    const int second = Queue(utility, sizeof(utility), 2);
+    if (!Check(second > ticket)) return 51;
+    native_memory_record.stage = 3;
+    GtosContentLaunchResult target{};
+    rc = GTOS_CONTENT_LAUNCH_ERR_PENDING;
+    for (unsigned attempt = 0; attempt < 10000 && rc == GTOS_CONTENT_LAUNCH_ERR_PENDING; ++attempt) {
+        Yield();
+        rc = TakeLaunch(second, &target);
+    }
+    if (!Check(rc == 0 && !target.status && target.process_id > child.process_id && target.channel) ||
+        !Check(PairRead(target.channel, &reply, 1) == 1 && reply == 'T') ||
+        !Check(ChildStatus(target.process_id, running) == 0 && running.flags == GTOS_CONTENT_CHILD_RUNNING) ||
+        !Check(ChildControl(GTOS_SYS_CONTENT_CHILD_EXIT, target.process_id, 42) == 0) ||
+        !Check(WaitReaped(target.process_id, 42)) ||
+        !Check(ChildControl(GTOS_SYS_CONTENT_CHILD_RELEASE, target.process_id) == 0 &&
+            Control(GTOS_SYS_LOOPBACK_CLOSE, target.channel) == 0) ||
+        !Check(WaitReaped(child.process_id, 0) &&
+            ChildControl(GTOS_SYS_CONTENT_CHILD_RELEASE, child.process_id) == 0 &&
+            ChildStatus(child.process_id, running) == GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND)) return 52;
     native_memory_record.stage = 2;
     return 0;
+}
+
+template <unsigned Size>
+bool MatchLaunchEnvironment(const GtosEnvironmentReadResult& environment,
+    const char (&expected)[Size], unsigned& handle) {
+    if (environment.data_bytes != Size + 8 || environment.data[Size + 7]) return false;
+    for (unsigned i = 0; i + 1 < Size; ++i)
+        if (environment.data[i] != expected[i]) return false;
+    return HexHandle(environment.data + Size - 1, handle);
 }
 
 int RunQueuedChild() {
@@ -362,18 +418,25 @@ int RunQueuedChild() {
     constexpr char expected[] = "GTOS_CONTENT_ASSET_DIR=/content\0GTOS_CONTENT_ARG_COUNT=02\0"
         "GTOS_CONTENT_ARG_01=--type=renderer\0GTOS_CONTENT_ARG_02=--probe-marker=gtos-child\0"
         GTOS_CONTENT_CHANNEL_ENV "=";
+    constexpr char utility[] = "GTOS_CONTENT_ASSET_DIR=/content\0GTOS_CONTENT_ARG_COUNT=02\0"
+        "GTOS_CONTENT_ARG_01=--type=utility\0GTOS_CONTENT_ARG_02=--probe-marker=gtos-terminate\0"
+        GTOS_CONTENT_CHANNEL_ENV "=";
     const GtosEnvironmentReadRequest request{GTOS_ENVIRONMENT_ABI_VERSION, 0,
         reinterpret_cast<unsigned>(&environment), sizeof(environment)};
-    if (!Check(Call(GTOS_SYS_ENVIRONMENT_READ, request) == 0 && environment.count == 5 &&
-        environment.data_bytes == sizeof(expected) + 8)) return 44;
-    bool correct = true;
-    for (unsigned i = 0; i + 1 < sizeof(expected); ++i)
-        correct = correct && environment.data[i] == expected[i];
+    if (!Check(Call(GTOS_SYS_ENVIRONMENT_READ, request) == 0 && environment.count == 5)) return 44;
     unsigned handle = 0;
-    if (!Check(correct && !environment.data[sizeof(expected) + 7] &&
-        HexHandle(environment.data + sizeof(expected) - 1, handle)) ||
+    const bool terminated = MatchLaunchEnvironment(environment, utility, handle);
+    GtosContentChildStatus status = {};
+    if (!Check(terminated || MatchLaunchEnvironment(environment, expected, handle)) ||
+        !Check(ChildStatus(1, status) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(Queue("--type=renderer", sizeof("--type=renderer"), 1) == GTOS_CONTENT_LAUNCH_ERR_DENIED))
         return 45;
+    if (terminated) {
+        const char reply = 'T';
+        if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1)) return 53;
+        native_memory_record.stage = 2;
+        for (;;) Yield();
+    }
     char byte = 0;
     const char reply = 'B';
     const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, handle);

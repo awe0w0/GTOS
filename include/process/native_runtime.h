@@ -83,7 +83,7 @@ namespace gtos { namespace process {
             uint32_t stackFrames[KernelStackPages];
             Slot* process;
             uint32_t userStackBegin, userStackEnd, stackHandle;
-            uint32_t syscallRunTick, clockPageBase;
+            uint32_t syscallRunTick, clockPageBase, contentParent;
             uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount;
             CPUState* eventWaitFrame;
             struct CodeRange { uint32_t begin, end; } code[Elf32MaximumSegments];
@@ -91,7 +91,7 @@ namespace gtos { namespace process {
             uint32_t codeCount, dataCount;
             bool occupied, content;
             Slot() : task((uint16_t)0, 0), process(this), userStackBegin(UserStackBottom),
-                userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0), clockPageBase(0),
+                userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0), clockPageBase(0), contentParent(0),
                 eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
                 codeCount(0), dataCount(0), occupied(false), content(false) {}
             memory::ProcessAddressSpace& Space() { return process->space; }
@@ -115,6 +115,10 @@ namespace gtos { namespace process {
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
         NativeSharedMemoryEndpoint* sharedMemory;
+        struct ChildRecord {
+            uint32_t id, references;
+            GtosContentChildStatus status;
+        };
         struct ContentLaunch {
             ContentBootstrap bootstrap;
             void* context;
@@ -122,7 +126,9 @@ namespace gtos { namespace process {
             bool complete;
             GtosContentLaunchResult result;
             char arguments[GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES];
+            ChildRecord children[MaximumProcesses];
         } contentLaunch;
+        uint32_t stoppedContentChildren;
         uint32_t clockPageFrame, clockPageUsers;
         struct ApplicationProcessorLane {
             Slot* running;
@@ -160,6 +166,8 @@ namespace gtos { namespace process {
         bool SafeKernelContext() const;
         bool LiveContentRoot(uint32_t id) const;
         int32_t LaunchContentCall(Slot&, const CPUState&);
+        int32_t ContentChildCall(Slot&, const CPUState&);
+        ChildRecord* FindContentChild(uint32_t id);
         bool TrustedImage(const uint8_t*, uint32_t, uint32_t) const;
         Slot* FreeSlot(uint32_t& index);
         bool Admit(Slot&, uint32_t index, uint32_t entry, uint32_t& id, uint32_t stackPages = 2,
@@ -228,7 +236,7 @@ namespace gtos { namespace process {
         bool EnableContentChildLaunch(uint32_t parent, ContentBootstrap, void* context);
         void ServiceContentChildLaunch();
         // Boot/desktop context only, never from a trap or on a victim stack.
-        uint32_t Reap();
+        uint32_t Reap(bool childrenOnly = false);
         bool RequestExit(uint32_t id, uint32_t code);
         bool Status(uint32_t id, NativeStatus&) const;
         // Minimal read-only observation of where an object actually lives in the slot table.
