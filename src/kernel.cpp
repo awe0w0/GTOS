@@ -3402,8 +3402,9 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     if (chromiumBoot && contentShellBoot)
         Panic("CONFLICTING CHROMIUM LAUNCH MODES", "E29");
     const bool contentBoot = chromiumBoot || contentShellBoot;
-    const bool contentApplicationProcessor = contentBoot &&
-        (BootOption(mbi, "content-smp") || BootOption(mbi, "content-smp-8"));
+    const bool singleContentAp = BootOption(mbi, "content-smp");
+    const bool wideContentAp = BootOption(mbi, "content-smp-8") || (chromiumBoot && !singleContentAp);
+    const bool contentApplicationProcessor = contentBoot && (singleContentAp || wideContentAp);
     bool workersPrepared = apsPrepared && workers.Prepare(cpuStartup, frames,
         BootOption(mbi, "tcg-reset-mtrrs"), contentApplicationProcessor);
     CpuStartupReport apReport = cpuStartup.GetReport();
@@ -3664,7 +3665,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
                 !StartContentApplication(tasks, gdt, interrupts, cpu.GetInfo(), mbi, chromiumBoot)) {
                 printf(chromiumBoot ? "CHROMIUM BROWSER LIMITED\n" : "CONTENT SHELL LIMITED\n");
             } else if (contentApplicationProcessor) {
-                const uint32_t maximum = BootOption(mbi, "content-smp-8")
+                const uint32_t maximum = wideContentAp
                     ? process::NativeRuntime::MaximumApplicationProcessors : 1;
                 const uint32_t available = workersStarted
                     ? nativeRuntime.EnableApplicationProcessors(workers, maximum) : 0;
