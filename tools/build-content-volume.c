@@ -75,6 +75,43 @@ static int valid_asset_name(const char* name) {
     }
 }
 
+static struct lfs_config volume_config(FILE* image, off_t size, lfs_size_t block_size) {
+    return (struct lfs_config){
+        .context = image, .read = block_read, .prog = block_write,
+        .erase = block_erase, .sync = block_sync, .read_size = SectorSize,
+        .prog_size = SectorSize, .block_size = block_size,
+        .block_count = (lfs_size_t)(size / block_size), .block_cycles = 500,
+        .cache_size = block_size != BlockSize ? block_size : SectorSize, .lookahead_size = 128
+    };
+}
+
+static void read_asset(const char* image_path, const char* name, lfs_size_t block_size) {
+    char path[GTOS_FILE_PATH_LIMIT] = GTOS_CONTENT_ASSET_DIRECTORY "/";
+    require(valid_asset_name(name), "invalid asset name", name);
+    require(strlen(name) < sizeof(path) - strlen(path), "asset path too long", name);
+    strcat(path, name);
+    FILE* image = fopen(image_path, "rb");
+    struct stat info;
+    require(image && !fstat(fileno(image), &info) && S_ISREG(info.st_mode),
+            "expected a readable regular volume", image_path);
+    const off_t volume_size = info.st_size - VolumeOffset;
+    require(volume_size >= 2 * (off_t)block_size && volume_size <= 1024LL * 1024 * 1024 &&
+            volume_size % block_size == 0, "invalid volume size", image_path);
+    const struct lfs_config config = volume_config(image, volume_size, block_size);
+    lfs_t store;
+    require(lfs_mount(&store, &config) == 0, "cannot mount", image_path);
+    lfs_file_t file;
+    require(lfs_file_open(&store, &file, path, LFS_O_RDONLY) == 0, "cannot read asset", path);
+    unsigned char buffer[BlockSize];
+    lfs_ssize_t count;
+    while ((count = lfs_file_read(&store, &file, buffer, sizeof(buffer))) > 0)
+        require(fwrite(buffer, 1, (size_t)count, stdout) == (size_t)count,
+                "cannot write output", path);
+    require(count == 0 && lfs_file_close(&store, &file) == 0 &&
+            lfs_unmount(&store) == 0 && fclose(image) == 0 &&
+            fflush(stdout) == 0, "cannot finish asset read", path);
+}
+
 static int below_asset(const char* path, const char* ancestor) {
     const size_t length = strlen(ancestor);
     return !strncmp(path, ancestor, length) && path[length] == '/';
@@ -137,6 +174,15 @@ int main(int argc, char** argv) {
         block_size = GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES;
     const int first = block_size != BlockSize ? 2 : 1;
     const int count = argc - first - 2;
+    if (argc > first && !strcmp(argv[first], "--read")) {
+        if (argc != first + 3) {
+            fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] --read IMAGE RELATIVE_PATH\n",
+                    argv[0]);
+            return 2;
+        }
+        read_asset(argv[first + 1], argv[first + 2], block_size);
+        return 0;
+    }
     if (count < 1 || count > MaximumAssets) {
         fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] NEW_IMAGE VOLUME_MIB RELATIVE_PATH=INPUT ...\n", argv[0]);
         return 2;
@@ -180,13 +226,7 @@ int main(int argc, char** argv) {
     const off_t volume_size = (off_t)mib * 1024 * 1024;
     require(image && ftruncate(descriptor, VolumeOffset + volume_size) == 0,
             "cannot size fresh image", path);
-    const struct lfs_config config = {
-        .context = image, .read = block_read, .prog = block_write,
-        .erase = block_erase, .sync = block_sync, .read_size = SectorSize,
-        .prog_size = SectorSize, .block_size = block_size,
-        .block_count = (lfs_size_t)(volume_size / block_size), .block_cycles = 500,
-        .cache_size = block_size != BlockSize ? block_size : SectorSize, .lookahead_size = 128
-    };
+    const struct lfs_config config = volume_config(image, volume_size, block_size);
     lfs_t store;
     require(lfs_format(&store, &config) == 0, "cannot format", path);
     require(lfs_mount(&store, &config) == 0, "cannot mount", path);

@@ -21,6 +21,16 @@ def test(root, tool, name, expected, diagnostic, *args, profile=()):
     return output
 
 
+def check_read(tool, volume, name, *, data=None, diagnostic=None, profile=()):
+    result = subprocess.run([tool, *profile, "--read", volume, name],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if diagnostic is None:
+        assert result.returncode == 0 and result.stdout == data, (name, result.stderr)
+    else:
+        assert result.returncode == 1 and diagnostic in result.stderr, (name, result)
+    print(f"CONTENT_VOLUME_READ {volume.name} {name} rc={result.returncode}", flush=True)
+
+
 def main():
     root, tool, icu = map(Path, sys.argv[1:4])
     tool_sha = sys.argv[4]
@@ -52,6 +62,21 @@ def main():
                   "16", icu_arg, f"locales/en-US.pak={page}", f"locales/zh-CN.pak={empty}",
                   f"resources/browser/index.html={page}", f"{'a' * 250}/{'b' * 251}={empty}")
     assert nested.stat().st_size == valid.stat().st_size
+    for image, profile in ((valid, ()), (large, ("--large-blocks",)),
+                           (wide, ("--block-kib=128",)), (nested, ())):
+        digest = sha(image)
+        image.chmod(0o444)
+        name = "resources/browser/index.html" if image == nested else "index.html"
+        check_read(tool, image, name, data=page.read_bytes(), profile=profile)
+        check_read(tool, image, "icudtl.dat", data=asset.read_bytes(), profile=profile)
+        if image != nested:
+            check_read(tool, image, "empty", data=b"", profile=profile)
+        check_read(tool, image, "chromium-profile/Local State",
+                   diagnostic=b"cannot read asset", profile=profile)
+        assert sha(image) == digest
+    check_read(tool, valid, "../index.html", diagnostic=b"invalid asset name")
+    check_read(tool, large, "index.html", diagnostic=b"cannot mount")
+    assert sha(valid) == before
     test(root, tool, "assets.img", 1, "cannot create fresh image", "16", page_arg)
     assert sha(valid) == before
     assert not test(root, tool, "duplicate.img", 1, "duplicate asset name",
@@ -80,7 +105,6 @@ def main():
                 "1", icu_arg).is_file()
     assert sha(tool) == tool_sha and sha(asset) == asset_sha
 
-    valid.chmod(0o444)
     result = {
         "path": str(valid), "bytes": valid.stat().st_size, "sha256": before,
         "icu_sha256": asset_sha, "icu_bytes": asset.stat().st_size,
