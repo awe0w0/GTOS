@@ -53,10 +53,10 @@ namespace gtos { namespace memory {
         friend class gtos::process::NativeRuntime;
         friend class gtos::process::NativeSharedMemory;
         friend class gtos::process::NativeTcp;
-        // Bounded kernel-only admission from storage. The slot stays unrunnable
-        // until every segment is loaded and the reader has closed its source.
-        bool LoadImageRange(uint32_t address, uint32_t fileOffset, uint32_t bytes,
-                            process::Elf32ReadAt read, void* source);
+        // Map and fill a validated file segment before exposing the CR3 to
+        // any task. On read failure the caller destroys the unfinished space.
+        bool MapFileImageSegment(const process::Elf32LoadSegment& segment,
+                                 process::Elf32ReadAt read, void* source);
         bool PrepareContentFile(KernelPaging&, PhysicalMemoryManager&,
                                 uint32_t capacityPages, uint32_t dynamicEnd);
         struct Page { uint32_t address, frameNumber, region; bool writable, present; };

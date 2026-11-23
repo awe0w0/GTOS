@@ -648,15 +648,16 @@ bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uin
     Slot& slot = *target;
     for (uint32_t i = 0; i < plan.segmentCount; ++i) {
         const Elf32LoadSegment& segment = plan.segments[i];
+        if (read) {
+            if (!slot.space.MapFileImageSegment(segment, read, source)) goto rollback;
+            continue;
+        }
         const uint32_t begin = segment.virtualAddress & ~4095U;
         const uint32_t end = (segment.virtualAddress + segment.memorySize + 4095) & ~4095U;
         if (!slot.space.MapNewRange(begin, end - begin, true)) goto rollback;
-        if (segment.fileSize) {
-            const bool loaded = read ? slot.space.LoadImageRange(segment.virtualAddress,
-                segment.fileOffset, segment.fileSize, read, source) :
-                slot.space.CopyToUser(segment.virtualAddress, image + segment.fileOffset, segment.fileSize);
-            if (!loaded) goto rollback;
-        }
+        if (segment.fileSize &&
+            !slot.space.CopyToUser(segment.virtualAddress, image + segment.fileOffset, segment.fileSize))
+            goto rollback;
         if (!(segment.flags & Elf32Write) && !slot.space.ProtectRange(begin, end - begin, false))
             goto rollback;
     }

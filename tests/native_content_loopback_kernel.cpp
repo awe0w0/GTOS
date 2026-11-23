@@ -13,12 +13,16 @@ namespace {
 
     struct ModuleSource {
         const uint8_t* data;
-        uint32_t bytes, reads, closes;
+        uint32_t bytes, reads, closes, refuseAtRead, refusedReads;
         bool refuseClose;
         static bool Read(void* context, uint32_t offset, void* output, uint32_t count) {
             auto& source = *static_cast<ModuleSource*>(context);
             if (source.closes || offset > source.bytes || count > source.bytes - offset) return false;
             ++source.reads;
+            if (source.reads == source.refuseAtRead) {
+                ++source.refusedReads;
+                return false;
+            }
             auto* target = static_cast<uint8_t*>(output);
             for (uint32_t i = 0; i < count; ++i) target[i] = source.data[offset + i];
             return true;
@@ -134,7 +138,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         const auto& module = modules[mode];
         const uint32_t bytes = module.end - module.start;
         Require(module.end > module.start && bytes <= sizeof(image), "loopback bounded ELF");
-        return ModuleSource{reinterpret_cast<const uint8_t*>(module.start), bytes, 0, 0, false};
+        return ModuleSource{reinterpret_cast<const uint8_t*>(module.start), bytes, 0, 0, 0, 0, false};
     };
     auto admit = [&](unsigned mode, const NativeEnvironment* environment = nullptr) {
         const ModuleSource source = moduleSource(mode);
@@ -218,9 +222,9 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         Require(loopback.CreatePair(91, 92, marker), "reserve handle sequence control");
         loopback.CloseForOwner(91, marker.first);
         loopback.CloseForOwner(92, marker.second);
-        // The first launch reserves a pair then fails closing its source. The
-        // parent learns the following pair and does not run until admission.
-        const uint32_t parentHandle = marker.second + 3, childHandle = parentHandle + 1;
+        // Each of the two failed launches consumes a pair of
+        // handles. The parent learns the successful launch's pair.
+        const uint32_t parentHandle = marker.second + 5, childHandle = parentHandle + 1;
         Require(PairEnvironment(environment, parentHandle, childHandle), "connected parent environment");
         parent = admit(4, &environment);
         Require(PairEnvironment(environment, childHandle, parentHandle), "connected child test argument");
@@ -229,9 +233,25 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
             &stale, stale.bytes, launched, connectedProfile, environment) &&
             !stale.reads && stale.closes == 1 && !launched.id && !launched.channel,
             "retired parent cannot start child");
+        ModuleSource headers = moduleSource(5);
+        Elf32LoadPlan plan;
+        Elf32Error validation;
+        Require(ValidateContentElf32File(ModuleSource::Read, &headers, headers.bytes, plan,
+                    validation, connectedProfile.imagePageLimit) && headers.reads,
+            "measure file validation before segment reads");
+        const uint32_t parentFrames = frames.getStatistics().freeFrames;
+        const uint32_t parentSlots = runtime.OccupiedSlots();
+        ModuleSource interrupted = moduleSource(5);
+        interrupted.refuseAtRead = headers.reads + 2;
+        Require(!runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
+            &interrupted, interrupted.bytes, launched, connectedProfile, environment) &&
+            interrupted.reads == interrupted.refuseAtRead && interrupted.refusedReads == 1 &&
+            interrupted.closes == 1 && !launched.id && !launched.channel &&
+            frames.getStatistics().freeFrames == parentFrames && runtime.OccupiedSlots() == parentSlots,
+            "payload read failure after one transfer rolls back child pages and slot");
+        printf("CONTENT CONNECTED CHILD READ ROLLBACK PASS\n");
         ModuleSource rejected = moduleSource(5);
         rejected.refuseClose = true;
-        const uint32_t parentFrames = frames.getStatistics().freeFrames;
         Require(!runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
             &rejected, rejected.bytes, launched, connectedProfile, environment) &&
             rejected.reads && rejected.closes == 1 && !launched.id && !launched.channel &&

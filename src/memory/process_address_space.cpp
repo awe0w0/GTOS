@@ -1220,21 +1220,27 @@ void ProcessAddressSpace::WriteCheckedUserBytes(uint32_t destination, const void
         destination += chunk; input += chunk; length -= chunk;
     }
 }
-bool ProcessAddressSpace::LoadImageRange(uint32_t address, uint32_t fileOffset, uint32_t bytes,
-                                         process::Elf32ReadAt read, void* source) {
+bool ProcessAddressSpace::MapFileImageSegment(const process::Elf32LoadSegment& segment,
+                                             process::Elf32ReadAt read, void* source) {
     InterruptGuard guard;
-    if (!read || !Mutable() || !Range(address, bytes, true)) return false;
+    const uint32_t address = segment.virtualAddress;
+    if (!read || address < UserBase || address >= UserLimit || !segment.memorySize
+        || segment.memorySize > UserLimit - address || segment.fileSize > segment.memorySize
+        || segment.fileSize > 0xFFFFFFFFu - segment.fileOffset)
+        return Fail(ProcessMemoryBadRange);
+    const uint32_t begin = address & AddressMask;
+    const uint32_t end = (address + segment.memorySize + 4095) & AddressMask;
+    uint32_t index = pageCount;
+    if (!MapNewRange(begin, end - begin, segment.flags & process::Elf32Write)) return false;
+
+    // MapNewRange appends new, zeroed low frames in address order and verifies
+    // their writable supervisor aliases before publishing any leaf.
+    uint32_t bytes = segment.fileSize, fileOffset = segment.fileOffset, offset = address & 4095;
     while (bytes) {
-        const uint32_t offset = address & 4095;
         const uint32_t chunk = bytes < 4096 - offset ? bytes : 4096 - offset;
-        const int index = IndexedLayoutPage(address & AddressMask);
-        // LoadImageRange uses the low frames installed by MapNewRange. Never
-        // invoke a storage callback while the temporary high mapping is live.
-        const uint32_t number = pages[index].frameNumber;
-        if (HighFrame(number)) return Fail(ProcessMemoryBadMapping);
-        void* output = (void*)((number << 12) + offset);
+        void* output = (void*)((pages[index++].frameNumber << 12) + offset);
         if (!read(source, fileOffset, output, chunk)) return false;
-        address += chunk;
+        offset = 0;
         fileOffset += chunk;
         bytes -= chunk;
     }
