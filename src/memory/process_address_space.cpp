@@ -572,19 +572,26 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     for (uint32_t i = 0; i < (directFrameSlots ? directFrameSlots : slots); ++i) layoutFrames[i] = 0;
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
+    // Build the address index before checking frame ownership and leaves.
+    // The two scans keep independent hash probes off the same i386 hot path.
+    const Page* const records = pages;
+    for (uint32_t i = 0; i < pageCount; ++i) {
+        const uint32_t address = records[i].address;
+        uint32_t slot = LayoutHash(address >> 12, slots), count = 0;
+        while (layoutAddresses[slot]) {
+            if (records[layoutAddresses[slot] - 1].address == address || ++count == slots)
+                return Fail(ProcessMemoryBadMapping);
+            slot = (slot + 1) & (slots - 1);
+        }
+        layoutAddresses[slot] = i + 1;
+    }
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
     const uint32_t directoryShift = kernel->pae ? 21 : 22;
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
     for (uint32_t i = 0; i < pageCount; ++i) {
-        const Page& page = pages[i];
-        uint32_t slot = LayoutHash(page.address >> 12, slots), count = 0;
-        while (layoutAddresses[slot]) {
-            if (pages[layoutAddresses[slot] - 1].address == page.address || ++count == slots)
-                return Fail(ProcessMemoryBadMapping);
-            slot = (slot + 1) & (slots - 1);
-        }
-        layoutAddresses[slot] = i + 1;
+        const Page& page = records[i];
+        uint32_t slot;
         if (directFrameSlots) {
             const bool high = HighFrame(page.frameNumber);
             slot = page.frameNumber - frameIndexRanges[high].first +
@@ -593,7 +600,8 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
             if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
                 return Fail(ProcessMemoryBadMapping);
         } else {
-            slot = LayoutHash(page.frameNumber, slots); count = 0;
+            slot = LayoutHash(page.frameNumber, slots);
+            uint32_t count = 0;
             while (layoutFrames[slot]) {
                 const Page& other = pages[layoutFrames[slot] - 1];
                 if (other.frameNumber == page.frameNumber) {
