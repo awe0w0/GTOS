@@ -5,6 +5,7 @@
 #include <process/vm_abi.h>
 namespace gtos { namespace process {
     class NativeFiles;
+    class NativeLoopback;
     class NativeRuntime;
     class NativeSharedMemory;
     class NativeTcp;
@@ -48,6 +49,7 @@ namespace gtos { namespace memory {
         static const uint32_t MaximumContentRegions = GTOS_VM_CONTENT_REGION_LIMIT;
     private:
         friend class gtos::process::NativeFiles;
+        friend class gtos::process::NativeLoopback;
         friend class gtos::process::NativeRuntime;
         friend class gtos::process::NativeSharedMemory;
         friend class gtos::process::NativeTcp;

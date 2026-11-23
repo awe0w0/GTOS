@@ -229,6 +229,62 @@ int RunPair(bool sender) {
     return result;
 }
 
+int SendEndpoint(unsigned channel, unsigned endpoint) {
+    return Call(GTOS_SYS_LOOPBACK_STREAM_SEND, GtosLoopbackStreamRequest{version, channel, endpoint});
+}
+
+int MakePair(GtosLoopbackPair* result) {
+    return Call(GTOS_SYS_LOOPBACK_PAIR, GtosLoopbackPairRequest{version, reinterpret_cast<unsigned>(result)});
+}
+
+int OfferConnectedEndpoint(unsigned carrier) {
+    GtosLoopbackPair pair{};
+    if (!Check(MakePair(reinterpret_cast<GtosLoopbackPair*>(1)) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(MakePair(&pair) == 0 && pair.first && pair.second && pair.first != pair.second) ||
+        !Check(SendEndpoint(carrier, carrier) == GTOS_LOOPBACK_ERR_INVALID)) return 55;
+    const int memory = Call(GTOS_SYS_SHARED_MEMORY_CREATE, GtosSharedMemoryCreateRequest{
+        GTOS_SHARED_MEMORY_ABI_VERSION, GTOS_SHARED_MEMORY_PAGE_BYTES, GTOS_SHARED_MEMORY_UNSAFE});
+    if (!Check(memory > 0) ||
+        !Check(SendShared(carrier, memory) == 0 &&
+            Call(GTOS_SYS_SHARED_MEMORY_CLOSE, GtosSharedMemoryControlRequest{
+                GTOS_SHARED_MEMORY_ABI_VERSION, static_cast<unsigned>(memory)}) == 0) ||
+        !Check(SendEndpoint(carrier, pair.second) == 0) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, pair.second) == GTOS_LOOPBACK_ERR_BAD_HANDLE) ||
+        !Check(SendShared(pair.first, 0) == GTOS_LOOPBACK_ERR_AGAIN)) return 56;
+    const char payload = 'D', ready = 'I';
+    char reply = 0;
+    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, pair.first, &payload, 1) == 1) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, carrier, &ready, 1) == 1) ||
+        !Check(PairRead(pair.first, &reply, 1) == 1 && reply == 'E') ||
+        !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, pair.first) == 0)) return 57;
+    if (!Check(MakePair(&pair) == 0 && pair.first && pair.second) ||
+        !Check(SendEndpoint(carrier, pair.second) == 0) ||
+        !Check(WaitPairFlag(pair.first, GTOS_LOOPBACK_PEER_CLOSED)) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, pair.first) == 0)) return 58;
+    return 0;
+}
+
+int AdoptConnectedEndpoint(unsigned carrier) {
+    char byte = 0;
+    const char reply = 'E';
+    GtosLoopbackGrant grant{};
+    if (!Check(PairRead(carrier, &byte, 1) == 1 && byte == 'I') ||
+        !Check(Option(GTOS_SYS_LOOPBACK_RECEIVE_GRANT, carrier, 1) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(Option(GTOS_SYS_LOOPBACK_RECEIVE_GRANT, carrier, reinterpret_cast<unsigned>(&grant)) == 1 &&
+            grant.kind == GTOS_LOOPBACK_GRANT_SHARED &&
+            Call(GTOS_SYS_SHARED_MEMORY_CLOSE, GtosSharedMemoryControlRequest{
+                GTOS_SHARED_MEMORY_ABI_VERSION, grant.handle}) == 0) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_SHARED_TAKE, carrier) == GTOS_LOOPBACK_ERR_INVALID) ||
+        !Check(Option(GTOS_SYS_LOOPBACK_RECEIVE_GRANT, carrier, reinterpret_cast<unsigned>(&grant)) == 1 &&
+            grant.kind == GTOS_LOOPBACK_GRANT_STREAM && grant.handle)) return 59;
+    if (!Check(PairRead(grant.handle, &byte, 1) == 1 && byte == 'D') ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, grant.handle, &reply, 1) == 1) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, grant.handle) == 0) ||
+        !Check(WaitPairFlag(carrier, GTOS_LOOPBACK_SHARED_READY)) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, carrier) == 0)) return 60;
+    return 0;
+}
+
 int RunConnected(bool child) {
     unsigned handle = 0, peer = 0;
     if (!Check(ReadPair(handle, peer, child)) ||
@@ -243,8 +299,9 @@ int RunConnected(bool child) {
         if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &request, 1) == 1) ||
             !Check(PairRead(handle, &reply, 1) == 1 && reply == 'C')) return 32;
     }
-    native_memory_record.stage = 2;
-    return 0;
+    const int result = child ? AdoptConnectedEndpoint(handle) : OfferConnectedEndpoint(handle);
+    if (!result) native_memory_record.stage = 2;
+    return result;
 }
 
 int Queue(const char* arguments, unsigned bytes, unsigned count) {

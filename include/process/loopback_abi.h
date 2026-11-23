@@ -18,6 +18,9 @@
 #define GTOS_SYS_LOOPBACK_SHARED_SEND 0x477CU
 #define GTOS_SYS_LOOPBACK_SHARED_TAKE 0x477DU
 #define GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT 0x477EU
+#define GTOS_SYS_LOOPBACK_PAIR 0x477FU
+#define GTOS_SYS_LOOPBACK_STREAM_SEND 0x4796U
+#define GTOS_SYS_LOOPBACK_RECEIVE_GRANT 0x4797U
 
 // Trusted launch metadata names the child's private connected stream. The
 // value consists of eight lowercase hexadecimal digits owned by that child.
@@ -32,6 +35,8 @@
 #define GTOS_LOOPBACK_PEER_CLOSED 16U
 #define GTOS_LOOPBACK_SHARED_READY 32U
 #define GTOS_LOOPBACK_SHARED_LIMIT 16U
+#define GTOS_LOOPBACK_GRANT_SHARED 1U
+#define GTOS_LOOPBACK_GRANT_STREAM 2U
 
 #define GTOS_LOOPBACK_ERR_BAD_HANDLE (-9)
 #define GTOS_LOOPBACK_ERR_AGAIN (-11)
@@ -64,6 +69,22 @@ typedef struct GtosLoopbackSharedRequest {
     unsigned version, handle, shared_handle;
 } GtosLoopbackSharedRequest;
 
+typedef struct GtosLoopbackPairRequest {
+    unsigned version, result_va;
+} GtosLoopbackPairRequest;
+
+typedef struct GtosLoopbackPair {
+    unsigned first, second;
+} GtosLoopbackPair;
+
+typedef struct GtosLoopbackStreamRequest {
+    unsigned version, handle, endpoint;
+} GtosLoopbackStreamRequest;
+
+typedef struct GtosLoopbackGrant {
+    unsigned kind, handle;
+} GtosLoopbackGrant;
+
 // OPEN requires handle zero and returns a positive owned handle. BIND takes
 // a port (zero selects an ephemeral port) and LISTEN takes a backlog in 1..16.
 // CONNECT takes the listening port. ACCEPT returns a new handle or -AGAIN.
@@ -81,6 +102,16 @@ typedef struct GtosLoopbackSharedRequest {
 // FIFO. SHARED_TAKE transfers one queued grant to the receiver, returns zero
 // at EOF, or returns -AGAIN when empty. Read events also signal queued grants.
 // SHARED_WRITE_EVENT signals capacity for a grant or a terminal write error.
+// PAIR writes two private connected endpoints, both owned by the caller.
+// STREAM_SEND moves an inactive private endpoint to the connected peer.
+// The moved endpoint must have no watches or queued grants. It cannot be
+// either end of the carrier stream. Its byte buffer and connection survive.
+// A moved endpoint waits in the carrier's grant FIFO, then belongs to the
+// recipient. Additional grants to an endpoint in transit return -AGAIN.
+// RECEIVE_GRANT uses OptionRequest.value as a GtosLoopbackGrant output.
+// It consumes one shared or stream grant on return 1, leaves the output
+// unchanged at EOF (0) or on error, and preserves grant order.
+// SHARED_TAKE leaves a stream grant queued and returns -INVALID.
 // Byte and grant FIFOs are independent. Close drops any untaken grants.
 // All handles are private to the calling process. No endpoint is reachable
 // through an external network interface.
@@ -90,6 +121,10 @@ static_assert(sizeof(GtosLoopbackOptionRequest) == 12, "loopback option ABI");
 static_assert(sizeof(GtosLoopbackTransferRequest) == 16, "loopback transfer ABI");
 static_assert(sizeof(GtosLoopbackInfo) == 12, "loopback info ABI");
 static_assert(sizeof(GtosLoopbackSharedRequest) == 12, "loopback shared request ABI");
+static_assert(sizeof(GtosLoopbackPairRequest) == 8, "loopback pair request ABI");
+static_assert(sizeof(GtosLoopbackPair) == 8, "loopback pair ABI");
+static_assert(sizeof(GtosLoopbackStreamRequest) == 12, "loopback stream request ABI");
+static_assert(sizeof(GtosLoopbackGrant) == 8, "loopback grant ABI");
 #endif
 
 #endif

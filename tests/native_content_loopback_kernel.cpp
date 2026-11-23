@@ -243,8 +243,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
             source.closes == 1 && launched.id && launched.channel == parentHandle,
             "connect a child during actual file ELF admission");
     }
-    const NativeStatus parentStatus = CheckConnectedExit(runtime, tasks, parent, 4);
-    const NativeStatus childStatus = CheckConnectedExit(runtime, tasks, launched.id, 5);
+    const NativeStatus parentStatus = CheckConnectedExit(runtime, tasks, parent, 4, 20);
+    const NativeStatus childStatus = CheckConnectedExit(runtime, tasks, launched.id, 5, 14);
     Require(parentStatus.directory != childStatus.directory && runtime.Reap() == 2 &&
         frames.getStatistics().freeFrames == baseline, "connected child exact final accounting");
 
@@ -348,6 +348,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     CheckPairCapacity(loopback);
     printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=61 reaped=3 events=0\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
+    printf((char*)"CONTENT DIRECT STREAM PASS parent_checks=20 child_checks=14 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");
     printfHex32(frames.getStatistics().freeFrames);

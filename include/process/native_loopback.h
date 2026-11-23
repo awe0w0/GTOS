@@ -30,7 +30,7 @@ private:
         bool writeClosed;
         Watch readWatch, writeWatch, grantWatch;
         uint32_t grantBegin, grants;
-        uint32_t sharedHandles[GTOS_LOOPBACK_SHARED_LIMIT];
+        GtosLoopbackGrant grantQueue[GTOS_LOOPBACK_SHARED_LIMIT];
         uint8_t receive[GTOS_LOOPBACK_TRANSFER_LIMIT];
     };
     Socket sockets[MaximumSockets];
@@ -45,6 +45,7 @@ private:
     uint32_t FindEphemeralPort() const;
     void Initialize(Socket& socket, uint32_t owner, State state);
     Socket* Allocate(uint32_t owner, State state);
+    bool AllocatePrivatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result);
     void Release(Socket& socket);
     uint32_t Link(const Socket& socket) const;
     Socket* Get(uint32_t link);
@@ -52,8 +53,8 @@ private:
     void UpdateWatches(Socket& socket);
     void SetWatch(Watch& watch, bool signalled);
     int32_t WatchStream(Socket& socket, uint32_t operation);
-    int32_t SendShared(Socket& socket, uint32_t handle);
-    int32_t TakeShared(Socket& socket);
+    int32_t SendGrant(Socket& socket, uint32_t handle, uint32_t kind);
+    int32_t TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool allowStream);
     int32_t Bind(Socket& socket, uint32_t port);
     int32_t Listen(Socket& socket, uint32_t backlog);
     int32_t Connect(Socket& sender, uint32_t port);
