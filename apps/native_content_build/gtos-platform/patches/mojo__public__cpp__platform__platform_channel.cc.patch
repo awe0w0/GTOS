@@ -1,6 +1,19 @@
 --- a/mojo/public/cpp/platform/platform_channel.cc
 +++ b/mojo/public/cpp/platform/platform_channel.cc
-@@ -162,12 +162,17 @@ void CreateChannel(PlatformHandle* local_endpoint,
+@@ -4,6 +4,12 @@
+ 
+ #include "mojo/public/cpp/platform/platform_channel.h"
+ 
++#if defined(__GTOS__)
++#include <atomic>
++#include <cstdlib>
++#include <process/loopback_abi.h>
++#endif
++
+ #include <cstddef>
+ #include <cstdint>
+ #include <string>
+@@ -162,12 +168,53 @@ void CreateChannel(PlatformHandle* local_endpoint,
    DCHECK(local_endpoint->is_valid());
    DCHECK(remote_endpoint->is_valid());
  }
@@ -9,17 +22,53 @@
  #error "Unsupported platform."
  #endif
  
++#if BUILDFLAG(IS_GTOS)
++std::atomic<bool> launch_stream_claimed{false};
++
++unsigned ReadGtosLaunchStream() {
++  const char* value = std::getenv(GTOS_CONTENT_CHANNEL_ENV);
++  if (!value) {
++    return 0;
++  }
++  std::string_view digits(value);
++  if (digits.size() != 8) {
++    return 0;
++  }
++  unsigned stream = 0;
++  for (char digit : digits) {
++    if (digit >= '0' && digit <= '9') {
++      stream = (stream << 4) | static_cast<unsigned>(digit - '0');
++    } else if (digit >= 'a' && digit <= 'f') {
++      stream = (stream << 4) | static_cast<unsigned>(digit - 'a' + 10);
++    } else {
++      return 0;
++    }
++  }
++  return stream <= 0x7fffffffU ? stream : 0;
++}
++#endif
++
  }  // namespace
  
 +#if BUILDFLAG(IS_GTOS)
-+// In-process Mojo message pipes do not require a platform channel.
-+// The default endpoints remain invalid for unsupported remote transport.
-+PlatformChannel::PlatformChannel() = default;
++PlatformChannel::PlatformChannel() {
++  GtosLoopbackPair pair{};
++  const GtosLoopbackPairRequest request{
++      GTOS_LOOPBACK_ABI_VERSION, reinterpret_cast<unsigned>(&pair)};
++  unsigned operation = GTOS_SYS_LOOPBACK_PAIR;
++  asm volatile("int $0x80" : "+a"(operation)
++               : "b"(&request), "c"(sizeof(request)) : "cc", "memory");
++  if (operation != 0) {
++    return;
++  }
++  local_endpoint_ = PlatformChannelEndpoint{PlatformHandle(ScopedGtosStream(pair.first))};
++  remote_endpoint_ = PlatformChannelEndpoint{PlatformHandle(ScopedGtosStream(pair.second))};
++}
 +#else
  PlatformChannel::PlatformChannel() {
    PlatformHandle local_handle;
    PlatformHandle remote_handle;
-@@ -175,6 +180,7 @@ PlatformChannel::PlatformChannel() {
+@@ -175,6 +222,7 @@ PlatformChannel::PlatformChannel() {
    local_endpoint_ = PlatformChannelEndpoint(std::move(local_handle));
    remote_endpoint_ = PlatformChannelEndpoint(std::move(remote_handle));
  }
@@ -27,3 +76,36 @@
  
  PlatformChannel::PlatformChannel(PlatformChannelEndpoint local,
                                   PlatformChannelEndpoint remote)
+@@ -221,14 +269,32 @@ PlatformChannelEndpoint PlatformChannel::RecoverPassedEndpointFromString(
+ // static
+ PlatformChannelEndpoint PlatformChannel::RecoverPassedEndpointFromCommandLine(
+     const base::CommandLine& command_line) {
++#if BUILDFLAG(IS_GTOS)
++  const unsigned stream = ReadGtosLaunchStream();
++  if (!stream || launch_stream_claimed.exchange(true, std::memory_order_relaxed)) {
++    return {};
++  }
++  return PlatformChannelEndpoint(PlatformHandle(ScopedGtosStream(stream)));
++#else
+   return RecoverPassedEndpointFromString(
+       command_line.GetSwitchValueASCII(kHandleSwitch));
++#endif
+ }
+ 
++#if BUILDFLAG(IS_GTOS)
++unsigned PlatformChannel::GetGtosLaunchStreamForStartup() {
++  return launch_stream_claimed.load(std::memory_order_relaxed) ? 0 : ReadGtosLaunchStream();
++}
++#endif
++
+ // static
+ bool PlatformChannel::CommandLineHasPassedEndpoint(
+     const base::CommandLine& command_line) {
++#if BUILDFLAG(IS_GTOS)
++  return GetGtosLaunchStreamForStartup() != 0;
++#else
+   return command_line.HasSwitch(kHandleSwitch);
++#endif
+ }
+ 
+ }  // namespace mojo

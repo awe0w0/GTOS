@@ -1,0 +1,48 @@
+declare_args() {
+  gtos_mojo_probe_runtime_archive = ""
+}
+
+assert(is_gtos && current_cpu == "x86" && gtos_mojo_probe_runtime_archive != "")
+
+group("gtos_chromium_mojo_tests") {
+  testonly = true
+  deps = [
+    ":gtos_chromium_mojo_endpoints_test",
+    ":gtos_chromium_mojo_process_test",
+  ]
+}
+
+foreach(scenario, [ "process", "endpoints" ]) {
+  executable("gtos_chromium_mojo_${scenario}_test") {
+    testonly = true
+    sources = [
+      "gtos_chromium_mojo_${scenario}_test.cc",
+      "//build/config/gtos/runtime/assert.cc",
+      "//build/config/gtos/runtime/browser_entry.cc",
+      "//build/config/gtos/runtime/browser_heap.cc",
+      "//build/config/gtos/runtime/native-start.s",
+    ]
+    defines = [
+      "GTOS_EXECUTABLE_MAIN=ChromeMain",
+      "GTOS_CONTENT_PARTITION_HEAP",
+    ]
+    include_dirs = [ "//base/allocator/partition_allocator/src" ]
+    deps = [
+      "//base",
+      "//base/allocator/partition_allocator:partition_alloc",
+      "//build/config/gtos/runtime:ffmpeg_support",
+      "//build/config/gtos/runtime:native_address_text",
+      "//build/config/gtos/runtime:native_environment",
+      "//mojo/core/embedder",
+      "//mojo/public/cpp/platform",
+      "//mojo/public/cpp/system",
+    ]
+    script = "//build/config/gtos/runtime/native.ld"
+    inputs = [ script, gtos_mojo_probe_runtime_archive ]
+    ldflags = [
+      "-Wl,-T," + rebase_path(script, root_build_dir),
+      "-Wl,--gc-sections",
+    ]
+    libs = [ gtos_mojo_probe_runtime_archive ]
+  }
+}

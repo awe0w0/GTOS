@@ -27,19 +27,17 @@
  
    GetProcessLauncherTaskRunner()->PostTask(
        FROM_HERE,
-@@ -275,6 +280,11 @@ void ChildProcessLauncherHelper::StartLaunchOnClientThread() {
+@@ -275,6 +280,9 @@ void ChildProcessLauncherHelper::StartLaunchOnClientThread() {
  void ChildProcessLauncherHelper::LaunchOnLauncherThread() {
    CHECK(CurrentlyOnProcessLauncherTaskRunner(), base::NotFatalUntil::M160);
  
 +#if BUILDFLAG(IS_GTOS)
-+  // The local shell uses the in-process renderer. An explicit subprocess
-+  // request must fail before a platform channel or shared handles are created.
-+  PostLaunchOnLauncherThread(Process(), LAUNCH_RESULT_FAILURE);
++  LaunchGtosChildOnLauncherThread();
 +#else
    // Record the delay in getting to the launcher thread.
    UMA_HISTOGRAM_TIMES("MPArch.ChildProcessLauncher.PreLaunchDelay",
                        base::TimeTicks::Now() - init_start_time_);
-@@ -373,6 +383,7 @@ void ChildProcessLauncherHelper::LaunchOnLauncherThread() {
+@@ -373,6 +381,7 @@ void ChildProcessLauncherHelper::LaunchOnLauncherThread() {
  #endif
                                 launch_result);
    }
@@ -47,7 +45,7 @@
  }
  
  void ChildProcessLauncherHelper::PostLaunchOnLauncherThread(
-@@ -506,7 +517,7 @@ void ChildProcessLauncherHelper::ForceNormalProcessTerminationAsync(
+@@ -506,7 +515,7 @@ void ChildProcessLauncherHelper::ForceNormalProcessTerminationAsync(
            std::move(process)));
  }
  

@@ -1,0 +1,128 @@
+--- a/content/common/pseudonymization_salt.cc
++++ b/content/common/pseudonymization_salt.cc
+@@ -15,6 +15,19 @@
+ #include "build/blink_buildflags.h"
+ #include "content/public/common/content_switches.h"
+ 
++#if BUILDFLAG(IS_GTOS)
++#include <process/clock_abi.h>
++#include <process/event_abi.h>
++#include <process/loopback_abi.h>
++
++#include "base/memory/platform_shared_memory_region.h"
++#include "base/scoped_generic.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "mojo/public/cpp/platform/platform_channel.h"
++#endif
++
+ namespace content {
+ 
+ namespace {
+@@ -117,12 +130,97 @@
+ 
+ }  // namespace internal
+ 
++#if BUILDFLAG(IS_GTOS)
++namespace {
++
++template <typename Request>
++int GtosCall(unsigned operation, const Request& request) {
++  asm volatile("int $0x80" : "+a"(operation)
++               : "b"(&request), "c"(sizeof(request)) : "cc", "memory");
++  return static_cast<int>(operation);
++}
++
++struct StartupEventTraits {
++  static constexpr unsigned InvalidValue() { return 0; }
++  static void Free(unsigned handle) {
++    GtosCall(GTOS_SYS_EVENT_CLOSE,
++             GtosEventControlRequest{GTOS_EVENT_ABI_VERSION, handle});
++  }
++};
++
++base::ReadOnlySharedMemoryRegion ReceiveGtosSaltRegion(std::string_view metadata) {
++  auto values = base::SplitStringPiece(metadata, ",", base::KEEP_WHITESPACE,
++                                      base::SPLIT_WANT_ALL);
++  uint64_t high = 0, low = 0;
++  if (values.size() != 2 || !base::StringToUint64(values[0], &high) ||
++      !base::StringToUint64(values[1], &low)) {
++    return {};
++  }
++  auto guid = base::UnguessableToken::Deserialize(high, low);
++  const unsigned stream = mojo::PlatformChannel::GetGtosLaunchStreamForStartup();
++  if (!guid || !stream) {
++    return {};
++  }
++  const GtosLoopbackControlRequest request{GTOS_LOOPBACK_ABI_VERSION, stream};
++  int handle = GtosCall(GTOS_SYS_LOOPBACK_SHARED_TAKE, request);
++  if (handle == GTOS_LOOPBACK_ERR_AGAIN) {
++    const int raw_event = GtosCall(GTOS_SYS_LOOPBACK_READ_EVENT, request);
++    if (raw_event <= 0) {
++      return {};
++    }
++    const unsigned event_handle = static_cast<unsigned>(raw_event);
++    base::ScopedGeneric<unsigned, StartupEventTraits> event(event_handle);
++    constexpr unsigned kTimeoutTicks =
++        (30U * GTOS_CLOCK_PIT_INPUT_HZ + GTOS_CLOCK_PIT_DIVISOR - 1) /
++        GTOS_CLOCK_PIT_DIVISOR;
++    if (GtosCall(GTOS_SYS_EVENT_WAIT,
++                 GtosEventWaitRequest{GTOS_EVENT_ABI_VERSION,
++                                      reinterpret_cast<unsigned>(&event_handle),
++                                      1, kTimeoutTicks}) != 0) {
++      return {};
++    }
++    handle = GtosCall(GTOS_SYS_LOOPBACK_SHARED_TAKE, request);
++  }
++  if (handle <= 0) {
++    return {};
++  }
++  using PlatformRegion = base::subtle::PlatformSharedMemoryRegion;
++  auto region = PlatformRegion::TakeOrFail(
++      base::subtle::ScopedPlatformSharedMemoryHandle(static_cast<unsigned>(handle)),
++      PlatformRegion::Mode::kReadOnly, sizeof(uint32_t), *guid);
++  return region.has_value()
++             ? base::ReadOnlySharedMemoryRegion::Deserialize(std::move(region.value()))
++             : base::ReadOnlySharedMemoryRegion();
++}
++
++}  // namespace
++
++void AddGtosPseudonymizationSaltSwitch(base::CommandLine& command_line) {
++  const auto& guid = GetPseudonymizationSaltSharedMemoryRegion().GetGUID();
++  command_line.RemoveSwitch(switches::kPseudonymizationSaltHandle);
++  command_line.AppendSwitchASCII(switches::kPseudonymizationSaltHandle,
++      base::StrCat({base::NumberToString(guid.GetHighForSerialization()), ",",
++                    base::NumberToString(guid.GetLowForSerialization())}));
++}
++
++bool SendGtosPseudonymizationSalt(unsigned child_stream) {
++  return GtosCall(GTOS_SYS_LOOPBACK_SHARED_SEND, GtosLoopbackSharedRequest{
++      GTOS_LOOPBACK_ABI_VERSION, child_stream,
++      GetPseudonymizationSaltSharedMemoryRegion().GetPlatformHandle()}) == 0;
++}
++#endif  // BUILDFLAG(IS_GTOS)
++
+ void MaybeInitializePseudonymizationSaltFromSharedMemory(
+     const base::CommandLine& command_line) {
+   if (!command_line.HasSwitch(switches::kPseudonymizationSaltHandle)) {
+     return;
+   }
+ 
++#if BUILDFLAG(IS_GTOS)
++  CHECK(internal::InitializeSaltFromSharedMemory(ReceiveGtosSaltRegion(
++      command_line.GetSwitchValueASCII(switches::kPseudonymizationSaltHandle))))
++      << "GTOS child could not receive pseudonymization salt";
++#else
+   auto region_result = base::shared_memory::ReadOnlySharedMemoryRegionFrom(
+       command_line.GetSwitchValueASCII(switches::kPseudonymizationSaltHandle));
+   if (region_result.has_value()) {
+@@ -130,6 +228,7 @@
+   } else {
+     DLOG(WARNING) << "Failed to read pseudonymization salt from shared memory";
+   }
++#endif
+ }
+ #endif  // BUILDFLAG(USE_BLINK)
+ 

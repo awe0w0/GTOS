@@ -1,0 +1,24 @@
+--- a/content/common/pseudonymization_salt.h
++++ b/content/common/pseudonymization_salt.h
+@@ -9,6 +9,7 @@
+ 
+ #include "base/memory/read_only_shared_memory_region.h"
+ #include "build/blink_buildflags.h"
++#include "build/build_config.h"
+ #include "content/common/content_export.h"
+ 
+ namespace base {
+@@ -63,6 +64,13 @@
+ CONTENT_EXPORT void MaybeInitializePseudonymizationSaltFromSharedMemory(
+     const base::CommandLine& command_line);
+ 
++#if BUILDFLAG(IS_GTOS)
++// The switch carries the shared region's identity. The salt travels in the
++// read-only region before the first Mojo message on the private child stream.
++CONTENT_EXPORT void AddGtosPseudonymizationSaltSwitch(base::CommandLine& command_line);
++CONTENT_EXPORT bool SendGtosPseudonymizationSalt(unsigned child_stream);
++#endif
++
+ namespace internal {
+ 
+ // Initializes the salt from a shared memory region passed at launch time.

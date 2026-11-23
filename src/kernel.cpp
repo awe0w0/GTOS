@@ -1277,6 +1277,23 @@ struct ContentBootFile {
         return file.store.Close(Owner, file.handle) == 0;
     }
 };
+
+process::NativeElfLaunchProfile chromiumChildProfile;
+
+int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t parent,
+    const process::NativeEnvironment& environment, process::NativeContentChild& child) {
+    if (!contentVolume) return GTOS_CONTENT_LAUNCH_ERR_UNAVAILABLE;
+    const int32_t handle = contentVolume->Open(ContentBootFile::Owner,
+        GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf", storage::FileStore::Read);
+    if (handle <= 0) return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
+    ContentBootFile source{*contentVolume, static_cast<uint32_t>(handle), 0};
+    const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
+    if (!runtime.CreateConnectedContentElfFile(parent, ContentBootFile::Read, ContentBootFile::Close,
+            &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, chromiumChildProfile, environment))
+        return GTOS_CONTENT_LAUNCH_ERR_EXEC;
+    LogValue("CHROMIUM CHILD ADMITTED ", child.id);
+    return 0;
+}
 }
 static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &gdt,
                                      InterruptsManager& interrupts, const CpuInfo& cpu,
@@ -1286,6 +1303,8 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     const bool webProxy = BootOption(boot, "content-web-proxy");
     const bool useTcp = tcpFixture || webProxy;
     const bool fileImage = BootOption(boot, "content-image-file");
+    const bool chromiumLocalHome = BootOption(boot, "chromium-local-home");
+    if (chromiumLocalHome && (!chromium || useTcp)) return false;
     if (chromium && (!fileImage || !BootOption(boot, "content-profile-write") ||
                      !BootOption(boot, "content-threads") || httpFixture || tcpFixture))
         return false;
@@ -1325,12 +1344,19 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     "GTOS_CONTENT_ARG_01=--ozone-platform=gtos\0" \
     "GTOS_CONTENT_ARG_02=--disable-gpu\0" \
     "GTOS_CONTENT_ARG_03=--js-flags=--jitless\0" \
-    "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CHROMIUM_PROFILE_DIRECTORY "\0"
-    static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(5)
-        "GTOS_CONTENT_ARG_05=about:blank\0";
-    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
-        "GTOS_CONTENT_ARG_05=--proxy-server=http://10.0.2.100:8080\0"
+    "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CHROMIUM_PROFILE_DIRECTORY "\0" \
+    "GTOS_CONTENT_ARG_05=--in-process-gpu\0"
+    // Ozone handles remain owned by the browser and its software Viz threads.
+    static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
         "GTOS_CONTENT_ARG_06=about:blank\0";
+    // The offline fixture exercises ChromeMain with its local renderer.
+    static const char chromiumBenchmarkLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
+        "GTOS_CONTENT_ARG_06=--single-process\0"
+        "GTOS_CONTENT_ARG_07=--disable-background-networking\0"
+        "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
+    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
+        "GTOS_CONTENT_ARG_06=--proxy-server=http://10.0.2.100:8080\0"
+        "GTOS_CONTENT_ARG_07=about:blank\0";
 #undef GTOS_CHROMIUM_LAUNCH_PARAMETERS
     const uint32_t runtimePages = 64 * 1024;
     const uint32_t stackPages = 128;
@@ -1339,16 +1365,21 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     const process::NativeElfLaunchProfile profile{
         capacity - runtimePages - stackPages, stackPages, runtimePages};
     process::NativeEnvironment environment;
-    const char* launchArguments = chromium ? (webProxy ? chromiumProxyLaunch : chromiumLaunch)
+    const char* launchArguments = chromium ? (webProxy ? chromiumProxyLaunch :
+        chromiumLocalHome ? chromiumBenchmarkLaunch : chromiumLaunch)
         : webProxy ? proxyLaunch : tcpFixture ? tcpLaunch : httpFixture ? httpLaunch : launch;
-    const size_t launchBytes = chromium ? (webProxy ? sizeof(chromiumProxyLaunch) : sizeof(chromiumLaunch))
+    const size_t launchBytes = chromium ? (webProxy ? sizeof(chromiumProxyLaunch) :
+        chromiumLocalHome ? sizeof(chromiumBenchmarkLaunch) : sizeof(chromiumLaunch))
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (!environment.Assign(launchArguments, launchBytes - 1) ||
-        ((httpFixture || useTcp || BootOption(boot, "content-loopback")) && !nativeRuntime.AttachLoopback(nativeLoopback)) ||
+        ((chromium || httpFixture || useTcp || BootOption(boot, "content-loopback")) &&
+         !nativeRuntime.AttachLoopback(nativeLoopback)) ||
         (useTcp && !StartContentTcp(tasks, interrupts, cpu)) ||
         !paging.sealForSharedProcessors() || !nativeEvents.EnableContentProfile() ||
+        !nativeLoopback.AttachEvents(nativeEvents) ||
         !nativeSharedMemory.EnableContentProfile() ||
+        !nativeLoopback.AttachSharedMemory(nativeSharedMemory) ||
         !nativeRuntime.AttachEvents(nativeEvents) ||
         !nativeRuntime.AttachSharedMemory(nativeSharedMemory) ||
         !nativeRuntime.Activate(tasks, gdt, paging, frames, process::NativeFpSse2, true))
@@ -1374,7 +1405,17 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         LogValue("CONTENT IMAGE FILE FREE BEFORE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT IMAGE FILE FREE AFTER ", frames.getStatistics().freeFrames);
         if (!admitted) return false;
+        if (chromium && !chromiumLocalHome) {
+            chromiumChildProfile = profile;
+            if (!nativeRuntime.EnableContentChildLaunch(contentShellId, StartChromiumChild, nullptr)) {
+                nativeRuntime.RequestExit(contentShellId, 0xF003);
+                nativeRuntime.Reap();
+                contentShellId = 0;
+                return false;
+            }
+        }
         LogValue("CONTENT IMAGE FILE LOADED BYTES ", (uint32_t)bytes);
+        if (chromiumLocalHome) printf("CHROMIUM BROWSER LOCAL HOME\n");
     } else if (!nativeRuntime.CreateContentElf((const uint8_t *)modules[0].start,
                    modules[0].end - modules[0].start, contentShellId, profile, environment)) return false;
     if (fixture && !nativeRuntime.CreateElf((const uint8_t *)fixture->start,
@@ -1391,9 +1432,11 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
 static void ServiceContentApplication(bool chromium) {
     if (!contentShellId)
         return;
+    if (chromium) nativeRuntime.ServiceContentChildLaunch();
     process::NativeStatus status;
     if (!nativeRuntime.Status(contentShellId, status))
         return;
+    if (chromium && status.live) nativeRuntime.Reap(true);
     if (!contentShellEntered && status.observedCs == 0x23 && status.observedCr3 == status.directory) {
         contentShellEntered = true;
         LogValue(chromium ? "CHROMIUM BROWSER CPL3 " : "CONTENT SHELL CPL3 ", contentShellId);

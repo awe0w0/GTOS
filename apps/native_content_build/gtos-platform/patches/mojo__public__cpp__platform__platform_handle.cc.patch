@@ -1,6 +1,6 @@
 --- a/mojo/public/cpp/platform/platform_handle.cc
 +++ b/mojo/public/cpp/platform/platform_handle.cc
-@@ -4,8 +4,13 @@
+@@ -4,8 +4,14 @@
  
  #include "mojo/public/cpp/platform/platform_handle.h"
  
@@ -8,13 +8,14 @@
  #include <tuple>
  
 +#if defined(__GTOS__)
++#include <process/loopback_abi.h>
 +#include <process/shared_memory_abi.h>
 +#endif
 +
  #include "base/logging.h"
  #include "build/build_config.h"
  
-@@ -26,7 +31,7 @@
+@@ -26,7 +32,7 @@
  #include "base/apple/scoped_mach_port.h"
  #endif
  
@@ -23,7 +24,7 @@
  #include <unistd.h>
  
  #include "base/files/scoped_file.h"
-@@ -62,7 +67,7 @@ base::apple::ScopedMachSendRight CloneMachPort(
+@@ -62,7 +68,7 @@ base::apple::ScopedMachSendRight CloneMachPort(
  }
  #endif
  
@@ -32,7 +33,7 @@
  base::ScopedFD CloneFD(const base::ScopedFD& fd) {
    DCHECK(fd.is_valid());
    return base::ScopedFD(dup(fd.get()));
-@@ -90,15 +95,26 @@ PlatformHandle::PlatformHandle(base::apple::ScopedMachReceiveRight mach_port)
+@@ -90,15 +96,37 @@ PlatformHandle::PlatformHandle(base::apple::ScopedMachReceiveRight mach_port)
      : type_(Type::kMachReceive), mach_receive_(std::move(mach_port)) {}
  #endif
  
@@ -56,12 +57,23 @@
 +PlatformHandle::PlatformHandle(base::subtle::ScopedPlatformSharedMemoryHandle memory)
 +    : type_(memory.is_valid() ? Type::kGtosSharedMemory : Type::kNone),
 +      gtos_memory_(std::move(memory)) {}
++
++PlatformHandle::PlatformHandle(ScopedGtosStream stream)
++    : type_(stream.is_valid() ? Type::kGtosStream : Type::kNone),
++      gtos_stream_(std::move(stream)) {}
++
++void GtosStreamTraits::Free(unsigned stream) {
++  const GtosLoopbackControlRequest request{GTOS_LOOPBACK_ABI_VERSION, stream};
++  unsigned operation = GTOS_SYS_LOOPBACK_CLOSE;
++  asm volatile("int $0x80" : "+a"(operation)
++               : "b"(&request), "c"(sizeof(request)) : "cc", "memory");
++}
 +#endif
 +
  PlatformHandle::~PlatformHandle() = default;
  
  PlatformHandle& PlatformHandle::operator=(PlatformHandle&& other) {
-@@ -114,9 +130,12 @@ PlatformHandle& PlatformHandle::operator=(PlatformHandle&& other) {
+@@ -114,9 +142,13 @@ PlatformHandle& PlatformHandle::operator=(PlatformHandle&& other) {
    mach_receive_ = std::move(other.mach_receive_);
  #endif
  
@@ -71,17 +83,23 @@
  #endif
 +#if BUILDFLAG(IS_GTOS)
 +  gtos_memory_ = std::move(other.gtos_memory_);
++  gtos_stream_ = std::move(other.gtos_stream_);
 +#endif
  
    return *this;
  }
-@@ -157,9 +176,26 @@ void PlatformHandle::ToMojoPlatformHandle(PlatformHandle handle,
+@@ -157,9 +189,31 @@ void PlatformHandle::ToMojoPlatformHandle(PlatformHandle handle,
      }
  #endif
  
 -#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
 +#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_GTOS)
 +#if BUILDFLAG(IS_GTOS)
++    if (handle.is_gtos_stream()) {
++      out_handle->type = MOJO_PLATFORM_HANDLE_TYPE_GTOS_STREAM;
++      out_handle->value = handle.TakeGtosStream().release();
++      break;
++    }
 +    if (handle.is_gtos_shared_memory()) {
 +      out_handle->type = MOJO_PLATFORM_HANDLE_TYPE_GTOS_SHARED_MEMORY;
 +      out_handle->value = handle.TakeGtosSharedMemory().release();
@@ -103,7 +121,7 @@
      out_handle->value = static_cast<uint64_t>(handle.TakeFD().release());
  #endif
    } while (false);
-@@ -196,10 +232,24 @@ PlatformHandle PlatformHandle::FromMojoPlatformHandle(
+@@ -196,10 +250,27 @@ PlatformHandle PlatformHandle::FromMojoPlatformHandle(
    }
  #endif
  
@@ -113,6 +131,9 @@
 +  if (handle->value == 0 ||
 +      handle->value > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
 +    return PlatformHandle();
++  }
++  if (handle->type == MOJO_PLATFORM_HANDLE_TYPE_GTOS_STREAM) {
++    return PlatformHandle(ScopedGtosStream(static_cast<unsigned>(handle->value)));
 +  }
 +  if (handle->type == MOJO_PLATFORM_HANDLE_TYPE_GTOS_SHARED_MEMORY) {
 +    return PlatformHandle(base::subtle::ScopedPlatformSharedMemoryHandle(
@@ -129,7 +150,7 @@
    return PlatformHandle(base::ScopedFD(static_cast<int>(handle->value)));
  #endif
  }
-@@ -216,9 +266,12 @@ void PlatformHandle::reset() {
+@@ -216,9 +287,13 @@ void PlatformHandle::reset() {
    mach_receive_.reset();
  #endif
  
@@ -139,11 +160,12 @@
  #endif
 +#if BUILDFLAG(IS_GTOS)
 +  gtos_memory_.reset();
++  gtos_stream_.reset();
 +#endif
  }
  
  void PlatformHandle::release() {
-@@ -233,9 +286,12 @@ void PlatformHandle::release() {
+@@ -233,9 +308,13 @@ void PlatformHandle::release() {
    std::ignore = mach_receive_.release();
  #endif
  
@@ -153,11 +175,12 @@
  #endif
 +#if BUILDFLAG(IS_GTOS)
 +  std::ignore = gtos_memory_.release();
++  std::ignore = gtos_stream_.release();
 +#endif
  }
  
  PlatformHandle PlatformHandle::Clone() const {
-@@ -252,6 +308,19 @@ PlatformHandle PlatformHandle::Clone() const {
+@@ -252,6 +331,19 @@ PlatformHandle PlatformHandle::Clone() const {
    }
    CHECK(!is_valid_mach_receive()) << "Cannot clone Mach receive rights";
    return PlatformHandle(CloneFD(fd_));

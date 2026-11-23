@@ -1,6 +1,6 @@
 --- a/mojo/public/c/system/platform_handle.h
 +++ b/mojo/public/c/system/platform_handle.h
-@@ -53,6 +53,13 @@ typedef uint32_t MojoPlatformHandleType;
+@@ -53,6 +53,16 @@ typedef uint32_t MojoPlatformHandleType;
  // An Android IBinder reference.
  #define MOJO_PLATFORM_HANDLE_TYPE_BINDER ((MojoPlatformHandleType)6)
  
@@ -10,6 +10,9 @@
 +
 +// GTOS: a process-owned shared-memory capability, separate from file handles.
 +#define MOJO_PLATFORM_HANDLE_TYPE_GTOS_SHARED_MEMORY ((MojoPlatformHandleType)8)
++
++// GTOS: a process-owned endpoint on a private local stream.
++#define MOJO_PLATFORM_HANDLE_TYPE_GTOS_STREAM ((MojoPlatformHandleType)9)
 +
  // |MojoPlatformHandle|: A handle to a native platform object.
  //

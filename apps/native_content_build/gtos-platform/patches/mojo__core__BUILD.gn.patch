@@ -1,6 +1,6 @@
 --- a/mojo/core/BUILD.gn
 +++ b/mojo/core/BUILD.gn
-@@ -127,10 +127,12 @@
+@@ -127,10 +127,14 @@
      sources += [ "channel_mac.cc" ]
    }
  
@@ -8,7 +8,9 @@
 -    "broker_host.cc",
 -    "broker_host.h",
 -  ]
-+  if (!is_gtos) {
++  if (is_gtos) {
++    sources += [ "channel_gtos.cc" ]
++  } else {
 +    sources += [
 +      "broker_host.cc",
 +      "broker_host.h",

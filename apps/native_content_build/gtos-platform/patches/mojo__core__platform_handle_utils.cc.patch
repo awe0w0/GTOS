@@ -22,3 +22,15 @@
  #else
    return base::subtle::ScopedFDPair(handle.TakeFD(), readonly_handle.TakeFD());
  #endif
+@@ -101,6 +109,11 @@ MojoResult UnwrapAndClonePlatformProcessHandle(
+     return MOJO_RESULT_INVALID_ARGUMENT;
+   }
+   process = base::Process(out.release());
++#elif BUILDFLAG(IS_GTOS)
++  process = base::Process::Open(in_handle);
++  if (!process.IsValid()) {
++    return MOJO_RESULT_INVALID_ARGUMENT;
++  }
+ #else
+   process = base::Process(in_handle);
+ #endif

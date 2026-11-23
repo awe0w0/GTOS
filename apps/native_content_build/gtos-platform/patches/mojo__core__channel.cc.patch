@@ -1,18 +1,12 @@
 --- a/mojo/core/channel.cc
 +++ b/mojo/core/channel.cc
-@@ -1033,6 +1033,7 @@
-   }
- }
- 
-+#if !BUILDFLAG(IS_GTOS)
- // static
- scoped_refptr<Channel> Channel::CreateForIpczDriver(
+@@ -1038,6 +1038,9 @@
      Delegate* delegate,
-@@ -1041,6 +1042,7 @@
+     PlatformChannelEndpoint endpoint,
+     scoped_refptr<base::SingleThreadTaskRunner> io_task_runner) {
++#if BUILDFLAG(IS_GTOS)
++  DCHECK(endpoint.platform_handle().is_gtos_stream());
++#endif
    return Create(delegate, ConnectionParams{std::move(endpoint)},
                  HandlePolicy::kAcceptHandles, std::move(io_task_runner));
  }
-+#endif  // !BUILDFLAG(IS_GTOS)
- 
- void Channel::ShutDown() {
-   ShutDownImpl();

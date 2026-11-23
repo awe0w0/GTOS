@@ -18,11 +18,13 @@
  using FileMappedForLaunch = base::HandlesToInheritVector;
  #endif
  
-@@ -146,11 +146,15 @@ class ChildProcessLauncherHelper
+@@ -146,11 +146,17 @@ class ChildProcessLauncherHelper
    // Starts the flow of launching the process.
    void StartLaunchOnClientThread();
  
-+#if !BUILDFLAG(IS_GTOS)
++#if BUILDFLAG(IS_GTOS)
++  void LaunchGtosChildOnLauncherThread();
++#else
    // Platform specific.
    void BeforeLaunchOnClientThread();
 +#endif
@@ -34,7 +36,7 @@
  #if !BUILDFLAG(IS_FUCHSIA)
    // Called to give implementors a chance at creating a server pipe. Platform-
    // specific. Returns |std::nullopt| if the helper should initialize
-@@ -209,6 +213,7 @@ class ChildProcessLauncherHelper
+@@ -209,6 +215,7 @@ class ChildProcessLauncherHelper
    void AfterLaunchOnLauncherThread(
        const ChildProcessLauncherHelper::Process& process,
        const base::LaunchOptions* options);

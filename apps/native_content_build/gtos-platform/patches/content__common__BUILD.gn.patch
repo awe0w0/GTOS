@@ -1,6 +1,6 @@
 --- a/content/common/BUILD.gn
 +++ b/content/common/BUILD.gn
-@@ -396,10 +396,14 @@ source_set("common") {
+@@ -396,10 +396,15 @@ source_set("common") {
      ]
    }
  
@@ -11,6 +11,7 @@
  
 +  if (is_gtos) {
 +    sources += [ "font_list_gtos.cc" ]
++    deps += [ "//mojo/public/cpp/platform" ]
 +  }
 +
    if (is_mac) {

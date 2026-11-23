@@ -1,0 +1,15 @@
+--- a/mojo/public/cpp/platform/platform_channel.h
++++ b/mojo/public/cpp/platform/platform_channel.h
+@@ -101,6 +101,12 @@
+   [[nodiscard]] static PlatformChannelEndpoint
+   RecoverPassedEndpointFromCommandLine(const base::CommandLine& command_line);
+ 
++#if BUILDFLAG(IS_GTOS)
++  // Borrows the kernel-supplied stream during startup, before Mojo claims it.
++  // Returns zero when this process was not launched with a private stream.
++  static unsigned GetGtosLaunchStreamForStartup();
++#endif
++
+   // Indicates whether |RecoverPassedEndpointFromCommandLine()| would succeed.
+   static bool CommandLineHasPassedEndpoint(
+       const base::CommandLine& command_line);

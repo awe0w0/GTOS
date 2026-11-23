@@ -9,3 +9,12 @@
  #include <memory>
  #include <string>
  #include <tuple>
+@@ -250,7 +248,7 @@ mojo::IncomingInvitation InitializeMojoIPCChannel() {
+         *base::CommandLine::ForCurrentProcess());
+     flags |= MOJO_ACCEPT_INVITATION_FLAG_ELEVATED;
+   }
+-#elif BUILDFLAG(IS_FUCHSIA)
++#elif BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_GTOS)
+   endpoint = mojo::PlatformChannel::RecoverPassedEndpointFromCommandLine(
+       *base::CommandLine::ForCurrentProcess());
+ #elif BUILDFLAG(IS_APPLE)
