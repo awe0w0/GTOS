@@ -88,6 +88,8 @@ namespace gtos { namespace memory {
         enum ContentLayoutState : uint8_t { LayoutUnchecked, LayoutCopyChecked, LayoutFullyChecked };
         mutable ContentLayoutState contentLayout;
         mutable uint32_t layoutSlots;
+        struct FrameIndexRange { uint32_t first, count; };
+        mutable FrameIndexRange frameIndexRanges[2];
         mutable ProcessMemoryError error;
         bool Fail(ProcessMemoryError value) const;
         bool Context(bool allowOwnDirectory) const;

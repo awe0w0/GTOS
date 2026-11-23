@@ -943,6 +943,12 @@ namespace {
         CHECK(first.CopyToUser(UserBase + length - 4096 - 64, input, 128));
         CHECK(first.CopyFromUser(output, UserBase + length - 4096 - 64, 128));
         CHECK(all(output, 128, 0x63));
+        // The reverse index must recognize both endpoints and the page
+        // remapped into the run, with either cached or freshly checked layout.
+        for (uint32_t offset = 0; offset < length; offset += 4096) {
+            CHECK(!first.CopyFromUser((void*)physical(first, UserBase + offset), UserBase, 1));
+            CHECK(first.GetLastError() == ProcessMemoryBadAlias);
+        }
         uint32_t base, handle;
         CHECK(first.Reserve(2 * 4096, 4096, 0, base, handle));
         CHECK(first.SetPermissions(handle, 0, 2 * 4096, ProcessMemoryReadWrite));

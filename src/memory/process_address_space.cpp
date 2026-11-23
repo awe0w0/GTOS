@@ -110,7 +110,8 @@ ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), directory(0),
     kernelDirectory(0), pageCount(0), remoteExecutions(0), pages(inlinePages), pageLimit(MaximumPages),
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
-    prepared(false), sealed(false), contentLayout(LayoutUnchecked), layoutSlots(0), error(ProcessMemoryOk) {
+    prepared(false), sealed(false), contentLayout(LayoutUnchecked), layoutSlots(0),
+    frameIndexRanges{}, error(ProcessMemoryOk) {
     for (uint32_t& frame : directories) frame = 0;
     for (uint32_t& frame : tables) frame = 0;
     for (uint32_t i = 0; i < MaximumPages; ++i) {
@@ -393,6 +394,15 @@ int ProcessAddressSpace::IndexedLayoutPage(uint32_t key, bool byFrame) const {
     const uint32_t* entries = LayoutIndex(byFrame);
     const uint32_t slots = layoutSlots;
     if (!slots) return -1;
+    if (byFrame && (frameIndexRanges[0].count || frameIndexRanges[1].count)) {
+        const bool high = HighFrame(key);
+        const FrameIndexRange& range = frameIndexRanges[high];
+        const uint32_t offset = key - range.first;
+        if (offset >= range.count) return -1;
+        const uint32_t record = entries[offset + (high ? frameIndexRanges[0].count : 0)];
+        if (!record || record > pageCount || pages[record - 1].frameNumber != key) return -1;
+        return (int)(record - 1);
+    }
     uint32_t slot = LayoutHash(byFrame ? key : key >> 12, slots);
     for (uint32_t count = 0; count < slots; ++count) {
         const uint32_t record = entries[slot];
@@ -538,7 +548,28 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     const uint32_t slots = IndexSlots(pageCount);
     uint32_t* layoutAddresses = LayoutIndex(false);
     uint32_t* layoutFrames = LayoutIndex(true);
-    for (uint32_t i = 0; i < slots; ++i) layoutAddresses[i] = layoutFrames[i] = 0;
+    frameIndexRanges[0] = frameIndexRanges[1] = {};
+    if (pageLimit > MaximumCapacityPages && pageCount) {
+        // File images and dynamic PAE allocations usually occupy separate
+        // runs below and above 4 GiB. Keep those runs in physical order if
+        // both fit the existing reverse index, including any holes.
+        uint32_t first[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, last[2] = {};
+        for (uint32_t i = 0; i < pageCount; ++i) {
+            const uint32_t frame = pages[i].frameNumber;
+            const bool high = HighFrame(frame);
+            if (frame < first[high]) first[high] = frame;
+            if (frame > last[high]) last[high] = frame;
+        }
+        const uint32_t lowCount = first[0] <= last[0] ? last[0] - first[0] + 1 : 0;
+        const uint32_t highCount = first[1] <= last[1] ? last[1] - first[1] + 1 : 0;
+        if (lowCount <= slots && highCount <= slots - lowCount) {
+            frameIndexRanges[0] = {first[0], lowCount};
+            frameIndexRanges[1] = {first[1], highCount};
+        }
+    }
+    const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
+    for (uint32_t i = 0; i < slots; ++i) layoutAddresses[i] = 0;
+    for (uint32_t i = 0; i < (directFrameSlots ? directFrameSlots : slots); ++i) layoutFrames[i] = 0;
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
     uint16_t sharedCounts[MaximumContentRegions] = {};
@@ -554,16 +585,25 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
             slot = (slot + 1) & (slots - 1);
         }
         layoutAddresses[slot] = i + 1;
-        slot = LayoutHash(page.frameNumber, slots); count = 0;
-        while (layoutFrames[slot]) {
-            const Page& other = pages[layoutFrames[slot] - 1];
-            if (other.frameNumber == page.frameNumber) {
-                if (!SharesFrame(page) || !SharesFrame(other)) return Fail(ProcessMemoryBadMapping);
-                break;
-            }
-            if (++count == slots)
+        if (directFrameSlots) {
+            const bool high = HighFrame(page.frameNumber);
+            slot = page.frameNumber - frameIndexRanges[high].first +
+                   (high ? frameIndexRanges[0].count : 0);
+            const uint32_t record = layoutFrames[slot];
+            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
                 return Fail(ProcessMemoryBadMapping);
-            slot = (slot + 1) & (slots - 1);
+        } else {
+            slot = LayoutHash(page.frameNumber, slots); count = 0;
+            while (layoutFrames[slot]) {
+                const Page& other = pages[layoutFrames[slot] - 1];
+                if (other.frameNumber == page.frameNumber) {
+                    if (!SharesFrame(page) || !SharesFrame(other)) return Fail(ProcessMemoryBadMapping);
+                    break;
+                }
+                if (++count == slots)
+                    return Fail(ProcessMemoryBadMapping);
+                slot = (slot + 1) & (slots - 1);
+            }
         }
         layoutFrames[slot] = i + 1;
         if (page.region) {
