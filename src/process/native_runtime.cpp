@@ -9,6 +9,7 @@
 #include <process/readonly_abi.h>
 #include <process/clock_abi.h>
 #include <process/identity_abi.h>
+#include <process/scheduling_abi.h>
 #include <process/info_abi.h>
 #include <process/file_abi.h>
 #include <process/shared_memory_abi.h>
@@ -1231,6 +1232,21 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         cpu->ebx = slot->status.id;
         cpu->edx = thread->status.id;
         break;
+    case GTOS_SYS_PROCESS_AVAILABLE_CPUS: {
+        if (cpu->ebx || cpu->ecx) {
+            cpu->eax = static_cast<uint32_t>(GTOS_ERR_BAD_STATE); break;
+        }
+        static_assert(MaximumApplicationProcessors + 1 <= GTOS_PROCESS_AVAILABLE_CPUS_LIMIT,
+            "CPU count must fit the scheduling ABI");
+        uint32_t count = 1;
+        if (slot->content) {
+            const uint32_t affinity = slot->task.affinityMask;
+            for (uint32_t i = 0; i < applicationProcessor.count; ++i)
+                if ((affinity & (1U << (i + 1))) && !applicationProcessor.lanes[i].limited) ++count;
+        }
+        cpu->eax = count;
+        break;
+    }
     case GTOS_SYS_PROCESS_INFO: {
         if (cpu->ecx != GTOS_PROCESS_INFO_REQUEST_BYTES) {
             cpu->eax = (uint32_t)GTOS_PROCESS_INFO_ERR_BAD_SIZE; break;

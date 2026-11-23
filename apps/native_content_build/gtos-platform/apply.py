@@ -927,6 +927,7 @@ ADDITIONS = {
     'build/config/gtos/include/process/monotonic_clock_page.h': 'sdk/process/monotonic_clock_page.h',
     'build/config/gtos/include/process/tcp_abi.h': '../../../include/process/tcp_abi.h',
     'build/config/gtos/include/process/identity_abi.h': '../../../include/process/identity_abi.h',
+    'build/config/gtos/include/process/scheduling_abi.h': '../../../include/process/scheduling_abi.h',
     'build/config/gtos/include/process/thread_abi.h': '../../../include/process/thread_abi.h',
     'base/synchronization/waitable_event_gtos.cc': 'base/waitable_event_gtos.cc',
     'base/synchronization/condition_variable_gtos.cc': 'base/condition_variable_gtos.cc',

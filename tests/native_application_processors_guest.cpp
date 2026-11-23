@@ -5,19 +5,36 @@
 #undef NativeProcessSmoke
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <process/identity_abi.h>
+#include <process/scheduling_abi.h>
 
 extern "C" uint8_t ApplicationProbeStart[], ApplicationProbeEnd[];
 static_assert(GTOS_SYS_PROCESS_IDENTITY == 0x4718, "probe syscall");
+static_assert(GTOS_SYS_PROCESS_AVAILABLE_CPUS == 0x4719, "capacity syscall");
 asm(R"(
     .pushsection .rodata
     .global ApplicationProbeStart
     .global ApplicationProbeEnd
 ApplicationProbeStart:
     movl $0x40001000, %esi
+1:
     movl $0x4718, %eax
     int $0x80
     movl %ebx, 12(%esi)
-1:
+    xorl %ebx, %ebx
+    xorl %ecx, %ecx
+    movl $0x4719, %eax
+    int $0x80
+    movl %eax, 16(%esi)
+    movl $1, %ebx
+    movl $0x4719, %eax
+    int $0x80
+    movl %eax, 20(%esi)
+    xorl %ebx, %ebx
+    movl $1, %ecx
+    movl $0x4719, %eax
+    int $0x80
+    movl %eax, 24(%esi)
+2:
     movl $1, %eax
     cpuid
     shrl $24, %ebx
@@ -25,10 +42,7 @@ ApplicationProbeStart:
     btsl %ebx, 4(%esi)
     incl 8(%esi)
     testl $0xfffff, 8(%esi)
-    jnz 1b
-    movl $0x4718, %eax
-    int $0x80
-    movl %ebx, 12(%esi)
+    jnz 2b
     jmp 1b
 ApplicationProbeEnd:
     .popsection
@@ -38,6 +52,7 @@ namespace {
     const uint32_t Code = 0x40000000, Data = 0x40001000, PageBytes = 4096;
     struct ApplicationProbe {
         uint32_t marker, cpus, progress, owner;
+        uint32_t available, invalidAddress, invalidLength;
     };
     alignas(4096) uint32_t applicationImage[3 * PageBytes / sizeof(uint32_t)];
 
@@ -71,6 +86,14 @@ namespace {
         return record;
     }
 
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    bool ReportsCapacity(const ApplicationProbe& record, uint32_t cpus) {
+        return record.available == cpus &&
+               record.invalidAddress == uint32_t(GTOS_ERR_BAD_STATE) &&
+               record.invalidLength == uint32_t(GTOS_ERR_BAD_STATE);
+    }
+#endif
+
     void AwaitApplications(NativeRuntime& runtime, TaskManager& tasks, const uint32_t* ids,
                            const uint32_t* markers, uint32_t count) {
         Require(count == 2 || count == 3, "bounded fixture process count");
@@ -84,8 +107,12 @@ namespace {
                 observed[i] = ReadApplication(runtime, ids[i], markers[i]);
             workerMask = (observed[0].cpus | observed[1].cpus | observed[2].cpus) & ~1U;
             everyOwner = true;
-            for (uint32_t i = 0; i < count; ++i)
+            for (uint32_t i = 0; i < count; ++i) {
                 everyOwner &= observed[i].owner == ids[i] && observed[i].progress;
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+                everyOwner &= ReportsCapacity(observed[i], GTOS_PROCESS_AVAILABLE_CPUS_LIMIT);
+#endif
+            }
             if (everyOwner && (count == 2 ? workerMask != 0
                 : (workerMask & (workerMask - 1)) && (observed[2].cpus & ~1U))) break;
         } while ((int32_t)(tasks.Ticks() - deadline) < 0);
@@ -104,6 +131,9 @@ namespace {
         Require(everyOwner && (count == 2 ? workerMask != 0
             : (workerMask & (workerMask - 1)) && (observed[2].cpus & ~1U)),
             "independent applications execute on available APs");
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+        printf((char*)"APPLICATION AVAILABLE CPUS 00000008\n");
+#endif
     }
 }
 
@@ -138,11 +168,18 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     const uint32_t baseline = frames.getStatistics().freeFrames;
     const uint32_t markers[] = {0x11223344, 0x55667788, 0xa1b2c3d4};
     uint32_t ids[3] = {AdmitApplication(runtime, markers[0]), AdmitApplication(runtime, markers[1]), 0};
-    Require(runtime.EnableApplicationProcessors(pool, 7) == 7, "enable seven application processors");
     asm volatile("outb %0,$0x43" :: "a"((uint8_t)0x36));
     asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR & 255)));
     asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR >> 8)));
     interrupts.Activate();
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    WaitTicks(tasks, 15);
+    for (uint32_t i = 0; i < 2; ++i)
+        Require(ReportsCapacity(ReadApplication(runtime, ids[i], markers[i]), 1),
+                "only BSP is available to native applications before AP admission");
+    printf((char*)"APPLICATION AVAILABLE CPUS 00000001\n");
+#endif
+    Require(runtime.EnableApplicationProcessors(pool, 7) == 7, "enable seven application processors");
     AwaitApplications(runtime, tasks, ids, markers, 2);
     ids[2] = AdmitApplication(runtime, markers[2]);
     AwaitApplications(runtime, tasks, ids, markers, 3);

@@ -7,6 +7,7 @@
 #include <limits>
 #include <common/version.h>
 #include <process/cpu_clock_abi.h>
+#include <process/scheduling_abi.h>
 #include <process/system_memory_abi.h>
 
 #include "base/cpu.h"
@@ -104,7 +105,7 @@ ByteSize SysInfo::AmountOfAvailablePhysicalMemoryImpl() {
 }
 
 int SysInfo::NumberOfProcessors() {
-  return checked_cast<int>(gtos::native::CurrentProcessInfo().scheduler_cpu_count);
+  return checked_cast<int>(gtos::native::AvailableProcessors());
 }
 
 int SysInfo::NumberOfEfficientProcessorsImpl() {
