@@ -1,4 +1,5 @@
 #include <array>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -8,6 +9,9 @@
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/process/process.h"
 #include "base/task/single_thread_task_executor.h"
 #include "base/threading/platform_thread.h"
@@ -30,6 +34,35 @@ void Say(std::string_view text) {
   unsigned operation = 0x4701;
   asm volatile("int $0x80" : "+a"(operation)
                : "b"(text.data()), "c"(text.size()) : "cc", "memory");
+}
+
+bool WriteProfile(const base::FilePath& profile) {
+  const auto preferences = profile.AppendASCII("Default").AppendASCII("Preferences");
+  if (!base::CreateDirectory(preferences.DirName())) {
+    Say("GTOS CHROMIUM PROFILE PROBE DIRECTORY FAILED\n");
+    return false;
+  }
+  constexpr std::string_view original = "{\"gtos_profile_probe\":1}\n";
+  constexpr std::string_view updated = "{\"gtos_profile_probe\":2}\n";
+  const std::array files{profile.AppendASCII("Local State"), preferences};
+  for (const auto& file : files) {
+    std::string readback;
+    if (base::PathExists(file) ||
+        !base::ImportantFileWriter::WriteFileAtomically(file, original) ||
+        !base::ImportantFileWriter::WriteFileAtomically(file, updated) ||
+        !base::ReadFileToString(file, &readback) || readback != updated) {
+      Say("GTOS CHROMIUM PROFILE PROBE REPLACEMENT FAILED\n");
+      return false;
+    }
+  }
+  const auto outside = profile.DirName().AppendASCII(".gtos-profile-outside");
+  if (base::ImportantFileWriter::WriteFileAtomically(outside, updated) ||
+      base::PathExists(outside)) {
+    Say("GTOS CHROMIUM PROFILE PROBE OUTSIDE WRITE FAILED\n");
+    return false;
+  }
+  Say("GTOS CHROMIUM PROFILE PROBE PASS\n");
+  return true;
 }
 
 template <typename Request>
@@ -153,6 +186,7 @@ extern "C" int ChromeMain(int argc, const char** argv) {
       return 12;
     }
     Say("GTOS MOJO LOCAL HOME ARGUMENTS PASS\n");
+    if (!WriteProfile(command.GetSwitchValuePath("user-data-dir"))) return 13;
   }
   mojo::core::Configuration configuration;
   configuration.is_broker_process = !child;
