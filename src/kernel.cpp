@@ -1349,11 +1349,10 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     // Ozone handles remain owned by the browser and its software Viz threads.
     static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
         "GTOS_CONTENT_ARG_06=about:blank\0";
-    // The offline fixture exercises ChromeMain with its local renderer.
-    static const char chromiumBenchmarkLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
-        "GTOS_CONTENT_ARG_06=--single-process\0"
-        "GTOS_CONTENT_ARG_07=--disable-background-networking\0"
-        "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
+    // The local start page uses the same renderer process model as a normal browser launch.
+    static const char chromiumLocalLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
+        "GTOS_CONTENT_ARG_06=--disable-background-networking\0"
+        "GTOS_CONTENT_ARG_07=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
     static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
         "GTOS_CONTENT_ARG_06=--proxy-server=http://10.0.2.100:8080\0"
         "GTOS_CONTENT_ARG_07=about:blank\0";
@@ -1366,10 +1365,10 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         capacity - runtimePages - stackPages, stackPages, runtimePages};
     process::NativeEnvironment environment;
     const char* launchArguments = chromium ? (webProxy ? chromiumProxyLaunch :
-        chromiumLocalHome ? chromiumBenchmarkLaunch : chromiumLaunch)
+        chromiumLocalHome ? chromiumLocalLaunch : chromiumLaunch)
         : webProxy ? proxyLaunch : tcpFixture ? tcpLaunch : httpFixture ? httpLaunch : launch;
     const size_t launchBytes = chromium ? (webProxy ? sizeof(chromiumProxyLaunch) :
-        chromiumLocalHome ? sizeof(chromiumBenchmarkLaunch) : sizeof(chromiumLaunch))
+        chromiumLocalHome ? sizeof(chromiumLocalLaunch) : sizeof(chromiumLaunch))
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (!environment.Assign(launchArguments, launchBytes - 1) ||
@@ -1405,7 +1404,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         LogValue("CONTENT IMAGE FILE FREE BEFORE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT IMAGE FILE FREE AFTER ", frames.getStatistics().freeFrames);
         if (!admitted) return false;
-        if (chromium && !chromiumLocalHome) {
+        if (chromium) {
             chromiumChildProfile = profile;
             if (!nativeRuntime.EnableContentChildLaunch(contentShellId, StartChromiumChild, nullptr)) {
                 nativeRuntime.RequestExit(contentShellId, 0xF003);

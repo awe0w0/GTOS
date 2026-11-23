@@ -144,6 +144,16 @@ extern "C" int ChromeMain(int argc, const char** argv) {
   base::CommandLine::Init(argc, argv);
   const auto& command = *base::CommandLine::ForCurrentProcess();
   const bool child = command.GetSwitchValueASCII("type") == "renderer";
+  if (!child && command.HasSwitch("disable-background-networking")) {
+    const auto urls = command.GetArgs();
+    if (command.HasSwitch("single-process") || urls.size() != 1 ||
+        urls.front() != "file:///content/index.html" ||
+        command.GetSwitchValueASCII("user-data-dir") != "/content/chromium-profile") {
+      Say("GTOS MOJO LOCAL HOME ARGUMENTS REJECT\n");
+      return 12;
+    }
+    Say("GTOS MOJO LOCAL HOME ARGUMENTS PASS\n");
+  }
   mojo::core::Configuration configuration;
   configuration.is_broker_process = !child;
   configuration.force_direct_shared_memory_allocation = true;
