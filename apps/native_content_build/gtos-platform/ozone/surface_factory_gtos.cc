@@ -12,7 +12,6 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
-#include "base/containers/span.h"
 #include "third_party/skia/include/core/SkCanvas.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkSurface.h"
@@ -39,8 +38,8 @@ class GtosCanvas : public SurfaceOzoneCanvas {
     }
     CHECK_LE(viewport.width(), static_cast<int>(GTOS_WINDOW_LARGE_WIDTH));
     CHECK_LE(viewport.height(), static_cast<int>(GTOS_WINDOW_LARGE_HEIGHT));
-    auto info = SkImageInfo::Make(viewport.width(), viewport.height(),
-                                  kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    const auto info = SkImageInfo::MakeN32Premul(viewport.width(),
+                                               viewport.height());
     pixels_.assign(info.computeMinByteSize(), 0);
     surface_ = SkSurfaces::WrapPixels(info, pixels_.data(), info.minRowBytes());
     CHECK(surface_);
@@ -59,27 +58,20 @@ class GtosCanvas : public SurfaceOzoneCanvas {
     bool use_region = frame_published_ && regions_available_ && region != bounds;
     int result = 0;
     if (use_region) {
-      const size_t row_bytes = static_cast<size_t>(region.width()) * 4;
-      const size_t stride = static_cast<size_t>(bounds.width()) * 4;
-      packed_region_.resize(row_bytes * region.height());
-      auto packed = base::span(packed_region_);
-      const auto canvas = base::span(pixels_);
-      for (int row = 0; row < region.height(); ++row) {
-        const size_t offset = (region.y() + row) * stride + region.x() * 4;
-        packed.subspan(row * row_bytes, row_bytes)
-            .copy_from(canvas.subspan(offset, row_bytes));
-      }
+      ReadWindowPixels(region);
       result = gtos::process::PresentLargeNativeWindowRegion(
           handle_, region.x(), region.y(), region.width(), region.height(),
-          packed_region_.data());
+          window_pixels_.data());
       if (result == GTOS_WINDOW_ERR_UNSUPPORTED_VERSION) {
         // Old kernels retain the complete-frame path.
         use_region = regions_available_ = false;
       }
     }
     if (!use_region) {
+      ReadWindowPixels(bounds);
       result = gtos::process::PresentLargeNativeWindowFrame(
-          handle_, pixels_.data(), static_cast<unsigned>(pixels_.size()));
+          handle_, window_pixels_.data(),
+          static_cast<unsigned>(window_pixels_.size()));
     }
     if (result == 0) {
       frame_published_ = true;
@@ -106,9 +98,19 @@ class GtosCanvas : public SurfaceOzoneCanvas {
   }
 
  private:
+  void ReadWindowPixels(const gfx::Rect& region) {
+    // Keep composition in Skia's native format. GTOS accepts packed RGBA8.
+    const auto info = SkImageInfo::Make(region.width(), region.height(),
+                                        kRGBA_8888_SkColorType,
+                                        kPremul_SkAlphaType);
+    window_pixels_.resize(info.computeMinByteSize());
+    CHECK(surface_->readPixels(info, window_pixels_.data(), info.minRowBytes(),
+                               region.x(), region.y()));
+  }
+
   const unsigned handle_;
   std::vector<unsigned char> pixels_;
-  std::vector<unsigned char> packed_region_;
+  std::vector<unsigned char> window_pixels_;
   sk_sp<SkSurface> surface_;
   bool frame_published_ = false;
   bool regions_available_ = true;
