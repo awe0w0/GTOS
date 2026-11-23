@@ -1482,6 +1482,13 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT AP RECALLS ", application.recalls);
         LogValue("CONTENT AP FAILURES ", application.failures);
         LogValue("CONTENT AP EXECUTED CPU MASK ", application.executedCpuMask);
+        for (uint32_t index = 0; index < application.processorCount; ++index) {
+            printf("CONTENT AP SLOT ");
+            printfHex32(index + 1);
+            printf(" APIC ");
+            printfHex32(application.processors[index].apicId);
+            LogValue(" USER ENTRIES ", application.processors[index].entered);
+        }
         LogValue("CONTENT SHELL FREE BASELINE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT SHELL FREE AFTER REAP ", freeAfter);
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);

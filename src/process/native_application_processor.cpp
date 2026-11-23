@@ -39,10 +39,13 @@ uint32_t NativeRuntime::EnableApplicationProcessors(CpuWorkPool& pool, uint32_t 
     ApplicationProcessorState& ap = applicationProcessor;
     CpuWorkerSnapshot worker;
     for (uint32_t i = 0; ap.count < maximum && pool.GetWorker(i, worker); ++i) {
-        if (worker.state == CpuWorkerIdle)
+        if (worker.state == CpuWorkerIdle) {
+            ap.statistics.processors[ap.count].apicId = worker.apicId;
             ap.lanes[ap.count++].apicId = worker.apicId;
+        }
     }
     if (!ap.count) return 0;
+    ap.statistics.processorCount = ap.count;
     ap.pool = &pool;
     ap.recall = &RecallApplicationProcessor;
     scheduler->applicationDispatcher = this;
@@ -89,6 +92,7 @@ bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
         fp.Panic("application processor result");
     if (result.enteredUser) {
         ++ap.statistics.entered;
+        ++ap.statistics.processors[index].entered;
         ap.statistics.executedCpuMask |= 1U << (index + 1);
     }
     *thread.task.cpustate = result.frame;

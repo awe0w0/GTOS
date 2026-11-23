@@ -42,8 +42,13 @@ namespace gtos { namespace process {
         uint32_t created, exited, faulted, reaped, writtenBytes;
     };
     struct NativeApplicationProcessorStatistics {
+        static constexpr uint32_t MaximumProcessors = 7;
+        struct Processor {
+            uint32_t apicId, entered;
+        };
         uint32_t entered, systemCalls, faults, preemptions, recalls, failures;
-        uint32_t executedCpuMask;
+        uint32_t executedCpuMask, processorCount;
+        Processor processors[MaximumProcessors];
     };
     // The BSP owns native kernel services. The runtime, GDT, allocator and
     // template must remain alive after activation (there is no deactivation API).
@@ -54,7 +59,8 @@ namespace gtos { namespace process {
         using ContentBootstrap = int32_t (*)(void*, NativeRuntime&, uint32_t,
             const NativeEnvironment&, NativeContentChild&);
         static const uint32_t MaximumProcesses = GTOS_THREAD_SLOT_LIMIT;
-        static const uint32_t MaximumApplicationProcessors = 7;
+        static const uint32_t MaximumApplicationProcessors =
+            NativeApplicationProcessorStatistics::MaximumProcessors;
         static const uint32_t CodeAddress = 0x40000000U;
         static const uint32_t DataAddress = 0x40002000U;
         static const uint32_t UserStackBottom = 0xBFFFD000U;
