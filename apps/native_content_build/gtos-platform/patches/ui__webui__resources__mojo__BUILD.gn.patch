@@ -1,0 +1,11 @@
+--- a/ui/webui/resources/mojo/BUILD.gn
++++ b/ui/webui/resources/mojo/BUILD.gn
+@@ -106,7 +106,7 @@
+       [ "components/user_education/webui/user_education.mojom-webui.ts" ]
+ }
+ 
+-if (is_mac || is_win || is_linux || is_chromeos || is_android) {
++if (is_mac || is_win || is_linux || is_chromeos || is_android || is_gtos) {
+   mojo_ts_files += [ "mojo/public/mojom/base/version.mojom-webui.ts" ]
+ }
+ 

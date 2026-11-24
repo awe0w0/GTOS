@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.mojom
++++ b/chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.mojom
+@@ -15,7 +15,7 @@
+ 
+ // Used by the WebUI page to bootstrap communication.
+ // Messages sent from WebUI to C++.
+-[EnableIf=is_linux|is_mac|is_win]
++[EnableIf=is_linux|is_mac|is_win|is_gtos]
+ interface PageHandlerFactory {
+   // Creates a PageHandler to enable communication with the C++ backend.
+   // |handler|: A pending receiver that will be bound to the C++ implementation.
+@@ -24,7 +24,7 @@
+ };
+ 
+ // Messages sent from WebUI to C++.
+-[EnableIf=is_linux|is_mac|is_win]
++[EnableIf=is_linux|is_mac|is_win|is_gtos]
+ interface PageHandler {
+   // Fetches the user's current account information and a generated QR code.
+   // This is called once by the frontend to populate the UI when it loads.

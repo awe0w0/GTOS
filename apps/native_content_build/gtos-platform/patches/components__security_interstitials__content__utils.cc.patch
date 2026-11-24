@@ -1,0 +1,12 @@
+--- a/components/security_interstitials/content/utils.cc
++++ b/components/security_interstitials/content/utils.cc
+@@ -93,6 +93,9 @@
+   options.wait = false;
+   base::LaunchProcess(command, options);
+ 
++#elif BUILDFLAG(IS_GTOS)
++  // GTOS does not expose a date-and-time settings launcher.
++  NOTIMPLEMENTED_LOG_ONCE();
+ #elif BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_IOS)
+   // TODO(crbug.com/40191566): Send to the platform settings.
+   // The iOS Blink port also need to send the platform settings.

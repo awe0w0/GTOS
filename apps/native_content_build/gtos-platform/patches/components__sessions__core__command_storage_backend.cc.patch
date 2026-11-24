@@ -1,0 +1,11 @@
+--- a/components/sessions/core/command_storage_backend.cc
++++ b/components/sessions/core/command_storage_backend.cc
+@@ -68,7 +68,7 @@
+ const SessionCommand::id_type kInitialStateMarkerCommandId = 255;
+ 
+ base::FilePath::StringType TimestampToString(const base::Time time) {
+-#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_GTOS)
+   return base::NumberToString(time.ToDeltaSinceWindowsEpoch().InMicroseconds());
+ #elif BUILDFLAG(IS_WIN)
+   return base::NumberToWString(

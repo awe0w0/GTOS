@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/BUILD.gn
+@@ -7,4 +7,7 @@
+ mojom("mojo_bindings") {
+   sources = [ "cross_device_signin_qr_bubble.mojom" ]
+   webui_module_path = "/"
++  if (is_gtos) {
++    enabled_features = [ "is_gtos" ]
++  }
+ }

@@ -30,6 +30,12 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/ssl/ssl_error_controller_client.cc':
+        'ec986321ea6fa060bb1549c9b42fbcd74db4509c6f87bc617bf1daf55f857dfc',
+    'chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/BUILD.gn':
+        'f82468a11d466a790be2aa4e0eb4307692d0210d2113f0bfdf46c92d3f211768',
+    'chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.mojom':
+        'c1ff53ffc342c920181473548ad189735dad001aa4a660c49e06664cd995ce91',
     'components/enterprise/client_certificates/core/private_key_factory.cc':
         'fe52c67f2ddb7678d7570614c6aaf0fdda84b4c6d277e683e983c422128ebfdc',
     'components/safe_browsing/core/browser/db/v4_rice.cc':
@@ -40,6 +46,12 @@ BROWSER_PORTABILITY_INPUTS = {
         'cd73e8441822f5f285eb95e6a78df91d9574b0bdf4f97da5a54219eb24a83264',
     'components/safe_browsing/core/browser/db/v4_store_unittest.cc':
         'c730e759b6098e5342e852044f0d7cb885e3f897bc3f25818a1000f74e08cb7f',
+    'components/security_interstitials/content/utils.cc':
+        'f29ba1fd1508a7257b87a7e7c42746cb11506c367b534e64f1c238935369c7af',
+    'components/sessions/core/command_storage_backend.cc':
+        '8c3ebfb986a762c3652f15ffc6c69d788aa9402eeed442dc0b3c17fa16b46381',
+    'ui/webui/resources/mojo/BUILD.gn':
+        '460ffd56883076062ff6fb694b5fce3ede3ecf1a87900cd66afadee57289023f',
 }
 
 INPUTS = {
