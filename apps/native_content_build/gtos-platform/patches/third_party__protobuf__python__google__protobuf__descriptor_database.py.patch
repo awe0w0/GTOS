@@ -1,0 +1,14 @@
+--- a/third_party/protobuf/python/google/protobuf/descriptor_database.py
++++ b/third_party/protobuf/python/google/protobuf/descriptor_database.py
+@@ -4,8 +4,11 @@
+ # Use of this source code is governed by a BSD-style
+ # license that can be found in the LICENSE file or at
+ # https://developers.google.com/open-source/licenses/bsd
+ """Provides a container for DescriptorProtos."""
++
++# Postpone evaluation of built-in generic types on the Python 3.8 build host.
++from __future__ import annotations
+ 
+ __author__ = 'matthewtoia@google.com (Matt Toia)'
+ 
+ from typing import Dict, Iterator, Optional
