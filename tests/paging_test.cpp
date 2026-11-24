@@ -71,6 +71,8 @@ namespace {
         CHECK(highFrames.allocateHigh(last) && last == cap - 4096);
         CHECK(!highFrames.allocateHigh(refused) && !refused);
         CHECK(!highFrames.reserveRegion(first, 4096) && highFrames.isHighAllocated(first));
+        CHECK(!highFrames.isHighAllocated(first + 1));
+        CHECK(!highFrames.isHighAllocated(first + (1ULL << 44)));
         CHECK(!highFrames.freeHigh(first + 1) && !highFrames.freeHigh(first - 4096));
 
         const uint32_t retained = highFrames.getStatistics().allocatedFrames;

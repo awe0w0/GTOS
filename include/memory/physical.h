@@ -73,6 +73,10 @@ namespace gtos { namespace memory {
             return ready && !(address & (PageSize - 1)) && frame < frameCount
                 && (allocated[frame >> 5] & (1u << (frame & 31)));
         }
+        bool isHighAllocatedIndexLocked(uint32_t frame) const {
+            return ready && frame < highFrameCount
+                && (highAllocated[frame >> 5] & (1u << (frame & 31)));
+        }
         PhysicalMemoryManager(const PhysicalMemoryManager&);
         PhysicalMemoryManager& operator=(const PhysicalMemoryManager&);
     public:

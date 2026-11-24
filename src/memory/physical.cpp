@@ -428,9 +428,9 @@ bool PhysicalMemoryManager::freeHigh(uint64_t address) {
 }
 bool PhysicalMemoryManager::isHighAllocated(uint64_t address) const {
     InterruptGuard guard;
-    if (!ready || address < Limit || (address & (PageSize - 1))) return false;
+    if (address < Limit || (address & (PageSize - 1))) return false;
     const uint64_t frame = (address - Limit) >> 12;
-    return frame < highFrameCount && bit(highAllocated, (uint32_t)frame);
+    return frame <= 0xFFFFFFFFu && isHighAllocatedIndexLocked((uint32_t)frame);
 }
 HighMemoryStatistics PhysicalMemoryManager::getHighStatistics() const {
     InterruptGuard guard;

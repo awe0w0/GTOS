@@ -222,7 +222,7 @@ bool ProcessAddressSpace::AllocateDataFrame(uint32_t& number) {
 }
 inline bool ProcessAddressSpace::ValidDataFrame(uint32_t number) const {
     if (HighFrame(number))
-        return kernel->highWindow && frames->isHighAllocated(FrameAddress(number));
+        return kernel->highWindow && frames->isHighAllocatedIndexLocked(number - (uint32_t)(AddressLimit >> 12));
     const uint32_t address = number << 12;
     return frames->isAllocatedLocked(address) && !IsMetadataFrame(address) && KernelPageAlias(address, true);
 }
