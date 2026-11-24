@@ -1,0 +1,134 @@
+--- a/components/safe_browsing/core/browser/db/v4_store.cc
++++ b/components/safe_browsing/core/browser/db/v4_store.cc
+@@ -564,20 +564,20 @@ ApplyUpdateResult V4Store::AddUnlumpedHashes(
+ // static
+ bool V4Store::GetNextSmallestUnmergedPrefix(
+     const HashPrefixMapView& hash_prefix_map,
+-    const IteratorMap& iterator_map,
++    const OffsetMap& offset_map,
+     HashPrefixStr* smallest_hash_prefix) {
+   HashPrefixStr current_hash_prefix;
+   bool has_unmerged = false;
+ 
+-  for (const auto& iterator_pair : iterator_map) {
+-    PrefixSize prefix_size = iterator_pair.first;
+-    HashPrefixesView::const_iterator start = iterator_pair.second;
+-
++  for (const auto& [prefix_size, offset] : offset_map) {
+     HashPrefixesView hash_prefixes = hash_prefix_map.at(prefix_size);
+-    PrefixSize distance = std::distance(start, hash_prefixes.end());
+-    CHECK_EQ(0u, distance % prefix_size);
+-    if (prefix_size <= distance) {
+-      current_hash_prefix = HashPrefixStr(start, start + prefix_size);
++    CHECK_NE(prefix_size, 0u);
++    CHECK_LE(offset, hash_prefixes.size());
++    size_t remaining = hash_prefixes.size() - offset;
++    CHECK_EQ(0u, remaining % prefix_size);
++    if (prefix_size <= remaining) {
++      current_hash_prefix =
++          HashPrefixStr(hash_prefixes.substr(offset, prefix_size));
+       if (!has_unmerged || *smallest_hash_prefix > current_hash_prefix) {
+         has_unmerged = true;
+         smallest_hash_prefix->swap(current_hash_prefix);
+@@ -588,10 +588,10 @@ bool V4Store::GetNextSmallestUnmergedPrefix(
+ }
+ 
+ // static
+-void V4Store::InitializeIteratorMap(const HashPrefixMapView& hash_prefix_map,
+-                                    IteratorMap* iterator_map) {
++void V4Store::InitializeOffsetMap(const HashPrefixMapView& hash_prefix_map,
++                                  OffsetMap* offset_map) {
+   for (const auto& map_pair : hash_prefix_map) {
+-    (*iterator_map)[map_pair.first] = map_pair.second.begin();
++    (*offset_map)[map_pair.first] = 0;
+   }
+ }
+ 
+@@ -649,17 +649,17 @@ ApplyUpdateResult V4Store::MergeUpdate(
+                            expected_checksum);
+   }
+ 
+-  IteratorMap old_iterator_map;
++  OffsetMap old_offset_map;
+   HashPrefixStr next_smallest_prefix_old;
+-  InitializeIteratorMap(old_prefixes_map, &old_iterator_map);
++  InitializeOffsetMap(old_prefixes_map, &old_offset_map);
+   bool old_has_unmerged = GetNextSmallestUnmergedPrefix(
+-      old_prefixes_map, old_iterator_map, &next_smallest_prefix_old);
++      old_prefixes_map, old_offset_map, &next_smallest_prefix_old);
+ 
+-  IteratorMap additions_iterator_map;
++  OffsetMap additions_offset_map;
+   HashPrefixStr next_smallest_prefix_additions;
+-  InitializeIteratorMap(additions_map, &additions_iterator_map);
++  InitializeOffsetMap(additions_map, &additions_offset_map);
+   bool additions_has_unmerged = GetNextSmallestUnmergedPrefix(
+-      additions_map, additions_iterator_map, &next_smallest_prefix_additions);
++      additions_map, additions_offset_map, &next_smallest_prefix_additions);
+ 
+   // Classical merge sort.
+   // The two constructs to merge are maps: old_prefixes_map, additions_map.
+@@ -696,7 +696,7 @@ ApplyUpdateResult V4Store::MergeUpdate(
+ 
+       // Update the iterator map, which means that we have merged one hash
+       // prefix of size |next_smallest_prefix_size| from the old store.
+-      old_iterator_map[next_smallest_prefix_size] += next_smallest_prefix_size;
++      old_offset_map[next_smallest_prefix_size] += next_smallest_prefix_size;
+ 
+       if (!raw_removals || *removals_iter == raw_removals->end() ||
+           **removals_iter != total_picked_from_old) {
+@@ -716,7 +716,7 @@ ApplyUpdateResult V4Store::MergeUpdate(
+ 
+       // Find the next smallest unmerged element in the old store's map.
+       old_has_unmerged = GetNextSmallestUnmergedPrefix(
+-          old_prefixes_map, old_iterator_map, &next_smallest_prefix_old);
++          old_prefixes_map, old_offset_map, &next_smallest_prefix_old);
+     } else {
+       next_smallest_prefix_size = next_smallest_prefix_additions.size();
+ 
+@@ -730,12 +730,12 @@ ApplyUpdateResult V4Store::MergeUpdate(
+ 
+       // Update the iterator map, which means that we have merged one hash
+       // prefix of size |next_smallest_prefix_size| from the update.
+-      additions_iterator_map[next_smallest_prefix_size] +=
++      additions_offset_map[next_smallest_prefix_size] +=
+           next_smallest_prefix_size;
+ 
+       // Find the next smallest unmerged element in the additions map.
+       additions_has_unmerged =
+-          GetNextSmallestUnmergedPrefix(additions_map, additions_iterator_map,
++          GetNextSmallestUnmergedPrefix(additions_map, additions_offset_map,
+                                         &next_smallest_prefix_additions);
+     }
+   }
+@@ -1165,11 +1165,11 @@ bool V4Store::VerifyChecksum() {
+     return result;
+   }
+ 
+-  IteratorMap iterator_map;
++  OffsetMap offset_map;
+   HashPrefixStr next_smallest_prefix;
+-  InitializeIteratorMap(map_view, &iterator_map);
+-  CHECK_EQ(map_view.size(), iterator_map.size());
+-  bool has_unmerged = GetNextSmallestUnmergedPrefix(map_view, iterator_map,
++  InitializeOffsetMap(map_view, &offset_map);
++  CHECK_EQ(map_view.size(), offset_map.size());
++  bool has_unmerged = GetNextSmallestUnmergedPrefix(map_view, offset_map,
+                                                     &next_smallest_prefix);
+ 
+   crypto::hash::Hasher checksum_ctx(crypto::hash::HashKind::kSha256);
+@@ -1178,12 +1178,12 @@ bool V4Store::VerifyChecksum() {
+ 
+     // Update the iterator map, which means that we have read one hash
+     // prefix of size |next_smallest_prefix_size| from hash_prefix_map_.
+-    iterator_map[next_smallest_prefix_size] += next_smallest_prefix_size;
++    offset_map[next_smallest_prefix_size] += next_smallest_prefix_size;
+ 
+     checksum_ctx.Update(next_smallest_prefix);
+ 
+     // Find the next smallest unmerged element in the map.
+-    has_unmerged = GetNextSmallestUnmergedPrefix(map_view, iterator_map,
++    has_unmerged = GetNextSmallestUnmergedPrefix(map_view, offset_map,
+                                                  &next_smallest_prefix);
+   }
+ 

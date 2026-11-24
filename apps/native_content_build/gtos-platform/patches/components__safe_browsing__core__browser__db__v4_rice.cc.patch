@@ -1,0 +1,46 @@
+--- a/components/safe_browsing/core/browser/db/v4_rice.cc
++++ b/components/safe_browsing/core/browser/db/v4_rice.cc
+@@ -8,15 +8,10 @@
+ #include "base/check_op.h"
+ #include "base/numerics/safe_math.h"
+ #include "base/strings/stringprintf.h"
++#include "base/sys_byteorder.h"
+ #include "build/build_config.h"
+ #include "components/safe_browsing/core/browser/db/v4_rice.h"
+ 
+-#if BUILDFLAG(IS_WIN)
+-#include <winsock2.h>
+-#elif BUILDFLAG(IS_POSIX)
+-#include <arpa/inet.h>
+-#endif
+-
+ using ::google::protobuf::RepeatedField;
+ 
+ #if !defined(ARCH_CPU_LITTLE_ENDIAN) || (ARCH_CPU_LITTLE_ENDIAN != 1)
+@@ -111,7 +106,7 @@ V4DecodeResult V4RiceDecoder::DecodePrefixes(const int64_t first_value,
+   out->reserve((num_entries + 1));
+ 
+   base::CheckedNumeric<uint32_t> last_value(first_value);
+-  out->push_back(htonl(last_value.ValueOrDie()));
++  out->push_back(base::HostToNet32(last_value.ValueOrDie()));
+ 
+   if (num_entries > 0) {
+     V4RiceDecoder decoder(rice_parameter, num_entries, encoded_data);
+@@ -129,7 +124,7 @@ V4DecodeResult V4RiceDecoder::DecodePrefixes(const int64_t first_value,
+ 
+       // This flipping is done so that the decoded uint32_t is interpreted
+       // correctly as a string of 4 bytes.
+-      out->push_back(htonl(last_value.ValueOrDie()));
++      out->push_back(base::HostToNet32(last_value.ValueOrDie()));
+     }
+   }
+ 
+@@ -140,7 +135,7 @@ V4DecodeResult V4RiceDecoder::DecodePrefixes(const int64_t first_value,
+   // This flipping is done so that when the vector is interpreted as a string,
+   // the bytes are in the correct order.
+   for (size_t i = 0; i < out->size(); i++) {
+-    (*out)[i] = ntohl((*out)[i]);
++    (*out)[i] = base::NetToHost32((*out)[i]);
+   }
+ 
+   return DECODE_SUCCESS;

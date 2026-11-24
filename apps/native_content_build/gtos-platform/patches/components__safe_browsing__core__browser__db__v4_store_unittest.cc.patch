@@ -1,0 +1,34 @@
+--- a/components/safe_browsing/core/browser/db/v4_store_unittest.cc
++++ b/components/safe_browsing/core/browser/db/v4_store_unittest.cc
+@@ -1097,12 +1097,12 @@ TEST_F(V4StoreTest, TestAddUnlumpedHashes) {
+ 
+ TEST_F(V4StoreTest, TestGetNextSmallestUnmergedPrefixWithEmptyPrefixMap) {
+   std::unordered_map<PrefixSize, HashPrefixes> prefix_map;
+-  IteratorMap iterator_map;
+-  V4Store::InitializeIteratorMap(PrefixMapToView(prefix_map), &iterator_map);
++  OffsetMap offset_map;
++  V4Store::InitializeOffsetMap(PrefixMapToView(prefix_map), &offset_map);
+ 
+   HashPrefixStr prefix;
+   EXPECT_FALSE(V4Store::GetNextSmallestUnmergedPrefix(
+-      PrefixMapToView(prefix_map), iterator_map, &prefix));
++      PrefixMapToView(prefix_map), offset_map, &prefix));
+ }
+ 
+ TEST_F(V4StoreTest, TestGetNextSmallestUnmergedPrefix) {
+@@ -1111,12 +1111,12 @@ TEST_F(V4StoreTest, TestGetNextSmallestUnmergedPrefix) {
+             V4Store::AddUnlumpedHashes(5, "-----0000054321abcde", &prefix_map));
+   EXPECT_EQ(APPLY_UPDATE_SUCCESS,
+             V4Store::AddUnlumpedHashes(4, "*****0000054321abcde", &prefix_map));
+-  IteratorMap iterator_map;
+-  V4Store::InitializeIteratorMap(PrefixMapToView(prefix_map), &iterator_map);
++  OffsetMap offset_map;
++  V4Store::InitializeOffsetMap(PrefixMapToView(prefix_map), &offset_map);
+ 
+   HashPrefixStr prefix;
+   EXPECT_TRUE(V4Store::GetNextSmallestUnmergedPrefix(
+-      PrefixMapToView(prefix_map), iterator_map, &prefix));
++      PrefixMapToView(prefix_map), offset_map, &prefix));
+   EXPECT_EQ("****", prefix);
+ }
+ 

@@ -32,6 +32,14 @@ BROWSER_CRASHPAD_INPUTS = {
 BROWSER_PORTABILITY_INPUTS = {
     'components/enterprise/client_certificates/core/private_key_factory.cc':
         'fe52c67f2ddb7678d7570614c6aaf0fdda84b4c6d277e683e983c422128ebfdc',
+    'components/safe_browsing/core/browser/db/v4_rice.cc':
+        '22df38fc0634881a0fb0fefe8fd0ae0ef5b53f552ef9fabf41e929c607cad706',
+    'components/safe_browsing/core/browser/db/v4_store.h':
+        '26a32e1d00b2ecec00f9f4477dc3990f3f0e0788f55ea414092ee62f18ba4f2e',
+    'components/safe_browsing/core/browser/db/v4_store.cc':
+        'cd73e8441822f5f285eb95e6a78df91d9574b0bdf4f97da5a54219eb24a83264',
+    'components/safe_browsing/core/browser/db/v4_store_unittest.cc':
+        'c730e759b6098e5342e852044f0d7cb885e3f897bc3f25818a1000f74e08cb7f',
 }
 
 INPUTS = {
