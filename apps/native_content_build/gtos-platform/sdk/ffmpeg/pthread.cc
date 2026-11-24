@@ -5,6 +5,7 @@
 #include "pthread.h"
 
 #include <errno.h>
+#include <process/identity_abi.h>
 
 #include "tools/gtos_native_sdk/native-thread.h"
 #include "tools/gtos_native_sdk/native-services.h"
@@ -62,7 +63,7 @@ int pthread_join(pthread_t thread, void** result) {
 }
 
 pthread_t pthread_self() {
-  return gtos::native::CurrentProcessInfo().thread_id;
+  return gtos::native::CurrentThreadIdentity();
 }
 
 int pthread_equal(pthread_t left, pthread_t right) {

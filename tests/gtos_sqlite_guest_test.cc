@@ -10,7 +10,9 @@
 
 #include <storage/content_volume_layout.h>
 
+#include "build/config/gtos/runtime/ffmpeg/pthread.h"
 #include "third_party/sqlite/sqlite3.h"
+#include "tools/gtos_native_sdk/native-services.h"
 
 namespace {
 
@@ -45,6 +47,8 @@ bool Text(sqlite3* db, const char* sql, std::string_view expected) {
 }  // namespace
 
 int TestSqliteVfs() {
+    const auto owner = gtos::native::CurrentProcessInfo().thread_id;
+    if (!owner || !pthread_equal(pthread_self(), owner)) return 63;
     if (sqlite3_initialize() != SQLITE_OK || sqlite3_threadsafe() == 0) return 47;
     auto* vfs = sqlite3_vfs_find(nullptr);
     if (!vfs || std::string_view(vfs->zName) != "gtos" || vfs->iVersion != 3) return 48;
@@ -76,12 +80,17 @@ int TestSqliteVfs() {
     sqlite3_mutex_enter(mutex);
     sqlite3_mutex_leave(mutex);
     int contention = SQLITE_ERROR;
+    bool contender_identity = false;
     std::thread contender([&] {
+        const auto worker = gtos::native::CurrentProcessInfo().thread_id;
+        contender_identity = worker && pthread_equal(pthread_self(), worker) &&
+                             !pthread_equal(pthread_self(), owner);
         contention = sqlite3_mutex_try(mutex);
         if (contention == SQLITE_OK) sqlite3_mutex_leave(mutex);
     });
     contender.join();
     sqlite3_mutex_leave(mutex);
+    if (!contender_identity || !pthread_equal(pthread_self(), owner)) return 64;
     if (contention != SQLITE_BUSY) return 62;
     if (!Execute(db.get(), "PRAGMA synchronous=FULL; CREATE TABLE sample(n INTEGER);"
                             "INSERT INTO sample VALUES(11),(31);") ||
