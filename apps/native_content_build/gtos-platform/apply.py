@@ -14,6 +14,13 @@ spec = importlib.util.spec_from_file_location('candidate', HERE.parent / 'port-c
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
+BROWSER_SDK_INPUTS = {
+    'chrome/BUILD.gn':
+        '8002f62f3203cf068c16c242441e61aa1b1ca8b81af2a7132c5d0acbe3c84aa8',
+    'chrome/app/chrome_main.cc':
+        '9bca15fa0892300b0696f4fab3d4d6559bd62abaab746be00512a674fc2a1d43',
+}
+
 BROWSER_CRASHPAD_INPUTS = {
     'chrome/browser/enterprise/connectors/reporting/BUILD.gn':
         '73af2924d02ef4d63aaeb32c7533673acda438e242a276bfedb8dd8a7ba30a06',

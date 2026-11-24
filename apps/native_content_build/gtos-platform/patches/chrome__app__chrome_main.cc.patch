@@ -1,0 +1,20 @@
+--- a/chrome/app/chrome_main.cc
++++ b/chrome/app/chrome_main.cc
+@@ -86,7 +86,7 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
+                                  int64_t preread_begin_ticks,
+                                  int64_t preread_end_ticks);
+ }
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ extern "C" {
+ // This function must be marked with NO_STACK_PROTECTOR or it may crash on
+ // return, see the --change-stack-guard-on-fork command line flag.
+@@ -104,7 +104,7 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
+                                  int64_t exe_entry_point_ticks,
+                                  int64_t preread_begin_ticks,
+                                  int64_t preread_end_ticks) {
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ int ChromeMain(int argc, const char** argv) {
+ #else
+ #error Unknown platform.
