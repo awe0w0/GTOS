@@ -135,6 +135,11 @@ namespace gtos { namespace process {
             char arguments[GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES];
             ChildRecord children[MaximumProcesses];
         } contentLaunch;
+        struct ContentFileImage {
+            const void* identity;
+            uint32_t owner, bytes;
+            Elf32LoadPlan plan;
+        } contentFileImage;
         uint32_t stoppedContentChildren;
         uint32_t clockPageFrame, clockPageUsers;
         struct ApplicationProcessorLane {
@@ -172,7 +177,8 @@ namespace gtos { namespace process {
         bool ExecutableEntry(const Slot&, uint32_t entry) const;
         bool LoadedDataRange(const Slot&, uint32_t address, uint32_t bytes) const;
         bool SafeKernelContext() const;
-        bool LiveContentRoot(uint32_t id) const;
+        Slot* FindLiveContentRoot(uint32_t id);
+        uint32_t ReapStoppedProcesses(bool children);
         int32_t LaunchContentCall(Slot&, const CPUState&);
         int32_t ContentChildCall(Slot&, const CPUState&);
         ChildRecord* FindContentChild(uint32_t id);
@@ -188,7 +194,10 @@ namespace gtos { namespace process {
         bool LoadElf(const Elf32LoadPlan&, const uint8_t* memoryImage, uint32_t& id,
                      uint32_t stackPages, uint32_t runtimePages, const NativeEnvironment*,
                      ElfLaunchKind, Elf32ReadAt read = 0, void* source = 0,
-                     bool (*close)(void*) = 0);
+                     bool (*close)(void*) = 0, memory::ProcessAddressSpace* imageSource = 0);
+        bool LoadContentElfFile(Elf32ReadAt, bool (*close)(void*), void* source, uint32_t bytes,
+                                uint32_t& id, const NativeElfLaunchProfile&, const NativeEnvironment&,
+                                const void* immutableImage, Slot* parent);
         NativeRuntime(const NativeRuntime&);
         NativeRuntime& operator=(const NativeRuntime&);
     public:
@@ -232,15 +241,18 @@ namespace gtos { namespace process {
         bool CreateContentElf(const uint8_t* image, uint32_t bytes, uint32_t& id,
                               const NativeElfLaunchProfile& profile, const NativeEnvironment& environment);
         // Kernel-selected stable file. Close is called once even on failure and
-        // must succeed before a loaded process becomes runnable.
+        // must succeed before a loaded process becomes runnable. A non-null
+        // identity names one image whose contents stay immutable for the whole
+        // launch session. This opt-in is only available to the kernel.
         bool CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*), void* source,
                                   uint32_t bytes, uint32_t& id, const NativeElfLaunchProfile&,
-                                  const NativeEnvironment&);
+                                  const NativeEnvironment&, const void* immutableImage = 0);
         // The same stable file contract, plus a private connected stream to a
         // live Content parent. The child receives its handle in its environment.
+        // The parent's immutable image identity allows read-only frame reuse.
         bool CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
             bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild&,
-            const NativeElfLaunchProfile&, const NativeEnvironment&);
+            const NativeElfLaunchProfile&, const NativeEnvironment&, const void* immutableImage = 0);
         bool EnableContentChildLaunch(uint32_t parent, ContentBootstrap, void* context);
         void ServiceContentChildLaunch();
         // Boot/desktop context only, never from a trap or on a victim stack.

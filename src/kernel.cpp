@@ -1279,17 +1279,19 @@ struct ContentBootFile {
 };
 
 process::NativeElfLaunchProfile chromiumChildProfile;
+constexpr char ChromiumExecutable[] = GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf";
 
 int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t parent,
     const process::NativeEnvironment& environment, process::NativeContentChild& child) {
     if (!contentVolume) return GTOS_CONTENT_LAUNCH_ERR_UNAVAILABLE;
     const int32_t handle = contentVolume->Open(ContentBootFile::Owner,
-        GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf", storage::FileStore::Read);
+        ChromiumExecutable, storage::FileStore::Read);
     if (handle <= 0) return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
     ContentBootFile source{*contentVolume, static_cast<uint32_t>(handle), 0};
     const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
     if (!runtime.CreateConnectedContentElfFile(parent, ContentBootFile::Read, ContentBootFile::Close,
-            &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, chromiumChildProfile, environment))
+            &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, chromiumChildProfile,
+            environment, ChromiumExecutable))
         return GTOS_CONTENT_LAUNCH_ERR_EXEC;
     LogValue("CHROMIUM CHILD ADMITTED ", child.id);
     return 0;
@@ -1387,7 +1389,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     if (fileImage) {
         if (!contentVolume) return false;
         const uint32_t handles = contentVolume->OpenCount();
-        const char* executable = chromium ? GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf"
+        const char* executable = chromium ? ChromiumExecutable
                                           : GTOS_CONTENT_ASSET_DIRECTORY "/content_shell.elf";
         const int32_t handle = contentVolume->Open(ContentBootFile::Owner, executable, storage::FileStore::Read);
         if (handle <= 0) {
@@ -1396,9 +1398,11 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         }
         ContentBootFile source{*contentVolume, (uint32_t)handle, 0};
         const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
+        // Native file writes on the Chromium mount are restricted to its
+        // profile directory. The root and children open the same executable.
         const bool admitted = nativeRuntime.CreateContentElfFile(ContentBootFile::Read,
             ContentBootFile::Close, &source, bytes > 0 ? (uint32_t)bytes : 0,
-            contentShellId, profile, environment);
+            contentShellId, profile, environment, chromium ? ChromiumExecutable : nullptr);
         LogValue("CONTENT IMAGE FILE OPEN BEFORE ", handles);
         LogValue("CONTENT IMAGE FILE OPEN AFTER ", contentVolume->OpenCount());
         LogValue("CONTENT IMAGE FILE FREE BEFORE ", contentShellFreeBeforeLaunch);

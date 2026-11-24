@@ -90,7 +90,8 @@ NativeRuntime* NativeRuntime::active = 0;
 NativeRuntime::NativeRuntime() : slots(defaultSlots), slotCount(MaximumProcesses),
     paging(0), frames(0), scheduler(0), gdt(0),
     stacksPrepared(false), enabled(false), threadsEnabled(false), nextId(1), files(0), loopback(0),
-    tcp(0), events(0), eventWaiters{}, sharedMemory(0), contentLaunch{}, stoppedContentChildren(0),
+    tcp(0), events(0), eventWaiters{}, sharedMemory(0), contentLaunch{}, contentFileImage{},
+    stoppedContentChildren(0),
     clockPageFrame(0), clockPageUsers(0), applicationProcessor{} {
     Zero(&statistics, sizeof(statistics));
     for (uint32_t i = 0; i < MaximumProcesses; ++i) {
@@ -221,13 +222,13 @@ bool NativeRuntime::SafeKernelContext() const {
     return BootstrapProcessor() && enabled && scheduler && !scheduler->CurrentTask()
         && Cr3() == paging->getStatistics().directoryAddress;
 }
-bool NativeRuntime::LiveContentRoot(uint32_t id) const {
+NativeRuntime::Slot* NativeRuntime::FindLiveContentRoot(uint32_t id) {
     for (uint32_t i = 0; id && i < slotCount; ++i) {
-        const Slot& slot = slots[i];
+        Slot& slot = slots[i];
         if (slot.occupied && slot.process == &slot && slot.content &&
-            slot.status.id == id && slot.status.live) return true;
+            slot.status.id == id && slot.status.live) return &slot;
     }
-    return false;
+    return 0;
 }
 NativeRuntime::Slot* NativeRuntime::FreeSlot(uint32_t& index) {
     for (index = 0; index < slotCount; ++index)
@@ -361,11 +362,31 @@ namespace {
             return !finish || finish(file.source);
         }
     };
+    bool SameImageLayout(const Elf32LoadPlan& first, const Elf32LoadPlan& second) {
+        if (first.entry != second.entry || first.pageCount != second.pageCount ||
+            first.segmentCount != second.segmentCount) return false;
+        for (uint32_t i = 0; i < first.segmentCount; ++i) {
+            const Elf32LoadSegment& a = first.segments[i];
+            const Elf32LoadSegment& b = second.segments[i];
+            if (a.flags != b.flags || a.virtualAddress != b.virtualAddress ||
+                a.fileOffset != b.fileOffset || a.fileSize != b.fileSize ||
+                a.memorySize != b.memorySize) return false;
+        }
+        return true;
+    }
 }
 bool NativeRuntime::CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*), void* source,
                                          uint32_t bytes, uint32_t& id,
                                          const NativeElfLaunchProfile& profile,
-                                         const NativeEnvironment& environment) {
+                                         const NativeEnvironment& environment,
+                                         const void* immutableImage) {
+    return LoadContentElfFile(read, close, source, bytes, id, profile, environment, immutableImage, 0);
+}
+bool NativeRuntime::LoadContentElfFile(Elf32ReadAt read, bool (*close)(void*), void* source,
+                                      uint32_t bytes, uint32_t& id,
+                                      const NativeElfLaunchProfile& profile,
+                                      const NativeEnvironment& environment,
+                                      const void* immutableImage, Slot* parent) {
     InterruptGuard guard;
     ContentElfReader reader(read, close, source);
     const uint32_t maximumCapacity = ProcessAddressSpace::MaximumContentFileCapacityPages;
@@ -376,21 +397,34 @@ bool NativeRuntime::CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*),
         profile.imagePageLimit > maximumCapacity - profile.runtimePages ||
         profile.stackPages > maximumCapacity - profile.runtimePages - profile.imagePageLimit)
         return false;
+    if (!parent && immutableImage && contentFileImage.owner) return false;
     Elf32LoadPlan plan;
     Elf32Error validation;
     if (!ValidateContentElf32File(ContentElfReader::Read, &reader, bytes, plan, validation,
                                   profile.imagePageLimit)) return false;
-    return LoadElf(plan, 0, id, profile.stackPages, profile.runtimePages, &environment,
-                   ContentElf, ContentElfReader::Read, &reader, ContentElfReader::Close);
+    ProcessAddressSpace* imageSource = 0;
+    if (parent && immutableImage && immutableImage == contentFileImage.identity &&
+        parent->status.id == contentFileImage.owner) {
+        if (bytes != contentFileImage.bytes || !SameImageLayout(plan, contentFileImage.plan))
+            return false;
+        imageSource = &parent->space;
+    }
+    if (!LoadElf(plan, 0, id, profile.stackPages, profile.runtimePages, &environment,
+                 ContentElf, ContentElfReader::Read, &reader, ContentElfReader::Close, imageSource))
+        return false;
+    if (!parent && immutableImage) contentFileImage = {immutableImage, id, bytes, plan};
+    return true;
 }
 bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
     bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild& result,
-    const NativeElfLaunchProfile& profile, const NativeEnvironment& environment) {
+    const NativeElfLaunchProfile& profile, const NativeEnvironment& environment,
+    const void* immutableImage) {
     InterruptGuard guard;
     ContentElfReader reader(read, close, source);
     result = {};
-    if (!loopback || !read || !close || !SafeKernelContext() || !nextId || !LiveContentRoot(parent))
-        return false;
+    if (!loopback || !read || !close || !SafeKernelContext() || !nextId) return false;
+    Slot* parentSlot = FindLiveContentRoot(parent);
+    if (!parentSlot) return false;
 
     char entry[] = GTOS_CONTENT_CHANNEL_ENV "=00000000";
     const GtosEnvironmentReadResult& input = environment.Snapshot();
@@ -407,8 +441,8 @@ bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt r
     for (unsigned i = 0; i < sizeof(entry); ++i) data[input.data_bytes + i] = entry[i];
     NativeEnvironment launch;
     if (launch.Assign(data, input.data_bytes + sizeof(entry)) &&
-        CreateContentElfFile(ContentElfReader::Read, ContentElfReader::Close, &reader,
-                             bytes, result.id, profile, launch)) {
+        LoadContentElfFile(ContentElfReader::Read, ContentElfReader::Close, &reader,
+                           bytes, result.id, profile, launch, immutableImage, parentSlot)) {
         result.channel = pair.first;
         for (uint32_t i = 0; i < slotCount; ++i) {
             Slot& slot = slots[i];
@@ -478,7 +512,7 @@ namespace {
 bool NativeRuntime::EnableContentChildLaunch(uint32_t parent, ContentBootstrap bootstrap, void* context) {
     InterruptGuard guard;
     if (!bootstrap || contentLaunch.bootstrap || !loopback || !SafeKernelContext() ||
-        !LiveContentRoot(parent)) return false;
+        !FindLiveContentRoot(parent)) return false;
     contentLaunch.owner = parent;
     contentLaunch.bootstrap = bootstrap;
     contentLaunch.context = context;
@@ -531,7 +565,7 @@ void NativeRuntime::ServiceContentChildLaunch() {
     InterruptGuard guard;
     if (!contentLaunch.bootstrap || !contentLaunch.ticket || contentLaunch.complete ||
         !SafeKernelContext()) return;
-    if (!LiveContentRoot(contentLaunch.owner)) { contentLaunch.ticket = 0; return; }
+    if (!FindLiveContentRoot(contentLaunch.owner)) { contentLaunch.ticket = 0; return; }
     ChildRecord* record = nullptr;
     for (auto& entry : contentLaunch.children) {
         if (!entry.id) { record = &entry; break; }
@@ -617,7 +651,8 @@ bool NativeRuntime::CreateElfWithBudget(const uint8_t* image, uint32_t bytes, ui
 bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uint32_t& id,
                             uint32_t stackPages, uint32_t runtimePages,
                             const NativeEnvironment* environment, ElfLaunchKind kind,
-                            Elf32ReadAt read, void* source, bool (*close)(void*)) {
+                            Elf32ReadAt read, void* source, bool (*close)(void*),
+                            ProcessAddressSpace* imageSource) {
     const bool content = kind == ContentElf;
     const uint32_t capacity = runtimePages ? plan.pageCount + stackPages + runtimePages
                                           : ProcessAddressSpace::MaximumPages;
@@ -646,14 +681,18 @@ bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uin
         return false;
     }
     Slot& slot = *target;
+    uint32_t firstPage = 0;
     for (uint32_t i = 0; i < plan.segmentCount; ++i) {
         const Elf32LoadSegment& segment = plan.segments[i];
-        if (read) {
-            if (!slot.space.MapFileImageSegment(segment, read, source)) goto rollback;
-            continue;
-        }
         const uint32_t begin = segment.virtualAddress & ~4095U;
         const uint32_t end = (segment.virtualAddress + segment.memorySize + 4095) & ~4095U;
+        if (read) {
+            if (imageSource && !(segment.flags & Elf32Write)) {
+                if (!slot.space.BorrowFileImageSegment(*imageSource, firstPage, segment)) goto rollback;
+            } else if (!slot.space.MapFileImageSegment(segment, read, source)) goto rollback;
+            firstPage += (end - begin) / 4096;
+            continue;
+        }
         if (!slot.space.MapNewRange(begin, end - begin, true)) goto rollback;
         if (segment.fileSize &&
             !slot.space.CopyToUser(segment.virtualAddress, image + segment.fileOffset, segment.fileSize))
@@ -1618,7 +1657,7 @@ uint32_t NativeRuntime::Reap(bool childrenOnly) {
     InterruptGuard guard;
     if ((childrenOnly && !stoppedContentChildren) || !SafeKernelContext()) return 0;
     if (!childrenOnly) {
-        if (contentLaunch.owner && !LiveContentRoot(contentLaunch.owner)) {
+        if (contentLaunch.owner && !FindLiveContentRoot(contentLaunch.owner)) {
             contentLaunch.ticket = 0;
             for (auto& child : contentLaunch.children) {
                 child.references = 0;
@@ -1628,17 +1667,24 @@ uint32_t NativeRuntime::Reap(bool childrenOnly) {
         for (uint32_t i = 0; i < slotCount; ++i) {
             Slot& child = slots[i];
             if (child.occupied && child.process == &child && child.contentParent && child.status.live &&
-                !LiveContentRoot(child.contentParent)) {
+                !FindLiveContentRoot(child.contentParent)) {
                 ++statistics.exited;
                 StopGroup(child, 0xF004);
             }
         }
     }
+    // Shared executable frames stay with their owner until children's address
+    // spaces are destroyed. Recall failures defer the owner as well.
+    uint32_t reaped = stoppedContentChildren ? ReapStoppedProcesses(true) : 0;
+    if (!childrenOnly) reaped += ReapStoppedProcesses(false);
+    return reaped;
+}
+uint32_t NativeRuntime::ReapStoppedProcesses(bool children) {
     uint32_t reaped = 0;
     for (uint32_t i = 0; i < slotCount; ++i) {
         Slot& process = slots[i];
         if (!process.occupied || process.process != &process || process.status.live ||
-            (childrenOnly && !process.contentParent)) continue;
+            children != (process.contentParent != 0) || process.space.imageBorrowers) continue;
         if (!QuiesceApplicationProcessor(process)) continue;
         bool removed = true;
         for (uint32_t j = 0; j < slotCount; ++j) {
@@ -1658,6 +1704,7 @@ uint32_t NativeRuntime::Reap(bool childrenOnly) {
         if (tcp) tcp->ReclaimOwner(process.status.id);
         if (events) events->ReclaimOwner(process.status.id);
         if (!process.space.Destroy()) continue;
+        if (process.status.id == contentFileImage.owner) contentFileImage = {};
         if (process.clockPageBase) {
             process.clockPageBase = 0;
             if (!--clockPageUsers) {

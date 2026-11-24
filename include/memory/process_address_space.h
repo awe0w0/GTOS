@@ -57,9 +57,14 @@ namespace gtos { namespace memory {
         // any task. On read failure the caller destroys the unfinished space.
         bool MapFileImageSegment(const process::Elf32LoadSegment& segment,
                                  process::Elf32ReadAt read, void* source);
+        bool BorrowFileImageSegment(ProcessAddressSpace& image, uint32_t firstPage,
+                                    const process::Elf32LoadSegment& segment);
         bool PrepareContentFile(KernelPaging&, PhysicalMemoryManager&,
                                 uint32_t capacityPages, uint32_t dynamicEnd);
-        struct Page { uint32_t address, frameNumber, region; bool writable, present; };
+        struct Page {
+            uint32_t address, frameNumber, region;
+            bool writable, present, borrowedImage;
+        };
         static_assert(sizeof(Page) == 16, "ownership record wire-independent size");
         struct Region { uint32_t base, bytes, handle, sharedFrames; };
         struct PendingPage { uint32_t address, frameNumber; };
@@ -67,6 +72,8 @@ namespace gtos { namespace memory {
         static const uint32_t MaximumContentCommitPages = 16 * 1024;
         KernelPaging* kernel;
         PhysicalMemoryManager* frames;
+        ProcessAddressSpace* imageSource;
+        uint32_t imageBorrowers;
         uint32_t directory, kernelDirectory, pageCount, remoteExecutions;
         uint32_t directories[4]; // Owned PAE directories addressed by the root.
         uint32_t tables[1024]; // Owned tables indexed within the user arena.

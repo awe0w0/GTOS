@@ -92,6 +92,82 @@ namespace {
         loopback.ReclaimOwner(400);
     }
 
+    void CheckBorrowedImage(NativeRuntime& runtime, TaskManager& tasks, PhysicalMemoryManager& frames,
+                            NativeEvents& events, uint32_t owner, ModuleSource module) {
+        const uint32_t baseline = frames.getStatistics().freeFrames;
+        NativeEnvironment environment;
+        const void* identity = module.data;
+        Elf32LoadPlan plan = {};
+        Elf32Error error;
+        Require(ValidateContentElf32File(ModuleSource::Read, &module, module.bytes, plan, error,
+                    connectedProfile.imagePageLimit), "shared file image plan");
+        uint32_t sharedPages = 0;
+        for (uint32_t i = 0; i < plan.segmentCount; ++i) {
+            const Elf32LoadSegment& segment = plan.segments[i];
+            if (!(segment.flags & Elf32Write))
+                sharedPages += ((segment.virtualAddress & 4095) + segment.memorySize + 4095) / 4096;
+        }
+        uint32_t parent;
+        {
+            InterruptGuard guard;
+            const int32_t event = events.CreateForOwner(owner, 0, GTOS_EVENT_RIGHT_WAIT);
+            Require(event > 0 && PairEnvironment(environment, event, event + 1),
+                "share test root can wait in CPL3 with its own event");
+            Require(sharedPages && runtime.CreateContentElfFile(ModuleSource::Read, ModuleSource::Close,
+                    &module, module.bytes, parent, connectedProfile, environment, identity) &&
+                module.closes == 1 && owner == parent, "shared image root admission");
+        }
+        WaitReady(runtime, tasks, parent);
+
+        InterruptGuard guard;
+        const uint32_t liveFrames = frames.getStatistics().freeFrames;
+        const auto start = [&](ModuleSource& source, NativeContentChild& child, const void* imageIdentity) {
+            source.reads = source.closes = 0;
+            return runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
+                &source, source.bytes, child, connectedProfile, environment, imageIdentity);
+        };
+        NativeContentChild control = {};
+        ModuleSource copied = module;
+        Require(start(copied, control, nullptr) && copied.closes == 1, "ordinary file child admission");
+        const uint32_t copiedCost = liveFrames - frames.getStatistics().freeFrames;
+        Require(runtime.RequestExit(control.id, 12) && runtime.Reap(true) == 1 &&
+            frames.getStatistics().freeFrames == liveFrames, "ordinary file child reclaimed");
+
+        ModuleSource closeFailure = module;
+        closeFailure.refuseClose = true;
+        NativeContentChild refused = {};
+        Require(!start(closeFailure, refused, identity) && closeFailure.closes == 1 &&
+            closeFailure.reads < copied.reads && !refused.id && !refused.channel &&
+            frames.getStatistics().freeFrames == liveFrames && runtime.OccupiedSlots() == 1,
+            "shared file close failure releases borrowed mappings");
+
+        ModuleSource firstFile = module, secondFile = module;
+        NativeContentChild first = {}, second = {};
+        Require(start(firstFile, first, identity) && firstFile.closes == 1 &&
+            firstFile.reads == closeFailure.reads && copiedCost > sharedPages &&
+            liveFrames - frames.getStatistics().freeFrames == copiedCost - sharedPages,
+            "child borrows exactly the read-only image pages");
+        Require(start(secondFile, second, identity) && secondFile.closes == 1 &&
+            secondFile.reads == firstFile.reads &&
+            liveFrames - frames.getStatistics().freeFrames == 2 * (copiedCost - sharedPages),
+            "two children independently retain the immutable image");
+        gtos_perfetto_probe::Record data = {};
+        Require(runtime.ReadMemory(first.id, gtos_perfetto_probe::RecordAddress, &data, sizeof(data)) &&
+            data.version == 1 && data.mode == 8 && data.stage == 0 &&
+            runtime.ReadMemory(parent, gtos_perfetto_probe::RecordAddress, &data, sizeof(data)) &&
+            data.stage == 1, "writable child data is loaded from the file and stays private");
+        Require(runtime.RequestExit(first.id, 13) && runtime.Reap(true) == 1 &&
+            liveFrames - frames.getStatistics().freeFrames == copiedCost - sharedPages,
+            "child-only reap retains the remaining image mappings");
+        NativeStatus status = {};
+        Require(runtime.RequestExit(parent, 14) && runtime.Status(second.id, status) && status.live &&
+            runtime.Reap() == 2 && runtime.Status(second.id, status) && status.reaped &&
+            status.exitCode == 0xF004 && frames.getStatistics().freeFrames == baseline &&
+            !events.Statistics().handles && !events.Statistics().objects,
+            "parent exit reaps the live child before returning the borrowed frames");
+        printf("CONTENT FILE IMAGE SHARING PASS private_data=1 close_rollback=1 parent_exit=1\n");
+    }
+
     NativeStatus CheckConnectedExit(NativeRuntime& runtime, TaskManager& tasks, uint32_t id,
         unsigned mode, unsigned checks = 4, uint32_t exitCode = 0) {
         const NativeStatus status = WaitStopped(runtime, tasks, id);
@@ -365,6 +441,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
         "event waiters and intermediate slots fully reclaimed");
     printf((char*)"CONTENT EVENT WAITERS PASS slots=0,32 signal=2 close=2 reaped=33\n");
 
+    CheckBorrowedImage(runtime, tasks, frames, events, upperWaiter + 1, moduleSource(8));
     CheckPairCapacity(loopback);
     printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=61 reaped=3 events=0\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");

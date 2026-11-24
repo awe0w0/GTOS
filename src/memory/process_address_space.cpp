@@ -106,7 +106,8 @@ namespace {
         return FrameAddress(number) | Present | User | (writable ? Writable : 0);
     }
 }
-ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), directory(0),
+ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), imageSource(0),
+    imageBorrowers(0), directory(0),
     kernelDirectory(0), pageCount(0), remoteExecutions(0), pages(inlinePages), pageLimit(MaximumPages),
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
@@ -115,8 +116,7 @@ ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), directory(0),
     for (uint32_t& frame : directories) frame = 0;
     for (uint32_t& frame : tables) frame = 0;
     for (uint32_t i = 0; i < MaximumPages; ++i) {
-        pages[i].address = pages[i].frameNumber = pages[i].region = 0;
-        pages[i].writable = pages[i].present = false;
+        pages[i] = {};
         inlinePendingPages[i] = {};
     }
     for (uint32_t i = 0; i < MaximumRegions; ++i)
@@ -596,6 +596,8 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = records[i];
+        if (page.borrowedImage && (!imageSource || page.region || page.writable))
+            return Fail(ProcessMemoryBadMapping);
         uint32_t slot;
         if (directFrameSlots) {
             const bool high = HighFrame(page.frameNumber);
@@ -698,9 +700,7 @@ bool ProcessAddressSpace::MapOwnedPage(uint32_t address, bool writable) {
     contentLayout = LayoutUnchecked;
     kernel->writeEntry(table, kernel->leafIndex(address), PageEntry(frame >> 12, writable));
     if (newTable) SetTable(di, table);
-    Page& page = pages[pageCount++];
-    page.address = address; page.frameNumber = frame >> 12; page.region = 0;
-    page.writable = writable; page.present = true;
+    pages[pageCount++] = {address, frame >> 12, 0, writable, true, false};
     error = ProcessMemoryOk;
     return true;
 }
@@ -760,8 +760,11 @@ bool ProcessAddressSpace::ProtectRange(uint32_t address, uint32_t bytes, bool wr
         return Fail(ProcessMemoryBadRange);
     if (bytes / 4096 > pageLimit) return Fail(ProcessMemoryNotMapped);
     const uint32_t end = address + bytes;
-    for (uint32_t page = address; page < end; page += 4096)
-        if (IndexedLayoutPage(page) < 0) return Fail(ProcessMemoryNotMapped);
+    for (uint32_t page = address; page < end; page += 4096) {
+        const int index = IndexedLayoutPage(page);
+        if (index < 0) return Fail(ProcessMemoryNotMapped);
+        if (writable && pages[index].borrowedImage) return Fail(ProcessMemoryPermission);
+    }
     contentLayout = LayoutUnchecked;
     for (uint32_t page = address; page < end; page += 4096) {
         Page& owned = pages[IndexedLayoutPage(page)];
@@ -786,13 +789,13 @@ void ProcessAddressSpace::RemovePage(uint32_t index) {
     contentLayout = LayoutUnchecked;
     const uint32_t address = pages[index].address;
     const uint32_t di = kernel->directoryIndex(address), number = pages[index].frameNumber;
+    const bool borrowed = pages[index].borrowedImage;
     WriteLeaf(address, 0);
     pages[index] = pages[--pageCount];
-    pages[pageCount].address = pages[pageCount].frameNumber = pages[pageCount].region = 0;
-    pages[pageCount].writable = pages[pageCount].present = false;
+    pages[pageCount] = {};
     // Ownership and all mappings were validated before any mutation. With BSP
     // interrupts masked the allocator cannot change between validation and free.
-    FreeDataFrame(number);
+    if (!borrowed) FreeDataFrame(number);
     bool occupied = false;
     for (uint32_t i = 0; i < pageCount; ++i)
         if (kernel->directoryIndex(pages[i].address) == di) occupied = true;
@@ -936,7 +939,7 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     }
     for (uint32_t offset = 0; offset < bytes; offset += 4096) {
         const uint32_t address = base + offset, frame = firstFrame + offset;
-        pages[pageCount++] = {address, frame >> 12, handle, writable, true};
+        pages[pageCount++] = {address, frame >> 12, handle, writable, true, false};
         WriteLeaf(address, PageEntry(frame >> 12, writable));
         InvalidatePage(address);
     }
@@ -1024,10 +1027,8 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
             SetTable(pending.index, pending.frame);
         }
         for (uint32_t i = 0; i < pendingPageCount; ++i) {
-            Page& page = pages[pageCount++];
-            page.address = pendingPages[i].address; page.frameNumber = pendingPages[i].frameNumber;
-            page.region = handle; page.present = true;
-            page.writable = protection == ProcessMemoryReadWrite;
+            pages[pageCount++] = {pendingPages[i].address, pendingPages[i].frameNumber, handle,
+                                  protection == ProcessMemoryReadWrite, true, false};
             pendingPages[i].address = pendingPages[i].frameNumber = 0;
         }
         for (uint32_t i = 0; i < pendingTableCount; ++i)
@@ -1093,8 +1094,7 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
         const uint32_t di = kernel->directoryIndex(address), table = OwnTable(di);
         WriteLeaf(address, 0);
         pages[index] = pages[--pageCount];
-        pages[pageCount].address = pages[pageCount].frameNumber = pages[pageCount].region = 0;
-        pages[pageCount].writable = pages[pageCount].present = false;
+        pages[pageCount] = {};
         const bool empty = --owned[di - firstTable] == 0;
         if (empty) SetTable(di, 0);
         // Flush both leaf and paging-structure caches before either data or
@@ -1299,6 +1299,57 @@ bool ProcessAddressSpace::MapFileImageSegment(const process::Elf32LoadSegment& s
     }
     return true;
 }
+bool ProcessAddressSpace::BorrowFileImageSegment(ProcessAddressSpace& image, uint32_t firstPage,
+                                                 const process::Elf32LoadSegment& segment) {
+    InterruptGuard guard;
+    if (!Mutable()) return false;
+    if (&image == this || !image.sealed || image.kernel != kernel || image.frames != frames ||
+        image.imageSource || (imageSource && imageSource != &image))
+        return Fail(ProcessMemoryBadState);
+    const uint32_t address = segment.virtualAddress;
+    if (address < UserBase || address >= UserLimit || !segment.memorySize ||
+        segment.memorySize > UserLimit - address || (segment.flags & process::Elf32Write))
+        return Fail(ProcessMemoryBadRange);
+    const uint32_t begin = address & AddressMask;
+    const uint32_t end = (address + segment.memorySize + 4095) & AddressMask;
+    const uint32_t count = (end - begin) / 4096;
+    if (count > pageLimit - pageCount || firstPage > image.pageCount ||
+        count > image.pageCount - firstPage)
+        return Fail(ProcessMemoryLimit);
+    for (uint32_t page = begin; page < end; page += 4096) {
+        if (IndexedLayoutPage(page) >= 0) return Fail(ProcessMemoryConflict);
+    }
+    if (!image.CheckCopyLayout()) return Fail(image.GetLastError());
+    for (uint32_t i = 0; i < count; ++i) {
+        const Page& page = image.pages[firstPage + i];
+        if (page.address != begin + i * 4096 || page.region || page.writable ||
+            !page.present || page.borrowedImage || !image.ValidDataFrame(page.frameNumber) ||
+            (image.Leaf(page.address) & ~(Accessed | Dirty)) != PageEntry(page.frameNumber, false))
+            return Fail(ProcessMemoryBadMapping);
+    }
+
+    // The source only loses its frames after every borrowing space is gone.
+    // Nothing can execute here until Admit. Destroy handles partial allocation.
+    if (!imageSource) {
+        if (image.imageBorrowers == 0xFFFFFFFFU) return Fail(ProcessMemoryLimit);
+        imageSource = &image;
+        ++image.imageBorrowers;
+    }
+    contentLayout = LayoutUnchecked;
+    for (uint32_t i = 0; i < count; ++i) {
+        const Page& page = image.pages[firstPage + i];
+        const uint32_t di = kernel->directoryIndex(page.address);
+        if (!OwnTable(di)) {
+            uint32_t table;
+            if (!AllocateFrame(table)) return false;
+            SetTable(di, table);
+        }
+        pages[pageCount++] = {page.address, page.frameNumber, 0, false, true, true};
+        WriteLeaf(page.address, PageEntry(page.frameNumber, false));
+    }
+    error = ProcessMemoryOk;
+    return true;
+}
 bool ProcessAddressSpace::CopyFromUser(void* destination, uint32_t source, uint32_t length) const {
     InterruptGuard guard;
     return CheckCopyLayout() && CopyFromUserWithCheckedLayout(destination, source, length);
@@ -1353,14 +1404,14 @@ bool ProcessAddressSpace::Destroy() {
     InterruptGuard guard;
     if (!prepared) return Fail(ProcessMemoryBadState);
     if (!Context(false)) return false;
-    if (remoteExecutions) return Fail(ProcessMemoryActive);
+    if (remoteExecutions || imageBorrowers) return Fail(ProcessMemoryActive);
     if (!Layout(true)) return false;
     // A sealed process is reclaimable ONLY after the runtime has removed all
     // references and switched CR3. This module cannot inspect scheduler queues.
     contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pageCount;) {
         const uint32_t first = pages[i].frameNumber;
-        const bool shared = SharesFrame(pages[i]);
+        const bool shared = pages[i].borrowedImage || SharesFrame(pages[i]);
         if (shared || HighFrame(first)) {
             if (!shared) FreeDataFrame(first);
             pages[i++] = {};
@@ -1371,7 +1422,8 @@ bool ProcessAddressSpace::Destroy() {
         // Scrub an adjacent low-memory run before returning any of it.
         uint32_t end = i + 1;
         while (end < pageCount && pages[end].frameNumber == first + (end - i)
-               && !HighFrame(pages[end].frameNumber) && !SharesFrame(pages[end]))
+               && !HighFrame(pages[end].frameNumber) && !pages[end].borrowedImage
+               && !SharesFrame(pages[end]))
             ++end;
         const uint32_t address = first << 12;
         ClearPages(address, end - i);
@@ -1391,6 +1443,10 @@ bool ProcessAddressSpace::Destroy() {
     }
     directory = kernelDirectory = pageCount = layoutSlots = 0; dynamicLimit = DynamicLimit;
     kernel = 0; frames = 0; prepared = sealed = false;
+    if (imageSource) {
+        --imageSource->imageBorrowers;
+        imageSource = 0;
+    }
     error = ProcessMemoryOk;
     return true;
 }
