@@ -553,18 +553,23 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         // File images and dynamic PAE allocations usually occupy separate
         // runs below and above 4 GiB. Keep those runs in physical order if
         // both fit the existing reverse index, including any holes.
-        uint32_t first[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, last[2] = {};
+        uint32_t firstLow = 0xFFFFFFFFu, lastLow = 0;
+        uint32_t firstHigh = 0xFFFFFFFFu, lastHigh = 0;
         for (uint32_t i = 0; i < pageCount; ++i) {
             const uint32_t frame = pages[i].frameNumber;
-            const bool high = HighFrame(frame);
-            if (frame < first[high]) first[high] = frame;
-            if (frame > last[high]) last[high] = frame;
+            if (HighFrame(frame)) {
+                if (frame < firstHigh) firstHigh = frame;
+                if (frame > lastHigh) lastHigh = frame;
+            } else {
+                if (frame < firstLow) firstLow = frame;
+                if (frame > lastLow) lastLow = frame;
+            }
         }
-        const uint32_t lowCount = first[0] <= last[0] ? last[0] - first[0] + 1 : 0;
-        const uint32_t highCount = first[1] <= last[1] ? last[1] - first[1] + 1 : 0;
+        const uint32_t lowCount = firstLow <= lastLow ? lastLow - firstLow + 1 : 0;
+        const uint32_t highCount = firstHigh <= lastHigh ? lastHigh - firstHigh + 1 : 0;
         if (lowCount <= slots && highCount <= slots - lowCount) {
-            frameIndexRanges[0] = {first[0], lowCount};
-            frameIndexRanges[1] = {first[1], highCount};
+            frameIndexRanges[0] = {firstLow, lowCount};
+            frameIndexRanges[1] = {firstHigh, highCount};
         }
     }
     const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
