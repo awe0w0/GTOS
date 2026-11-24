@@ -1,0 +1,12 @@
+--- a/chrome/browser/resources/certificate_manager/certificate_manager.html.ts
++++ b/chrome/browser/resources/certificate_manager/certificate_manager.html.ts
+@@ -5,7 +5,9 @@
+ import {html} from '//resources/lit/v3_0/lit.rollup.js';
+ 
+ import type {CertificateManagerElement} from './certificate_manager.js';
++// <if expr="is_win or is_macosx or is_linux or is_chromeos">
+ import {CertificateSource} from './certificate_manager.mojom-webui.js';
++// </if>
+ import {Page} from './navigation.js';
+ 
+ export function getHtml(this: CertificateManagerElement) {

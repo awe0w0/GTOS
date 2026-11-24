@@ -1,0 +1,12 @@
+--- a/chrome/browser/resources/certificate_manager/certificate_manager.ts
++++ b/chrome/browser/resources/certificate_manager/certificate_manager.ts
+@@ -40,7 +40,9 @@
+ import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+ 
+ import type {CertificateConfirmationDialogElement} from './certificate_confirmation_dialog.js';
++// <if expr="is_win or is_macosx or is_linux or is_chromeos">
+ import type {CertificateListElement} from './certificate_list.js';
++// </if>
+ import {getCss} from './certificate_manager.css.js';
+ import {getHtml} from './certificate_manager.html.js';
+ import type {ActionResult, SummaryCertInfo} from './certificate_manager.mojom-webui.js';

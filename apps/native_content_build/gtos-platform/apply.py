@@ -37,6 +37,10 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/resources/certificate_manager/certificate_manager.html.ts':
+        '329916414b6940d0b1c6da902096a6bd8775e1283770ef17748e828a7f8ad065',
+    'chrome/browser/resources/certificate_manager/certificate_manager.ts':
+        '46ce31cf5856990d9d772c628c337b5415eab5a8492a3c3b3ac572ae2d9c8bf0',
     'chrome/browser/ssl/ssl_error_controller_client.cc':
         'ec986321ea6fa060bb1549c9b42fbcd74db4509c6f87bc617bf1daf55f857dfc',
     'chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/BUILD.gn':
