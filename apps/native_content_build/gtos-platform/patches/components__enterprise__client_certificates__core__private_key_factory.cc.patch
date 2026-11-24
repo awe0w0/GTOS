@@ -1,26 +1,29 @@
 --- a/components/enterprise/client_certificates/core/private_key_factory.cc
 +++ b/components/enterprise/client_certificates/core/private_key_factory.cc
-@@ -4,7 +4,9 @@
- 
- #include "components/enterprise/client_certificates/core/private_key_factory.h"
- 
-+#include <algorithm>
- #include <array>
-+#include <iterator>
- #include <optional>
- 
- #include "base/functional/callback.h"
-@@ -121,9 +123,10 @@
+@@ -121,18 +121,19 @@
      PrivateKeyCallback callback,
      scoped_refptr<PrivateKey> private_key) {
    if (!private_key && source != PrivateKeySource::kSoftwareKey) {
 -    for (auto fallback_source =
 -             ++std::find(std::begin(kKeySourcesOrderedBySecurity),
 -                         std::end(kKeySourcesOrderedBySecurity), source);
-+    const auto source_iterator =
-+        std::find(std::begin(kKeySourcesOrderedBySecurity),
-+                  std::end(kKeySourcesOrderedBySecurity), source);
-+    for (auto fallback_source = std::next(source_iterator);
-          fallback_source != std::end(kKeySourcesOrderedBySecurity);
-          fallback_source++) {
-       auto it = sub_factories_.find(*fallback_source);
+-         fallback_source != std::end(kKeySourcesOrderedBySecurity);
+-         fallback_source++) {
+-      auto it = sub_factories_.find(*fallback_source);
++    bool try_fallback = false;
++    for (PrivateKeySource fallback_source : kKeySourcesOrderedBySecurity) {
++      if (!try_fallback) {
++        try_fallback = fallback_source == source;
++        continue;
++      }
++      auto it = sub_factories_.find(fallback_source);
+       if (it != sub_factories_.end()) {
+         // If a more secure key failed to be created, fallback to creating a
+         // less secure key.
+         it->second->CreatePrivateKey(base::BindOnce(
+             &PrivateKeyFactoryImpl::OnPrivateKeyCreated,
+-            weak_factory_.GetWeakPtr(), *fallback_source, std::move(callback)));
++            weak_factory_.GetWeakPtr(), fallback_source, std::move(callback)));
+         return;
+       }
+     }
