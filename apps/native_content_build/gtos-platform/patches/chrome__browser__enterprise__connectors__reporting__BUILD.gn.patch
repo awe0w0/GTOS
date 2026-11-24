@@ -1,0 +1,80 @@
+--- a/chrome/browser/enterprise/connectors/reporting/BUILD.gn
++++ b/chrome/browser/enterprise/connectors/reporting/BUILD.gn
+@@ -12,13 +12,15 @@
+   if (enterprise_cloud_content_analysis || is_android ||
+       safe_browsing_mode == 1) {
+     sources += [
+       "browser_crash_event_router.h",
+-      "crash_reporting_context.h",
+       "realtime_reporting_client.h",
+       "realtime_reporting_client_factory.h",
+       "reporting_event_router_factory.h",
+     ]
++    if (!is_gtos) {
++      sources += [ "crash_reporting_context.h" ]
++    }
+   }
+ 
+   if (enterprise_cloud_content_analysis && enable_extensions_core) {
+     sources += [
+@@ -42,10 +44,13 @@
+     "//components/device_signals/core/browser",
+     "//components/enterprise",
+     "//components/policy/core/common",
+     "//components/safe_browsing/core/common/proto:csd_proto",
+-    "//third_party/crashpad/crashpad/client",
+   ]
++
++  if (!is_gtos) {
++    deps += [ "//third_party/crashpad/crashpad/client" ]
++  }
+ 
+   if (enterprise_cloud_content_analysis && enable_extensions_core) {
+     public_deps += [
+       "//extensions/browser",
+@@ -60,13 +65,15 @@
+   if (enterprise_cloud_content_analysis || is_android ||
+       safe_browsing_mode == 1) {
+     sources += [
+       "browser_crash_event_router.cc",
+-      "crash_reporting_context.cc",
+       "realtime_reporting_client.cc",
+       "realtime_reporting_client_factory.cc",
+       "reporting_event_router_factory.cc",
+     ]
++    if (!is_gtos) {
++      sources += [ "crash_reporting_context.cc" ]
++    }
+   }
+ 
+   if (enterprise_cloud_content_analysis && enable_extensions_core) {
+     sources += [
+@@ -121,12 +128,14 @@
+ source_set("unit_tests") {
+   testonly = true
+ 
+   sources = [
+-    "crash_reporting_context_unittest.cc",
+     "realtime_reporting_client_unittest.cc",
+     "reporting_event_router_unittest.cc",
+   ]
++  if (!is_gtos) {
++    sources += [ "crash_reporting_context_unittest.cc" ]
++  }
+ 
+   if (enterprise_cloud_content_analysis && enable_extensions_core) {
+     sources += [
+       "extension_install_event_router_unittest.cc",
+@@ -156,9 +165,11 @@
+ if (!is_android) {
+   source_set("browser_tests") {
+     testonly = true
+ 
+-    sources = [ "crash_reporting_context_browsertest.cc" ]
++    if (!is_gtos) {
++      sources = [ "crash_reporting_context_browsertest.cc" ]
++    }
+ 
+     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+ 
+     deps = [

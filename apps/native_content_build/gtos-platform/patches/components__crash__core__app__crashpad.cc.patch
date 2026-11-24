@@ -1,0 +1,48 @@
+--- a/components/crash/core/app/crashpad.cc
++++ b/components/crash/core/app/crashpad.cc
+@@ -2,8 +2,38 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+ #include "components/crash/core/app/crashpad.h"
++
++#if BUILDFLAG(IS_GTOS)
++
++namespace crash_reporter {
++
++// GTOS has no Crashpad handler or report database. The browser can query
++// this state without starting a handler or enabling report uploads.
++bool InitializeCrashpad(bool initial_client, const std::string& process_type) {
++  return false;
++}
++
++void SetUploadConsent(bool consent) {}
++
++void DumpWithoutCrashing() {}
++
++void GetReports(std::vector<Report>* reports) {
++  reports->clear();
++}
++
++void RequestSingleCrashUpload(const std::string& local_id) {}
++
++std::optional<base::FilePath> GetCrashpadDatabasePath() {
++  return std::nullopt;
++}
++
++void ClearReportsBetween(const base::Time& begin, const base::Time& end) {}
++
++}  // namespace crash_reporter
++
++#else
+ 
+ #include <stddef.h>
+ #include <string.h>
+ 
+@@ -480,4 +510,6 @@
+ 
+ }  // namespace internal
+ 
+ }  // namespace crash_reporter
++
++#endif  // BUILDFLAG(IS_GTOS)

@@ -14,6 +14,21 @@ spec = importlib.util.spec_from_file_location('candidate', HERE.parent / 'port-c
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
+BROWSER_CRASHPAD_INPUTS = {
+    'chrome/browser/enterprise/connectors/reporting/BUILD.gn':
+        '73af2924d02ef4d63aaeb32c7533673acda438e242a276bfedb8dd8a7ba30a06',
+    'chrome/browser/enterprise/connectors/reporting/browser_crash_event_router.cc':
+        'ecdc93645312af914bd8e98a40e7975ab60119cada13b3fdfd50b4cacaa67ae1',
+    'chrome/browser/ui/webui/crashes/crashes_ui.cc':
+        '2defa857a9097b9c8b2e58d64c82e35f6632dec7cc07c19d4e21cbc09484e228',
+    'components/crash/core/app/BUILD.gn':
+        'cb122c141b28587f88075e6f932462094735909afa7d0862158ddd918a47dca6',
+    'components/crash/core/app/client_upload_info.cc':
+        'be7cd5f760c1a3068dedfe05b2d8c1528738a51217004d6faec6d2501f555693',
+    'components/crash/core/app/crashpad.cc':
+        '38da9994807da86ac383176601dc8af074cb1c2c7f15afbed8165d257b491170',
+}
+
 INPUTS = {
     'cc/trees/layer_tree_host_impl.cc': 'ce4d5a1a1f1cd2a046cb595c84a4168e316198bc5dfa79439b27bff04d9d58d0',
     'chrome/app/resources/BUILD.gn': '6bd6ac5c252133784b4a6f207b766dae1ca058024c6a201f4cc95cc8affbe359',

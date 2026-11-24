@@ -1,0 +1,24 @@
+--- a/components/crash/core/app/client_upload_info.cc
++++ b/components/crash/core/app/client_upload_info.cc
+@@ -17,8 +17,10 @@
+ #if BUILDFLAG(IS_WIN)
+   // On Windows, the CrashReporterClient lives in chrome_elf.dll and needs to
+   // be accessed via a thunk.
+   return GetUploadConsent_ExportThunk();
++#elif BUILDFLAG(IS_GTOS)
++  return false;
+ #else
+   return GetCrashReporterClient()->GetCollectStatsConsent();
+ #endif
+ }
+@@ -27,8 +29,10 @@
+ #if BUILDFLAG(IS_WIN)
+   // On Windows, the CrashReporterClient lives in chrome_elf.dll and needs to
+   // be accessed via a thunk.
+   GetProductInfo_ExportThunk(product_info);
++#elif BUILDFLAG(IS_GTOS)
++  *product_info = {};
+ #else
+   GetCrashReporterClient()->GetProductInfo(product_info);
+ #endif
+ }

@@ -1,0 +1,37 @@
+--- a/components/crash/core/app/BUILD.gn
++++ b/components/crash/core/app/BUILD.gn
+@@ -25,9 +25,9 @@
+     "//build:branding_buildflags",
+   ]
+ }
+ 
+-if (!is_ios) {
++if (!is_ios && !is_gtos) {
+   source_set("shared_memory_data_source") {
+     sources = [
+       "shared_memory_user_stream_data_source.cc",
+       "shared_memory_user_stream_data_source.h",
+@@ -113,13 +113,18 @@
+     "//build:chromeos_buildflags",
+     "//components/crash/core/common:crash_key",
+     "//components/crash/core/common:shared_memory_user_stream",
+     "//content/public/common:content_descriptors",
+-    "//third_party/crashpad/crashpad/client",
+-    "//third_party/crashpad/crashpad/handler:common",
+-    "//third_party/crashpad/crashpad/minidump",
+-    "//third_party/crashpad/crashpad/util",
+-  ]
++  ]
++
++  if (!is_gtos) {
++    deps += [
++      "//third_party/crashpad/crashpad/client",
++      "//third_party/crashpad/crashpad/handler:common",
++      "//third_party/crashpad/crashpad/minidump",
++      "//third_party/crashpad/crashpad/util",
++    ]
++  }
+ 
+   if (is_linux || is_chromeos) {
+     sources += [ "crashpad_linux.cc" ]
+     data_deps = [ ":chrome_crashpad_handler" ]

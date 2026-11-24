@@ -1,0 +1,28 @@
+--- a/chrome/browser/ui/webui/crashes/crashes_ui.cc
++++ b/chrome/browser/ui/webui/crashes/crashes_ui.cc
+@@ -177,9 +177,10 @@
+   }
+ }
+ 
+ void CrashesDOMHandler::UpdateUI() {
+-  bool crash_reporting_enabled =
++  const bool crash_reporting_enabled =
++      !BUILDFLAG(IS_GTOS) &&
+       ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled();
+ 
+   bool system_crash_reporter = false;
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -228,10 +229,11 @@
+ 
+ void CrashesDOMHandler::HandleRequestSingleCrashUpload(
+     const base::ListValue& args) {
+   // Only allow manual uploads if crash uploads aren’t disabled by policy.
+-  if (!ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled() &&
+-      metrics::IsMetricsReportingPolicyManaged()) {
++  if (BUILDFLAG(IS_GTOS) ||
++      (!ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled() &&
++       metrics::IsMetricsReportingPolicyManaged())) {
+     return;
+   }
+ 
+   std::string local_id = args[0].GetString();
