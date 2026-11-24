@@ -29,6 +29,11 @@ BROWSER_CRASHPAD_INPUTS = {
         '38da9994807da86ac383176601dc8af074cb1c2c7f15afbed8165d257b491170',
 }
 
+BROWSER_PORTABILITY_INPUTS = {
+    'components/enterprise/client_certificates/core/private_key_factory.cc':
+        'fe52c67f2ddb7678d7570614c6aaf0fdda84b4c6d277e683e983c422128ebfdc',
+}
+
 INPUTS = {
     'cc/trees/layer_tree_host_impl.cc': 'ce4d5a1a1f1cd2a046cb595c84a4168e316198bc5dfa79439b27bff04d9d58d0',
     'chrome/app/resources/BUILD.gn': '6bd6ac5c252133784b4a6f207b766dae1ca058024c6a201f4cc95cc8affbe359',
