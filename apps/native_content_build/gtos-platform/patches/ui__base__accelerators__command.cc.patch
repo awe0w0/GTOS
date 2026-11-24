@@ -1,0 +1,11 @@
+--- a/ui/base/accelerators/command.cc
++++ b/ui/base/accelerators/command.cc
+@@ -90,6 +90,8 @@ std::string Command::CommandPlatform() {
+   // For now, we use linux keybindings on android.
+   // TODO(https://crbug.com/356905053): Should this be ChromeOS keybindings?
+   return ui::kKeybindingPlatformLinux;
++#elif BUILDFLAG(IS_GTOS)
++  return ui::kKeybindingPlatformDefault;
+ #else
+   return "";
+ #endif

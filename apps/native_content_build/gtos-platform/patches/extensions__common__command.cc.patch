@@ -1,0 +1,11 @@
+--- a/extensions/common/command.cc
++++ b/extensions/common/command.cc
+@@ -122,6 +122,8 @@ std::string Command::CommandPlatform() {
+ #elif BUILDFLAG(IS_DESKTOP_ANDROID)
+   // For now, we use linux keybindings on desktop android.
+   return ui::kKeybindingPlatformLinux;
++#elif BUILDFLAG(IS_GTOS)
++  return ui::Command::CommandPlatform();
+ #else
+ #error Unsupported platform
+ #endif

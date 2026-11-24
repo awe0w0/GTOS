@@ -57,6 +57,14 @@ BROWSER_PORTABILITY_INPUTS = {
         'f29ba1fd1508a7257b87a7e7c42746cb11506c367b534e64f1c238935369c7af',
     'components/sessions/core/command_storage_backend.cc':
         '8c3ebfb986a762c3652f15ffc6c69d788aa9402eeed442dc0b3c17fa16b46381',
+    'extensions/common/command.cc':
+        '08fbfd2fcb94344bf70064d07a950e121fdee0047197559540c17c0d6d972de1',
+    'extensions/common/value_counter.cc':
+        '14cc23ce91fabc0db09a7d6865239d966c8d960ecc2f2487e12e7255a03a4528',
+    'extensions/common/value_counter.h':
+        '4678b921af67a86598ba5c9b128681191e55061b3250231ec12d50c4bcec556b',
+    'ui/base/accelerators/command.cc':
+        '4f41dcaf3305f67c9ad76c754644a7b41852000745196917b3f740a8f51332a8',
     'ui/webui/resources/mojo/BUILD.gn':
         '460ffd56883076062ff6fb694b5fce3ede3ecf1a87900cd66afadee57289023f',
 }

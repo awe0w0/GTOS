@@ -1,0 +1,13 @@
+--- a/extensions/common/value_counter.cc
++++ b/extensions/common/value_counter.cc
+@@ -31,6 +31,10 @@ ValueCounter::ValueCounter() {
+ ValueCounter::~ValueCounter() {
+ }
+ 
++bool ValueCounter::is_empty() const {
++  return entries_.empty();
++}
++
+ bool ValueCounter::Add(const base::Value& value) {
+   for (auto& entry : entries_) {
+     if (entry.value == value) {
