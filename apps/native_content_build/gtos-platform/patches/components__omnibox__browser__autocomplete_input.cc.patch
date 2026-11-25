@@ -1,0 +1,11 @@
+--- a/components/omnibox/browser/autocomplete_input.cc
++++ b/components/omnibox/browser/autocomplete_input.cc
+@@ -916,7 +916,7 @@
+             : first_white + 1;
+ 
+     if (remaining_start < input.length()) {
+-      remaining_input->assign(input.begin() + remaining_start, input.end());
++      remaining_input->assign(input.substr(remaining_start));
+     }
+   }
+ 

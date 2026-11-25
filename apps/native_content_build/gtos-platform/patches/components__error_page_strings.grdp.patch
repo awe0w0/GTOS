@@ -1,0 +1,16 @@
+--- a/components/error_page_strings.grdp
++++ b/components/error_page_strings.grdp
+@@ -82,6 +82,13 @@
+       You can disable any proxies configured for a connection from the settings page.
+     </message>
+   </if>
++  <if expr="os == 'gtos'">
++    <message name="IDS_ERRORPAGES_SUGGESTION_PROXY_DISABLE_PLATFORM" desc="GTOS instructions for checking or disabling the browser's startup proxy setting.">
++      Check the proxy address configured when starting the browser.
++      If you do not need a proxy, remove the startup proxy setting and
++      restart the browser.
++    </message>
++  </if>
+   <message name="IDS_ERRORPAGES_SUGGESTION_VIEW_POLICIES_HEADER" desc="When a webpage fails to load, sometimes we suggest to the user to view the current policies.  This is a header above some instructions.">
+     Check your administrator's policies
+   </message>

@@ -47,8 +47,14 @@ BROWSER_PORTABILITY_INPUTS = {
         'f82468a11d466a790be2aa4e0eb4307692d0210d2113f0bfdf46c92d3f211768',
     'chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.mojom':
         'c1ff53ffc342c920181473548ad189735dad001aa4a660c49e06664cd995ce91',
+    'chrome/common/webui_url_constants.cc':
+        'd0b0a5e6cbf7817eeee78a84a1a73c79c1bddcb32014ec500e0460c33a6ff480',
     'components/enterprise/client_certificates/core/private_key_factory.cc':
         'fe52c67f2ddb7678d7570614c6aaf0fdda84b4c6d277e683e983c422128ebfdc',
+    'components/error_page_strings.grdp':
+        'e8f4761e01b56a08de67ba1570ce2a87343d236254243f837b1ea6e9a8b4f856',
+    'components/omnibox/browser/autocomplete_input.cc':
+        '6b4231ebee8c62c134d408fcfaac81b75813a4950739ab35afc7fb0ccead9302',
     'components/safe_browsing/core/browser/db/v4_rice.cc':
         '22df38fc0634881a0fb0fefe8fd0ae0ef5b53f552ef9fabf41e929c607cad706',
     'components/safe_browsing/core/browser/db/v4_store.h':
