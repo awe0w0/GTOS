@@ -419,8 +419,14 @@ int ProcessAddressSpace::FindRegion(uint32_t handle) const {
         if (regions[i].handle == handle) return (int)i;
     return -1;
 }
+int ProcessAddressSpace::PageRegion(const Page& page) const {
+    // The slot locates the reservation; the full handle still proves identity.
+    if (!page.region || page.regionSlot >= regionLimit
+        || regions[page.regionSlot].handle != page.region) return -1;
+    return page.regionSlot;
+}
 bool ProcessAddressSpace::SharesFrame(const Page& page) const {
-    const int index = FindRegion(page.region);
+    const int index = PageRegion(page);
     return index >= 0 && regions[index].sharedFrames;
 }
 bool ProcessAddressSpace::MetadataLayout() const {
@@ -622,7 +628,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         }
         layoutFrames[slot] = i + 1;
         if (page.region) {
-            const int index = FindRegion(page.region);
+            const int index = PageRegion(page);
             if (index < 0 || page.address < regions[index].base
                 || page.address >= regions[index].base + regions[index].bytes)
                 return Fail(ProcessMemoryBadMapping);
@@ -633,7 +639,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
                 ++sharedCounts[index];
             }
         } else {
-            if (!page.present) return Fail(ProcessMemoryBadMapping);
+            if (!page.present || page.regionSlot) return Fail(ProcessMemoryBadMapping);
             // Every validated reservation lies in the dynamic address range.
             if (page.address >= DynamicBase && page.address < dynamicLimit) {
                 hasUnreservedDynamicPages = true;
@@ -700,7 +706,7 @@ bool ProcessAddressSpace::MapOwnedPage(uint32_t address, bool writable) {
     contentLayout = LayoutUnchecked;
     kernel->writeEntry(table, kernel->leafIndex(address), PageEntry(frame >> 12, writable));
     if (newTable) SetTable(di, table);
-    pages[pageCount++] = {address, frame >> 12, 0, writable, true, false};
+    pages[pageCount++] = {address, frame >> 12, 0, writable, true, false, 0};
     error = ProcessMemoryOk;
     return true;
 }
@@ -914,7 +920,8 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
 
     uint32_t base, handle;
     if (!ReserveChecked(bytes, 4096, 0, base, handle, unreservedDynamicPages)) return false;
-    Region& region = regions[FindRegion(handle)];
+    const uint16_t regionSlot = static_cast<uint16_t>(FindRegion(handle));
+    Region& region = regions[regionSlot];
     PendingTable* pendingTables = PendingTables();
     const uint32_t lastTable = kernel->directoryIndex(base + bytes - 1);
     for (uint32_t di = kernel->directoryIndex(base); di <= lastTable; ++di) {
@@ -939,7 +946,7 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     }
     for (uint32_t offset = 0; offset < bytes; offset += 4096) {
         const uint32_t address = base + offset, frame = firstFrame + offset;
-        pages[pageCount++] = {address, frame >> 12, handle, writable, true, false};
+        pages[pageCount++] = {address, frame >> 12, handle, writable, true, false, regionSlot};
         WriteLeaf(address, PageEntry(frame >> 12, writable));
         InvalidatePage(address);
     }
@@ -1022,13 +1029,14 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
         // No fallible operation follows. Publish only after all allocation,
         // alias validation, and zeroing succeeds, including across PDE edges.
         if (pendingPageCount) contentLayout = LayoutUnchecked;
+        const uint16_t regionSlot = static_cast<uint16_t>(FindRegion(handle));
         for (uint32_t i = 0; i < pendingTableCount; ++i) {
             const PendingTable& pending = pendingTables[i];
             SetTable(pending.index, pending.frame);
         }
         for (uint32_t i = 0; i < pendingPageCount; ++i) {
             pages[pageCount++] = {pendingPages[i].address, pendingPages[i].frameNumber, handle,
-                                  protection == ProcessMemoryReadWrite, true, false};
+                                  protection == ProcessMemoryReadWrite, true, false, regionSlot};
             pendingPages[i].address = pendingPages[i].frameNumber = 0;
         }
         for (uint32_t i = 0; i < pendingTableCount; ++i)
@@ -1344,7 +1352,7 @@ bool ProcessAddressSpace::BorrowFileImageSegment(ProcessAddressSpace& image, uin
             if (!AllocateFrame(table)) return false;
             SetTable(di, table);
         }
-        pages[pageCount++] = {page.address, page.frameNumber, 0, false, true, true};
+        pages[pageCount++] = {page.address, page.frameNumber, 0, false, true, true, 0};
         WriteLeaf(page.address, PageEntry(page.frameNumber, false));
     }
     error = ProcessMemoryOk;

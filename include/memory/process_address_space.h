@@ -63,7 +63,10 @@ namespace gtos { namespace memory {
                                 uint32_t capacityPages, uint32_t dynamicEnd);
         struct Page {
             uint32_t address, frameNumber, region;
-            bool writable, present, borrowedImage;
+            bool writable : 1;
+            bool present : 1;
+            bool borrowedImage : 1;
+            uint16_t regionSlot;
         };
         static_assert(sizeof(Page) == 16, "ownership record wire-independent size");
         struct Region { uint32_t base, bytes, handle, sharedFrames; };
@@ -150,6 +153,7 @@ namespace gtos { namespace memory {
         // spaces share the scratch indexes and may only use them immediately.
         int IndexedLayoutPage(uint32_t key, bool byFrame = false) const;
         int FindRegion(uint32_t handle) const;
+        int PageRegion(const Page& page) const;
         bool SharesFrame(const Page& page) const;
         bool RegionRange(uint32_t handle, uint32_t offset, uint32_t bytes, uint32_t& base) const;
         uint32_t ConflictEnd(uint32_t base, uint32_t bytes, bool unreservedDynamicPages) const;
