@@ -101,6 +101,7 @@ namespace gtos { namespace memory {
         enum ContentLayoutState : uint8_t { LayoutUnchecked, LayoutCopyChecked, LayoutFullyChecked };
         mutable ContentLayoutState contentLayout;
         mutable uint32_t layoutSlots;
+        mutable bool denseLayoutAddresses;
         struct FrameIndexRange { uint32_t first, count; };
         mutable FrameIndexRange frameIndexRanges[2];
         mutable ProcessMemoryError error;
@@ -129,6 +130,7 @@ namespace gtos { namespace memory {
         void FreeRoot();
         bool LayoutRoot() const;
         bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
+        bool BuildLayoutAddressIndex(uint32_t slots) const;
         bool Layout(bool complete, bool* unreservedDynamicPages = nullptr) const;
         bool Range(uint32_t address, uint32_t length, bool writable) const;
         bool Buffer(uint32_t address, uint32_t length, bool writable) const;

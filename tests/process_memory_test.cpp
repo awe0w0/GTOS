@@ -4,6 +4,14 @@ namespace gtos { namespace memory {
         static bool KernelAlias(const ProcessAddressSpace& space,uint32_t address,uint32_t bytes,bool writable) {
             return space.KernelAlias(address,bytes,writable);
         }
+        static bool DenseAddressIndex(const ProcessAddressSpace& space) {
+            return space.denseLayoutAddresses;
+        }
+        static uint32_t ChangePageAddress(ProcessAddressSpace& space, uint32_t slot, uint32_t address) {
+            const uint32_t previous = space.pages[slot].address;
+            space.pages[slot].address = address;
+            return previous;
+        }
     };
 } }
 using namespace gtos::memory;
@@ -1053,12 +1061,45 @@ namespace {
         CHECK(first.Destroy());
         CHECK(used() == baseline);
     }
+    void contentAddressIndex(KernelPaging& paging, bool pae) {
+        const uint32_t capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        const uint32_t span = (pae ? 512 : 1024) * 4096;
+        const uint32_t seam = UserBase + span, before = used();
+        CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(seam - 4096, 8192, true) && first.Seal());
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first));
+        fill(input, 64, 0x4c);
+        CHECK(first.CopyToUser(seam - 32, input, 64));
+        CHECK(first.CopyFromUser(output, seam - 32, 64) && all(output, 64, 0x4c));
+        CHECK(!first.ValidateUserRange(seam + 4096, 1, false));
+        const uint32_t secondAddress = ProcessMemoryTest::ChangePageAddress(first, 1, seam - 4096);
+        CHECK(secondAddress == seam);
+        CHECK(!first.SetDataReadOnly(seam - 4096, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangePageAddress(first, 1, secondAddress);
+        CHECK(first.ValidateUserRange(seam - 4096, 8192, true));
+        CHECK(first.Destroy() && used() == before);
+
+        CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        // One leaf per table makes the populated tables too sparse for the
+        // direct index at this live page count.
+        for (uint32_t i = 0; i < 16; ++i)
+            CHECK(first.MapNewPage(UserBase + i * span, true));
+        CHECK(first.Seal() && !ProcessMemoryTest::DenseAddressIndex(first));
+        for (uint32_t i = 0; i < 16; ++i) {
+            const uint32_t address = UserBase + i * span;
+            CHECK(first.ValidateUserRange(address, 1, true));
+            CHECK(!first.ValidateUserRange(address + 4096, 1, false));
+        }
+        CHECK(first.Destroy() && used() == before);
+    }
     void dynamicVirtualMemory() {
         dynamicRegionsAndPermissions(); dynamicQuotaAndOwnership(); dynamicInvalidationsAndContext();
         dynamicAllocationRollback(false); dynamicAllocationRollback(true); dynamicAllocationRollback(false, true);
         protectRangeSeam();
         indexedOwnership();
         contentCopies(); contentRegionCapacity(); contentIndexSizing(); contentLargeCommit(); partialTableRelease();
+        contentAddressIndex(kernel, false);
     }
     uint64_t* paeDirectory(uint32_t root, uint32_t address) {
         return (uint64_t*)(uint32_t)(((uint64_t*)root)[address >> 30] & ~4095ULL);
@@ -1133,6 +1174,7 @@ namespace {
         CHECK(!first.Prepare(paeKernel, frames) && used() == before);
         gtos_process_memory_test_cr4 = 1U << 5;
         sharedKernelAliasSeam(paeKernel, true);
+        contentAddressIndex(paeKernel, true);
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
         sharedPdpt[0] |= 0x20;

@@ -112,7 +112,7 @@ ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), imageSource(0
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
     prepared(false), sealed(false), contentLayout(LayoutUnchecked), layoutSlots(0),
-    frameIndexRanges{}, error(ProcessMemoryOk) {
+    denseLayoutAddresses(false), frameIndexRanges{}, error(ProcessMemoryOk) {
     for (uint32_t& frame : directories) frame = 0;
     for (uint32_t& frame : tables) frame = 0;
     for (uint32_t i = 0; i < MaximumPages; ++i) {
@@ -432,6 +432,15 @@ int ProcessAddressSpace::IndexedLayoutPage(uint32_t key, bool byFrame) const {
     const uint32_t* entries = LayoutIndex(byFrame);
     const uint32_t slots = layoutSlots;
     if (!slots) return -1;
+    if (!byFrame && denseLayoutAddresses) {
+        if (!UserPage(key)) return -1;
+        const uint32_t directory = kernel->directoryIndex(key) - kernel->directoryIndex(UserBase);
+        const uint32_t offset = entries[directory], leaf = kernel->leafIndex(key);
+        if (!offset || offset >= slots || leaf >= slots - offset) return -1;
+        const uint32_t record = entries[offset + leaf];
+        if (!record || record > pageCount || pages[record - 1].address != key) return -1;
+        return (int)(record - 1);
+    }
     if (byFrame && (frameIndexRanges[0].count || frameIndexRanges[1].count)) {
         const bool high = HighFrame(key);
         const FrameIndexRange& range = frameIndexRanges[high];
@@ -560,6 +569,51 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
     }
     return true;
 }
+bool ProcessAddressSpace::BuildLayoutAddressIndex(uint32_t slots) const {
+    uint32_t* const entries = LayoutIndex(false);
+    denseLayoutAddresses = false;
+    if (pageLimit > MaximumCapacityPages && pageCount) {
+        const uint32_t shift = kernel->pae ? 21 : 22;
+        const uint32_t directories = (UserLimit - UserBase) >> shift;
+        const uint32_t leaves = 1U << (shift - 12);
+        uint32_t end = directories;
+        // The prefix maps each audited user table to its range of index slots.
+        // If the tables are too sparse to fit, reuse the array as a hash index.
+        for (uint32_t i = 0; i < directories; ++i) {
+            entries[i] = 0;
+            if (!tables[i]) continue;
+            if (leaves > slots - end) { end = 0; break; }
+            entries[i] = end;
+            end += leaves;
+        }
+        if (end) {
+            for (uint32_t i = directories; i < end; ++i) entries[i] = 0;
+            for (uint32_t i = 0; i < pageCount; ++i) {
+                const uint32_t address = pages[i].address;
+                if (!UserPage(address)) return Fail(ProcessMemoryBadMapping);
+                const uint32_t offset = entries[(address - UserBase) >> shift];
+                if (!offset) return Fail(ProcessMemoryBadMapping);
+                const uint32_t slot = offset + ((address >> 12) & (leaves - 1));
+                if (entries[slot]) return Fail(ProcessMemoryBadMapping);
+                entries[slot] = i + 1;
+            }
+            denseLayoutAddresses = true;
+            return true;
+        }
+    }
+    for (uint32_t i = 0; i < slots; ++i) entries[i] = 0;
+    for (uint32_t i = 0; i < pageCount; ++i) {
+        const uint32_t address = pages[i].address;
+        uint32_t slot = LayoutHash(address >> 12, slots), count = 0;
+        while (entries[slot]) {
+            if (pages[entries[slot] - 1].address == address || ++count == slots)
+                return Fail(ProcessMemoryBadMapping);
+            slot = (slot + 1) & (slots - 1);
+        }
+        entries[slot] = i + 1;
+    }
+    return true;
+}
 bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) const {
     contentLayout = LayoutUnchecked;
     layoutSlots = 0;
@@ -590,7 +644,6 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     // The two arrays remain sized and placed by capacity. Each check only
     // initializes enough slots for its current ownership records.
     const uint32_t slots = IndexSlots(pageCount);
-    uint32_t* layoutAddresses = LayoutIndex(false);
     uint32_t* layoutFrames = LayoutIndex(true);
     frameIndexRanges[0] = frameIndexRanges[1] = {};
     if (pageLimit > MaximumCapacityPages && pageCount) {
@@ -617,23 +670,11 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         }
     }
     const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
-    for (uint32_t i = 0; i < slots; ++i) layoutAddresses[i] = 0;
     for (uint32_t i = 0; i < (directFrameSlots ? directFrameSlots : slots); ++i) layoutFrames[i] = 0;
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
-    // Build the address index before checking frame ownership and leaves.
-    // The two scans keep independent hash probes off the same i386 hot path.
+    if (!BuildLayoutAddressIndex(slots)) return false;
     const Page* const records = pages;
-    for (uint32_t i = 0; i < pageCount; ++i) {
-        const uint32_t address = records[i].address;
-        uint32_t slot = LayoutHash(address >> 12, slots), count = 0;
-        while (layoutAddresses[slot]) {
-            if (records[layoutAddresses[slot] - 1].address == address || ++count == slots)
-                return Fail(ProcessMemoryBadMapping);
-            slot = (slot + 1) & (slots - 1);
-        }
-        layoutAddresses[slot] = i + 1;
-    }
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
     const uint32_t directoryShift = kernel->pae ? 21 : 22;
