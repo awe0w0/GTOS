@@ -1,0 +1,62 @@
+--- a/third_party/pdfium/core/fxcrt/widestring.cpp
++++ b/third_party/pdfium/core/fxcrt/widestring.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "core/fxcrt/widestring.h"
+ 
++#include <errno.h>
+ #include <stddef.h>
+ #include <string.h>
+ #include <wchar.h>
+@@ -25,6 +26,13 @@
+ #include "core/fxcrt/numerics/safe_math.h"
+ #include "core/fxcrt/span_util.h"
+ #include "core/fxcrt/utf16.h"
++
++#if BUILDFLAG(IS_GTOS)
++extern "C" int gtos_pdf_vswprintf(wchar_t* buffer,
++                                 size_t capacity,
++                                 const wchar_t* format,
++                                 va_list values);
++#endif
+ 
+ // Instantiate.
+ template class fxcrt::StringViewTemplate<wchar_t>;
+@@ -247,11 +255,22 @@
+     // See https://crbug.com/705912.
+     UNSAFE_BUFFERS(
+         FXSYS_memset(buffer.data(), 0, (size + 1) * sizeof(wchar_t)));
++#if BUILDFLAG(IS_GTOS)
++    int ret = UNSAFE_BUFFERS(
++        gtos_pdf_vswprintf(buffer.data(), size + 1, pFormat, argList));
++    if (ret < 0) {
++      if (errno == EOVERFLOW) {
++        return std::nullopt;
++      }
++      return WideString();
++    }
++#else
+     int ret = UNSAFE_TODO(vswprintf(buffer.data(), size + 1, pFormat, argList));
+     bool bSufficientBuffer = ret >= 0 || buffer[size - 1] == 0;
+     if (!bSufficientBuffer) {
+       return std::nullopt;
+     }
++#endif
+   }
+   str.ReleaseBuffer(str.GetStringLength());
+   return str;
+@@ -326,10 +345,14 @@
+ 
+ // static
+ WideString WideString::FormatInteger(int i) {
++#if BUILDFLAG(IS_GTOS)
++  return Format(L"%d", i);
++#else
+   wchar_t wbuf[32];
+   // SAFTEY: 32 bytes accommodates biggest int representation plus NUL.
+   UNSAFE_BUFFERS(swprintf(wbuf, std::size(wbuf), L"%d", i));
+   return WideString(wbuf);
++#endif
+ }
+ 
+ // static

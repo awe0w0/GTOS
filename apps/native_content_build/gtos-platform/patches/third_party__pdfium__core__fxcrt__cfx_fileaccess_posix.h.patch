@@ -1,0 +1,11 @@
+--- a/third_party/pdfium/core/fxcrt/cfx_fileaccess_posix.h
++++ b/third_party/pdfium/core/fxcrt/cfx_fileaccess_posix.h
+@@ -14,7 +14,7 @@
+ #include "core/fxcrt/fileaccess_iface.h"
+ #include "core/fxcrt/fx_types.h"
+ 
+-#if !BUILDFLAG(IS_POSIX)
++#if !BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_GTOS)
+ #error "Included on the wrong platform"
+ #endif
+ 

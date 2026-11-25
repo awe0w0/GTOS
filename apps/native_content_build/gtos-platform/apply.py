@@ -37,6 +37,18 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'third_party/pdfium/core/fxcrt/BUILD.gn':
+        '92692675c1dde6dcee2f04b84bcc263453ef5dfc0a5c8af2c5257f84188dfd3f',
+    'third_party/pdfium/core/fxcrt/cfx_fileaccess_posix.h':
+        '203ea3194bf252a4e818de055f7b5a7ef1a3bddbfce33d2e8c5f8506b9a5e4e3',
+    'third_party/pdfium/core/fxcrt/fx_random.cpp':
+        '166728413f57a4703e4048429e44d8bbcdd688f860ffd2d3b8456f5e216e8c3d',
+    'third_party/pdfium/core/fxcrt/fx_system.h':
+        '3a3deb8c623b39f735bf9547a2a84e9942cf67479f29d9e6b29c6736c4162d0d',
+    'third_party/pdfium/core/fxcrt/span_io.h':
+        '7a11d69ec517c8b21fca182ecf888e7d42d6f761fd698b85ddc029f2c13c13bb',
+    'third_party/pdfium/core/fxcrt/widestring.cpp':
+        'ea764e156dfc1741869272678b00f8250d01486b74dabf2bd9b68d474fb36fb0',
     'chrome/browser/process_singleton.h':
         '54a171c9b1a46604ff2a98ae414b2e8db5932d7856a0da5af734ae06f830b89e',
     'chrome/browser/BUILD.gn':
@@ -890,6 +902,7 @@ INPUTS = {
 ADDITIONS = {
     'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',
     'build/config/gtos/runtime/wide_string_gtos.cc': 'runtime/wide_string_gtos.cc',
+    'third_party/pdfium/core/fxcrt/pdf_wide_stdio_gtos.cc': 'runtime/pdf_wide_stdio_gtos.cc',
     'chrome/browser/shell_integration_gtos.cc': 'browser/shell_integration_gtos.cc',
     'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
     'content/shell/browser/shell_platform_delegate_gtos.cc': 'browser/shell_platform_delegate_gtos.cc',

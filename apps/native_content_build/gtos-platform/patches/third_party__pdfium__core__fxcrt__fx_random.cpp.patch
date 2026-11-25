@@ -1,0 +1,54 @@
+--- a/third_party/pdfium/core/fxcrt/fx_random.cpp
++++ b/third_party/pdfium/core/fxcrt/fx_random.cpp
+@@ -9,12 +9,15 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <atomic>
+ 
+ #include "build/build_config.h"
+ #include "core/fxcrt/fx_string.h"
+ #include "core/fxcrt/fx_system.h"
+ 
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_GTOS)
++#include "third_party/boringssl/src/include/openssl/rand.h"
++#elif BUILDFLAG(IS_WIN)
+ #include <wincrypt.h>
+ #else
+ #include <sys/time.h>
+@@ -39,6 +42,7 @@
+ }
+ #endif
+ 
++#if !BUILDFLAG(IS_GTOS)
+ uint32_t GenerateSeedFromEnvironment() {
+   char stack_marker;
+   uintptr_t stack_address = reinterpret_cast<uintptr_t>(&stack_marker);
+@@ -59,7 +63,18 @@
+   return seed;
+ }
+ 
++#endif  // !BUILDFLAG(IS_GTOS)
++
+ uint32_t GetNextGlobalSeed() {
++#if BUILDFLAG(IS_GTOS)
++  static std::atomic<uint32_t> global_seed([]() {
++    uint32_t initial_seed;
++    CHECK_EQ(RAND_bytes(reinterpret_cast<uint8_t*>(&initial_seed),
++                        sizeof(initial_seed)), 1);
++    return initial_seed;
++  }());
++  return global_seed.fetch_add(1, std::memory_order_relaxed) + 1;
++#else
+   static uint32_t global_seed = []() -> uint32_t {
+     uint32_t initial_seed;
+ #if BUILDFLAG(IS_WIN)
+@@ -72,6 +87,7 @@
+     return initial_seed;
+   }();
+   return ++global_seed;
++#endif
+ }
+ 
+ }  // namespace

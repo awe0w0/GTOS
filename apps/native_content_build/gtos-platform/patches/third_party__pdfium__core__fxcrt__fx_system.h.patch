@@ -1,0 +1,18 @@
+--- a/third_party/pdfium/core/fxcrt/fx_system.h
++++ b/third_party/pdfium/core/fxcrt/fx_system.h
+@@ -71,7 +71,15 @@
+ wchar_t* FXSYS_wcsupr(wchar_t* str);
+ void FXSYS_SetLastError(uint32_t err);
+ uint32_t FXSYS_GetLastError();
++#if BUILDFLAG(IS_GTOS)
++UNSAFE_BUFFER_USAGE size_t gtos_pdf_wcsftime(wchar_t* buffer,
++                                            size_t capacity,
++                                            const wchar_t* format,
++                                            const struct tm* time);
++#define FXSYS_wcsftime gtos_pdf_wcsftime
++#else
+ #define FXSYS_wcsftime wcsftime
++#endif
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ const char* FXSYS_i64toa(int64_t value, char* str, int radix);

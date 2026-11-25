@@ -1,0 +1,20 @@
+--- a/third_party/pdfium/core/fxcrt/span_io.h
++++ b/third_party/pdfium/core/fxcrt/span_io.h
+@@ -14,7 +14,7 @@
+ #include "core/fxcrt/numerics/safe_conversions.h"
+ #include "core/fxcrt/span.h"
+ 
+-#if BUILDFLAG(IS_POSIX)
++#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ #include <unistd.h>
+ #endif
+ 
+@@ -54,7 +54,7 @@
+   return UNSAFE_BUFFERS(fwrite(s.data(), sizeof(T), s.size(), file));
+ }
+ 
+-#if BUILDFLAG(IS_POSIX)
++#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ // Safe wrapper for POSIX read() using spans.
+ // Returns a subspan of `dst` containing the bytes actually read, or an empty
+ // span on error or EOF.

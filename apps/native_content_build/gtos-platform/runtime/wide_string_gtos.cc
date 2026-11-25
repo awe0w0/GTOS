@@ -7,6 +7,10 @@ int CompareWide(wchar_t left, wchar_t right) {
 }
 }  // namespace
 
+// These C entry points take bounds or terminated strings from their callers.
+#if defined(__clang__)
+#pragma clang unsafe_buffer_usage begin
+#endif
 extern "C" int wmemcmp(const wchar_t* left, const wchar_t* right,
                       size_t count) noexcept {
   for (size_t i = 0; i < count; ++i) {
@@ -49,6 +53,9 @@ extern "C" const wchar_t* wcspbrk(const wchar_t* text,
   }
   return nullptr;
 }
+#if defined(__clang__)
+#pragma clang unsafe_buffer_usage end
+#endif
 
 // Case conversion for the SDK's C locale.
 extern "C" wint_t towupper(wint_t value) noexcept {

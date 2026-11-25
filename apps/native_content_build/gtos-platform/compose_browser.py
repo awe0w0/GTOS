@@ -278,17 +278,20 @@ if platform:
         with destination.open('xb') as stream:
             stream.write(data)
         print('BROWSER_SDK_INPUT', rel, port.ADDITION_SHA256[rel], flush=True)
-        rel = 'chrome/browser/process_singleton_gtos.cc'
-        destination = port.private_target(view.resolve(), rel)
-        source = port.addition_source(view, rel, port.ADDITIONS[rel])
-        data = source.read_bytes()
-        if destination.is_symlink():
-            destination.unlink()
-        with destination.open('xb') as stream:
-            stream.write(data)
-        destination.chmod(0o444)
-        assert source.read_bytes() == destination.read_bytes() == data, rel
-        print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
+        for rel in (
+                'build/config/gtos/runtime/wide_string_gtos.cc',
+                'chrome/browser/process_singleton_gtos.cc',
+                'third_party/pdfium/core/fxcrt/pdf_wide_stdio_gtos.cc'):
+            destination = port.private_target(view.resolve(), rel)
+            source = port.addition_source(view, rel, port.ADDITIONS[rel])
+            data = source.read_bytes()
+            if destination.is_symlink():
+                destination.unlink()
+            with destination.open('xb') as stream:
+                stream.write(data)
+            destination.chmod(0o444)
+            assert source.read_bytes() == destination.read_bytes() == data, rel
+            print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
         # Compose the platform-independent clipboard policy engine.
         replace('components/enterprise/buildflags/buildflags.gni',
                 '7e68ca21ed93cd845737bb05fc701d3fb7f78a7745ab2d1dbc3924a6ec4517ee', [

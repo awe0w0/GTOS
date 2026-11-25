@@ -1,0 +1,47 @@
+--- a/third_party/pdfium/core/fxcrt/BUILD.gn
++++ b/third_party/pdfium/core/fxcrt/BUILD.gn
+@@ -5,6 +5,20 @@
+ import("//build_overrides/build.gni")
+ import("../../pdfium.gni")
+ import("../../testing/test.gni")
++
++if (is_gtos) {
++  source_set("gtos_pdf_wide") {
++    sources = [ "pdf_wide_stdio_gtos.cc" ]
++    include_dirs = [ "//third_party/llvm-libc/src" ]
++    defines = [
++      "LIBC_NAMESPACE=__llvm_libc_cr",
++      "LIBC_COPT_PUBLIC_PACKAGING=1",
++      "LIBC_ERRNO_MODE=3",
++      "LIBC_COPT_PRINTF_DISABLE_WRITE_INT=1",
++    ]
++    cflags_cc = [ "-Wno-unsafe-buffer-usage" ]
++  }
++}
+ 
+ source_set("fxcrt") {
+   visibility = [
+@@ -172,11 +186,22 @@
+   } else {
+     sources += [ "fx_memory_malloc.cpp" ]
+   }
+-  if (is_posix) {
++  if (is_gtos) {
++    deps += [
++      ":gtos_pdf_wide",
++      "//build/config/gtos/runtime:native_file_api",
++      "//third_party/boringssl",
++    ]
++  }
++  if (is_posix || is_gtos) {
+     sources += [
+       "cfx_fileaccess_posix.cpp",
+       "cfx_fileaccess_posix.h",
+       "fx_folder_posix.cpp",
++    ]
++  }
++  if (is_posix) {
++    sources += [
+       "mapped_data_bytes.cpp",
+       "mapped_data_bytes.h",
+     ]
