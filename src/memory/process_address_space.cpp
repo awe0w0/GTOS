@@ -138,10 +138,37 @@ inline bool ProcessAddressSpace::KernelPageAlias(uint32_t page, bool writable) c
     return page && (kernel->leafLocked(page) & mask) == expected;
 }
 bool ProcessAddressSpace::KernelAlias(uint32_t address, uint32_t length, bool writable) const {
-    if (!address || !length || length > AddressLimit - address) return false;
-    const uint64_t end = (uint64_t)address + length;
-    for (uint64_t page = address & AddressMask; page < end; page += 4096)
-        if (!KernelPageAlias((uint32_t)page, writable)) return false;
+    uint32_t page = address >> 12;
+    if (!page || !length || length > AddressLimit - address || !kernel->directory) return false;
+    const uint32_t end = ((address + (length - 1)) >> 12) + 1;
+    const uint32_t shift = kernel->pae ? 9 : 10;
+    const uint32_t width = 1U << shift;
+    const uint32_t flags = Present | (writable ? Writable : 0);
+    const uint32_t lowMask = AddressMask | flags | User | CacheDisabled;
+    constexpr uint32_t highMask = PhysicalMask >> 32;
+    // A consecutive run may cross a page table. Fetch the table once per span
+    // and still check the physical address and protection of every entry.
+    while (page < end) {
+        const uint32_t table = kernel->tables[page >> shift];
+        if (!table) return false;
+        const uint32_t firstLeaf = page & (width - 1);
+        const uint32_t tableEnd = page + width - firstLeaf;
+        const uint32_t stop = end < tableEnd ? end : tableEnd;
+        uint32_t mismatch = 0;
+        if (kernel->pae) {
+            const uint64_t* entries = reinterpret_cast<const uint64_t*>(table) + firstLeaf;
+            for (; page < stop; ++page, ++entries) {
+                const uint64_t entry = *entries;
+                mismatch |= ((page << 12) | flags) ^ ((uint32_t)entry & lowMask);
+                mismatch |= (uint32_t)(entry >> 32) & highMask;
+            }
+        } else {
+            const uint32_t* entries = reinterpret_cast<const uint32_t*>(table) + firstLeaf;
+            for (; page < stop; ++page, ++entries)
+                mismatch |= ((page << 12) | flags) ^ (*entries & lowMask);
+        }
+        if (mismatch) return false;
+    }
     return true;
 }
 uint64_t ProcessAddressSpace::DirectoryEntry(uint32_t index, bool shared) const {

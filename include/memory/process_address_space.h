@@ -53,6 +53,9 @@ namespace gtos { namespace memory {
         friend class gtos::process::NativeRuntime;
         friend class gtos::process::NativeSharedMemory;
         friend class gtos::process::NativeTcp;
+#ifdef GTOS_PROCESS_MEMORY_TEST
+        friend struct ProcessMemoryTest;
+#endif
         // Map and fill a validated file segment before exposing the CR3 to
         // any task. On read failure the caller destroys the unfinished space.
         bool MapFileImageSegment(const process::Elf32LoadSegment& segment,

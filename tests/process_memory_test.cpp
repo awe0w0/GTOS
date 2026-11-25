@@ -1,4 +1,11 @@
 #include <memory/process_address_space.h>
+namespace gtos { namespace memory {
+    struct ProcessMemoryTest {
+        static bool KernelAlias(const ProcessAddressSpace& space,uint32_t address,uint32_t bytes,bool writable) {
+            return space.KernelAlias(address,bytes,writable);
+        }
+    };
+} }
 using namespace gtos::memory;
 extern "C" uint8_t __executable_start, _end;
 extern "C" {
@@ -1056,6 +1063,41 @@ namespace {
     uint64_t* paeDirectory(uint32_t root, uint32_t address) {
         return (uint64_t*)(uint32_t)(((uint64_t*)root)[address >> 30] & ~4095ULL);
     }
+    void sharedKernelAliasSeam(KernelPaging& paging, bool pae) {
+        const uint32_t before = used(), width = pae ? 512 : 1024;
+        uint32_t run = 0;
+        CHECK(frames.allocateContiguous(width + 2, run, width));
+        if (!run) return;
+        const uint32_t seam = run + width * 4096;
+        const uint32_t physical = seam - 2 * 4096;
+        const uint32_t root = paging.getStatistics().directoryAddress;
+        CHECK(first.Prepare(paging, frames) && first.Seal());
+        const uint32_t index = pae ? (seam >> 21) & 511 : seam >> 22;
+        const uint32_t kernelTable = pae
+            ? (uint32_t)paeDirectory(root, seam)[index] & ~4095u
+            : ((uint32_t*)root)[index] & ~4095u;
+        CHECK(kernelTable != 0);
+        if (kernelTable) {
+            if (pae) {
+                uint64_t& entry = *(uint64_t*)kernelTable;
+                const uint64_t saved = entry;
+                entry ^= 1ULL << 32;
+                CHECK(!ProcessMemoryTest::KernelAlias(first, physical, 4 * 4096, true));
+                CHECK(!ProcessMemoryTest::KernelAlias(first, physical, 4 * 4096, false));
+                entry = saved;
+            } else {
+                uint32_t& entry = *(uint32_t*)kernelTable;
+                const uint32_t saved = entry;
+                entry ^= 2u;
+                CHECK(!ProcessMemoryTest::KernelAlias(first, physical, 4 * 4096, true));
+                CHECK(ProcessMemoryTest::KernelAlias(first, physical, 4 * 4096, false));
+                entry = saved;
+            }
+            CHECK(ProcessMemoryTest::KernelAlias(first, physical, 4 * 4096, true));
+            CHECK(ProcessMemoryTest::KernelAlias(first, seam - 1, 2, true));
+        }
+        CHECK(first.Destroy() && frames.freeContiguous(run, width + 2) && used() == before);
+    }
     void destroyScrubsOwnedRuns() {
         CHECK(first.Prepare(kernel, frames));
         CHECK(first.MapNewRange(UserBase, 8192, true));
@@ -1090,6 +1132,7 @@ namespace {
         gtos_process_memory_test_cr3 = sharedRoot;
         CHECK(!first.Prepare(paeKernel, frames) && used() == before);
         gtos_process_memory_test_cr4 = 1U << 5;
+        sharedKernelAliasSeam(paeKernel, true);
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
         sharedPdpt[0] |= 0x20;
@@ -1241,7 +1284,7 @@ extern "C" int processMemoryTests() {
     if (address != BufferAlias) { print("FAIL: mmap kernel buffer alias\n"); return 1; }
     diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections(); isolationAndCopies();
     corruptedMappings(); exhaustionAndAliases(); lifetimeAndLimits();
-    dynamicVirtualMemory(); destroyScrubsOwnedRuns(); paeAddressSpaces();
+    dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false); paeAddressSpaces();
     print("Process memory tests: "); number(checks); print(" checks, "); number(failures); print(" failures\n");
     return failures ? 1 : 0;
 }
