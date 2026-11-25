@@ -1,0 +1,25 @@
+--- a/tools/metrics/histograms/generate_expired_histograms_array.py
++++ b/tools/metrics/histograms/generate_expired_histograms_array.py
+@@ -249,12 +249,17 @@
+ 
+ def CheckUnsyncedHistograms(inputs: Iterable[str]) -> tuple[set[str], set[str]]:
+   """Checks whether --inputs matches |histogram_paths.HISTOGRAMS_XMLS|."""
+-  expected_set = set(
+-    histogram_paths.HISTOGRAMS_XMLS + histogram_paths.VARIANTS_XMLS
+-  )
+-  inputs_set = set(os.path.abspath(input) for input in inputs)
++  # The generator and its XML inputs may be reached through a private
++  # source view. Compare the resolved file identities on both sides.
++  expected_set = {
++    os.path.realpath(path)
++    for path in histogram_paths.HISTOGRAMS_XMLS + histogram_paths.VARIANTS_XMLS
++  }
++  resolved_inputs = [os.path.realpath(path) for path in inputs]
++  inputs_set = set(resolved_inputs)
++  assert len(inputs_set) == len(resolved_inputs), 'Duplicate histogram file'
+   for platform_xmls in histogram_paths.PLATFORM_HISTOGRAMS_XMLS:
+-    platform_set = set(platform_xmls)
++    platform_set = {os.path.realpath(path) for path in platform_xmls}
+     if not (inputs_set & platform_set):
+       expected_set -= platform_set
+   to_add = expected_set - inputs_set

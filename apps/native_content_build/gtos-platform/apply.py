@@ -37,6 +37,8 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'tools/metrics/histograms/generate_expired_histograms_array.py':
+        '4b6bd5cc2af6bf8d197fcea12ee42ba87944d638c3eff6afcdc07b136b1d8abe',
     'third_party/pdfium/core/fxcrt/BUILD.gn':
         '92692675c1dde6dcee2f04b84bcc263453ef5dfc0a5c8af2c5257f84188dfd3f',
     'third_party/pdfium/core/fxcrt/cfx_fileaccess_posix.h':
