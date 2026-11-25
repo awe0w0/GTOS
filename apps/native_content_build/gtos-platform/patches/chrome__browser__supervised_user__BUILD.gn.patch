@@ -1,0 +1,20 @@
+--- a/chrome/browser/supervised_user/BUILD.gn
++++ b/chrome/browser/supervised_user/BUILD.gn
+@@ -54,7 +54,7 @@ source_set("supervised_user") {
+     public += [ "desktop/supervised_user_service_platform_delegate.h" ]
+   }
+ 
+-  if (is_linux || is_mac || is_win) {
++  if (is_linux || is_mac || is_win || is_gtos) {
+     public += [
+       "linux_mac_windows/parent_access_dialog_result_observer.h",
+       "linux_mac_windows/parent_access_view.h",
+@@ -199,7 +199,7 @@ source_set("impl") {
+     ]
+   }
+ 
+-  if (is_linux || is_mac || is_win) {
++  if (is_linux || is_mac || is_win || is_gtos) {
+     sources += [
+       "linux_mac_windows/parent_access_dialog_result_observer.cc",
+       "linux_mac_windows/parent_access_view.cc",

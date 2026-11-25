@@ -37,6 +37,18 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/supervised_user/BUILD.gn':
+        'a8b2dc2adb90d62cb8b60120b8b8bb4a131b5c53b8caef04adeb33998ed57d32',
+    'chrome/browser/supervised_user/classify_url_navigation_throttle.cc':
+        'ab2ad91857a6d4e47998d1749079989344b3d40dbdc70783fc75712d4823e333',
+    'chrome/browser/supervised_user/supervised_user_browser_utils.cc':
+        'b234063cbfff621aff9bd6cbf5c108f6526dfed80ba9230d5083a02913b7c953',
+    'chrome/browser/supervised_user/supervised_user_browser_utils.h':
+        '143acdf2a2f198b7c9cc97908ac5e781d6793ba44d987a2650feae5310d8a963',
+    'chrome/browser/supervised_user/supervised_user_google_auth_navigation_throttle.cc':
+        'a108c5f660d1763f73a3f47dc468980a4a685e53de68257c49343f164e1b790f',
+    'chrome/browser/supervised_user/supervised_user_navigation_observer.cc':
+        '3ea02bfa72e794764c186a6d466936a607e7562b4d1f17cdde7be4b16776234c',
     'chrome/browser/importer/firefox_profile_lock_posix.cc':
         'ad54b231e927950954387c85a1bfea72231f2fe4915c8d096c5e95842c407621',
     'chrome/browser/lifetime/switch_utils.cc':
