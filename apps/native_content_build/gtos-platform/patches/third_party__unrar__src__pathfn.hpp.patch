@@ -1,0 +1,11 @@
+--- a/third_party/unrar/src/pathfn.hpp
++++ b/third_party/unrar/src/pathfn.hpp
+@@ -11,7 +11,7 @@
+ void SetExt(std::wstring &Name,std::wstring NewExt);
+ void RemoveExt(std::wstring &Name);
+ void SetSFXExt(std::wstring &SFXName);
+-wchar *GetExt(const wchar *Name);
++const wchar *GetExt(const wchar *Name);
+ std::wstring GetExt(const std::wstring &Name);
+ std::wstring::size_type GetExtPos(const std::wstring &Name);
+ bool CmpExt(const std::wstring &Name,const std::wstring &Ext);

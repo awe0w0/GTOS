@@ -1,0 +1,36 @@
+--- a/third_party/unrar/src/os.hpp
++++ b/third_party/unrar/src/os.hpp
+@@ -132,5 +132,7 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
++#if !defined(__GTOS__) || !defined(CHROMIUM_UNRAR)
+ #include <sys/file.h>
++#endif
+ #if defined(__QNXNTO__)
+   #include <sys/param.h>
+@@ -138,12 +140,14 @@
+ #ifdef _APPLE
+   #include <sys/sysctl.h>
+ #endif
++#if !defined(__GTOS__)
+ #ifndef SFX_MODULE
+     #include <sys/statvfs.h>
+ #endif
+ #include <pwd.h>
+ #include <grp.h>
++#endif
+ #include <wchar.h>
+ #include <wctype.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -155,8 +159,10 @@
+ #include <errno.h>
+ #include <dirent.h>
+ #include <time.h>
++#if !defined(__GTOS__)
+ #include <signal.h>
+ #include <utime.h>
++#endif
+ #include <locale.h>
+ 
+ #if !defined(CHROMIUM_UNRAR)

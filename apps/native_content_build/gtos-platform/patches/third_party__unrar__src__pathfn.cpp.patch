@@ -1,0 +1,21 @@
+--- a/third_party/unrar/src/pathfn.cpp
++++ b/third_party/unrar/src/pathfn.cpp
+@@ -126,7 +126,7 @@
+ 
+ 
+ // 'Ext' is an extension with the leading dot, like L".rar".
+-wchar *GetExt(const wchar *Name)
++const wchar *GetExt(const wchar *Name)
+ {
+   return Name==NULL ? NULL:wcsrchr(PointToName(Name),'.');
+ }
+@@ -692,6 +692,9 @@
+     if (Src!=Dest)
+       Dest=Src; // Copy source to destination in case of failure.
+   }
++#elif defined(__GTOS__)
++  // Native paths resolve from the mounted volume root.
++  Dest=IsFullPath(Src) ? Src : L"/"+Src;
+ #elif defined(_UNIX)
+   if (IsFullPath(Src))
+     Dest.clear();

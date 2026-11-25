@@ -1,0 +1,21 @@
+--- a/third_party/unrar/src/hardlinks.cpp
++++ b/third_party/unrar/src/hardlinks.cpp
+@@ -1,5 +1,11 @@
+ bool ExtractHardlink(CommandData *Cmd,const std::wstring &NameNew,const std::wstring &NameExisting)
+ {
++#ifdef __GTOS__
++  // Native volumes cannot create hard links. Reject before creating a path.
++  uiMsg(UIERROR_HLINKCREATE,NameNew);
++  ErrHandler.SetErrorCode(RARX_CREATE);
++  return false;
++#else
+   if (!FileExist(NameExisting))
+   {
+     uiMsg(UIERROR_HLINKCREATE,NameNew);
+@@ -33,5 +39,6 @@
+ #else
+   return false;
+ #endif
++#endif
+ }
+ 

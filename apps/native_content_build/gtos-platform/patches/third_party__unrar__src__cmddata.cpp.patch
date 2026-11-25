@@ -1,0 +1,31 @@
+--- a/third_party/unrar/src/cmddata.cpp
++++ b/third_party/unrar/src/cmddata.cpp
+@@ -1211,7 +1211,15 @@
+ uint CommandData::GetExclAttr(const wchar *Str,bool &Dir)
+ {
+   if (IsDigit(*Str))
++#ifdef __GTOS__
++  {
++    std::string Number;
++    WideToChar(Str,Number);
++    return strtol(Number.c_str(),NULL,0);
++  }
++#else
+     return wcstol(Str,NULL,0);
++#endif
+ 
+   uint Attr=0;
+   while (*Str!=0)
+@@ -1223,7 +1231,12 @@
+         break;
+ #ifdef _UNIX
+       case 'V':
++#ifdef __GTOS__
++        // Character device tag in the archive's Unix mode field.
++        Attr|=0020000;
++#else
+         Attr|=S_IFCHR;
++#endif
+         break;
+ #elif defined(_WIN_ALL)
+       case 'R':

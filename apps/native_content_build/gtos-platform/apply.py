@@ -85,6 +85,38 @@ BROWSER_PORTABILITY_INPUTS = {
         '92588e3a6391c76711e4ee601152da474f116a88daa4550ed0b76d11d0f698f7',
     'third_party/lzma_sdk/src/C/7zFile.c':
         'dcdb148580ee3d7ab8bc557d3cae8741f88735eca883e569b3183a60a8e4830d',
+    'third_party/unrar/BUILD.gn':
+        '395a0a5cbb54ee28ebcf6fe1292b5f7dfa2cd89cbc760a1c174e8e3be6522c9a',
+    'third_party/unrar/src/arcread.cpp':
+        'c0d753737112caee71fb80466fb3576a33888ff890094d7dd57c6d340ffb6bf1',
+    'third_party/unrar/src/cmddata.cpp':
+        '1a7afeee18e6227aaac9b6efc0a3f433e613cd5c6cc688fb3bd463605c8b58c6',
+    'third_party/unrar/src/consio.cpp':
+        '03610e8175891799e1d14820ee79c49323ab94f41f26f26ffad859726513f7cc',
+    'third_party/unrar/src/errhnd.cpp':
+        'dad29080fd72f28880ae9a69fe0bab5f1d4fa22f9c466468b641e17fa196e616',
+    'third_party/unrar/src/extinfo.cpp':
+        '9ba146f10cf05e11559468f0f37db55962a980d03d3a72259fe33bfd31740157',
+    'third_party/unrar/src/file.cpp':
+        '1eb32c4a2637066154604d3e9e2ac7907942c9eaa98465e1cc82b6abe3ddad25',
+    'third_party/unrar/src/filefn.cpp':
+        '89aebc180eca5e2fcb0e9d8fcfdb314867fd7fb265795dc3c1ecae803aaa9056',
+    'third_party/unrar/src/hardlinks.cpp':
+        '4c81eb2a9f483724fc3a71ace57e66df6aede869eb10c488c17a24f77e1569c7',
+    'third_party/unrar/src/headers.hpp':
+        '9a6a655ea1af84f6a3e5f9c72394a4d8d08b37ecd15e64108973b5725dca8e72',
+    'third_party/unrar/src/os.hpp':
+        '87280efffeb96dd0f1dc42cbc35d9220d2626dd1053702e128e49149b501fb55',
+    'third_party/unrar/src/pathfn.cpp':
+        'fadc2e4cd0b41d5da7fa72a16dfe1ba474c29bfef0f9069f91e96dcdd9fdd0af',
+    'third_party/unrar/src/pathfn.hpp':
+        '4e34ddbca6fed571b5587108515f30e2cef4ac5c549911cfb104caa80a643ce4',
+    'third_party/unrar/src/secpassword.cpp':
+        'e723d328c40711e1704442c33003d0ff6f6a2f53a3df194af4954919413814f5',
+    'third_party/unrar/src/strfn.cpp':
+        'f798188caa31053a6c8bf89aa7e087fb8daa1271428dd4d9e66e61b39b8cbd9f',
+    'third_party/unrar/src/unicode.cpp':
+        '6cc93cfa78914be1529fa4bebddbc22fbe5c7fe84c81b5757f9874a14b2cd502',
     'ui/base/accelerators/command.cc':
         '4f41dcaf3305f67c9ad76c754644a7b41852000745196917b3f740a8f51332a8',
     'ui/webui/resources/mojo/BUILD.gn':
@@ -848,6 +880,7 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'build/config/gtos/runtime/wide_string_gtos.cc': 'runtime/wide_string_gtos.cc',
     'chrome/browser/shell_integration_gtos.cc': 'browser/shell_integration_gtos.cc',
     'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
     'content/shell/browser/shell_platform_delegate_gtos.cc': 'browser/shell_platform_delegate_gtos.cc',

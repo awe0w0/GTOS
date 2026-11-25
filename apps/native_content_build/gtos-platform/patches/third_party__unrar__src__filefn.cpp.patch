@@ -1,0 +1,62 @@
+--- a/third_party/unrar/src/filefn.cpp
++++ b/third_party/unrar/src/filefn.cpp
+@@ -1,5 +1,9 @@
+ #include "rar.hpp"
+ 
++#ifdef __GTOS__
++#include <process/identity_abi.h>
++#endif
++
+ MKDIR_CODE MakeDir(const std::wstring &Name,bool SetAttr,uint Attr)
+ {
+ #ifdef _WIN_ALL
+@@ -157,7 +157,7 @@
+       uiUserFree.u.HighPart<=uiTotalFree.u.HighPart)
+     return INT32TO64(uiUserFree.u.HighPart,uiUserFree.u.LowPart);
+   return 0;
+-#elif defined(_UNIX)
++#elif defined(_UNIX) && !defined(__GTOS__)
+   std::wstring Root;
+   GetPathWithSep(Name,Root);
+   std::string RootA;
+@@ -260,6 +264,10 @@
+ {
+ #ifdef _WIN_ALL
+   return (FileAttr & (FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_HIDDEN))==0;
++#elif defined(__GTOS__)
++  // Test the permission bits encoded in the archive's Unix attributes.
++  constexpr uint OwnerReadWrite=0600;
++  return (FileAttr & OwnerReadWrite)==OwnerReadWrite;
+ #else
+   return (FileAttr & (S_IRUSR|S_IWUSR))==(S_IRUSR|S_IWUSR);
+ #endif
+@@ -271,7 +279,7 @@
+ #ifdef _WIN_ALL
+   SetFileAttr(Name,0);
+ #endif
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+   std::string NameA;
+   WideToChar(Name,NameA);
+   chmod(NameA.c_str(),S_IRUSR|S_IWUSR|S_IXUSR);
+@@ -342,6 +350,8 @@
+   uint PID=0;
+ #ifdef _WIN_ALL
+   PID=(uint)GetCurrentProcessId();
++#elif defined(__GTOS__)
++  PID=gtos::native::CurrentProcessIdentity().process_id;
+ #elif defined(_UNIX)
+   PID=(uint)getpid();
+ #endif
+@@ -483,7 +493,11 @@
+ #else
+   std::string NameA;
+   WideToChar(Name,NameA);
++#ifdef __GTOS__
++  bool Success=unlink(NameA.c_str())==0;
++#else
+   bool Success=remove(NameA.c_str())==0;
++#endif
+   return Success;
+ #endif
+ }

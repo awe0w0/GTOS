@@ -1,0 +1,11 @@
+--- a/third_party/unrar/src/file.cpp
++++ b/third_party/unrar/src/file.cpp
+@@ -765,7 +765,7 @@
+ 
+ void File::SetCloseFileTimeByName(const std::wstring &Name,RarTime *ftm,RarTime *fta)
+ {
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+   bool setm=ftm!=NULL && ftm->IsSet();
+   bool seta=fta!=NULL && fta->IsSet();
+   if (setm || seta)

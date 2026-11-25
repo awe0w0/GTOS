@@ -1,0 +1,15 @@
+--- a/third_party/unrar/BUILD.gn
++++ b/third_party/unrar/BUILD.gn
+@@ -109,6 +109,12 @@
+     "UNRAR_NO_EXCEPTIONS",
+   ]
+ 
++  if (is_gtos) {
++    # The parallel decoder's POSIX semaphore API is unavailable in the SDK.
++    defines -= [ "RAR_SMP" ]
++    sources += [ "//build/config/gtos/runtime/wide_string_gtos.cc" ]
++  }
++
+   if (use_fuzzing_engine) {
+     defines += [ "CHROMIUM_UNRAR_FUZZER" ]
+   }

@@ -1,0 +1,20 @@
+--- a/third_party/unrar/src/errhnd.cpp
++++ b/third_party/unrar/src/errhnd.cpp
+@@ -146,7 +146,7 @@
+ 
+ void ErrorHandler::GeneralErrMsg(const wchar *fmt,...)
+ {
+-#ifndef RARDLL
++#if !defined(RARDLL) && (!defined(__GTOS__) || !defined(SILENT))
+   va_list arglist;
+   va_start(arglist,fmt);
+ 
+@@ -326,7 +326,7 @@
+   EnableBreak=Enable;
+ #ifdef _WIN_ALL
+   SetConsoleCtrlHandler(Enable ? ProcessSignal:NULL,TRUE);
+-#else
++#elif !defined(__GTOS__)
+   signal(SIGINT,Enable ? ProcessSignal:SIG_IGN);
+   signal(SIGTERM,Enable ? ProcessSignal:SIG_IGN);
+ #endif

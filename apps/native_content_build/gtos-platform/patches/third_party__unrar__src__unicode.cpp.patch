@@ -1,0 +1,28 @@
+--- a/third_party/unrar/src/unicode.cpp
++++ b/third_party/unrar/src/unicode.cpp
+@@ -1,5 +1,7 @@
+ #include "rar.hpp"
++#ifndef __GTOS__
+ #define MBFUNCTIONS
++#endif
+ 
+ #if defined(_UNIX) && defined(MBFUNCTIONS)
+ 
+@@ -27,7 +29,7 @@
+     RetCode=false;
+ 
+ // wcstombs is broken in Android NDK r9.
+-#elif defined(_APPLE)
++#elif defined(_APPLE) || defined(__GTOS__)
+   WideToUtf(Src,Dest,DestSize);
+ 
+ #elif defined(MBFUNCTIONS)
+@@ -94,6 +96,8 @@
+ // mbstowcs is broken in Android NDK r9.
+ #elif defined(_APPLE)
+   UtfToWide(Src,Dest,DestSize);
++#elif defined(__GTOS__)
++  RetCode=UtfToWide(Src,Dest,DestSize);
+ 
+ #elif defined(MBFUNCTIONS)
+   mbstate_t ps;

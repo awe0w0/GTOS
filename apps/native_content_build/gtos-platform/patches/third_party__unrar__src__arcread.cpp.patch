@@ -1,0 +1,30 @@
+--- a/third_party/unrar/src/arcread.cpp
++++ b/third_party/unrar/src/arcread.cpp
+@@ -1212,7 +1212,7 @@
+               Raw->GetB(hd->UnixGroupName,Length);
+               hd->UnixGroupName[Length]=0;
+             }
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+             if (hd->UnixOwnerNumeric)
+               hd->UnixOwnerID=(uid_t)Raw->GetV();
+             if (hd->UnixGroupNumeric)
+@@ -1368,6 +1368,10 @@
+   // but we set attributes with chmod later, so we need to calculate
+   // resulting attributes here. We do it only for non-Unix archives.
+   // We restore native Unix attributes as is, because it can be backup.
++#ifdef __GTOS__
++  // The GTOS filesystem does not apply a process creation mask.
++  constexpr mode_t mask = 0;
++#else
+   static mode_t mask = (mode_t) -1;
+ 
+   if (mask == (mode_t) -1)
+@@ -1379,6 +1383,7 @@
+     // Restore the original umask value, which was changed to 022 above.
+     umask(mask);
+   }
++#endif
+ 
+   switch(FileHead.HSType)
+   {

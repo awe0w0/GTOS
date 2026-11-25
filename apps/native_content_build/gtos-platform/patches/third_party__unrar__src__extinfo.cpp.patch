@@ -1,0 +1,29 @@
+--- a/third_party/unrar/src/extinfo.cpp
++++ b/third_party/unrar/src/extinfo.cpp
+@@ -8,7 +8,7 @@
+ #include "win32lnk.cpp"
+ #endif
+ 
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+ #include "uowners.cpp"
+ #ifdef SAVE_LINKS
+ #include "ulinks.cpp"
+@@ -42,7 +42,7 @@
+ // RAR3 and RAR5 service header extra records.
+ void SetExtraInfo(CommandData *Cmd,Archive &Arc,const std::wstring &Name)
+ {
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+   if (!Cmd->Test && Cmd->ProcessOwners && Arc.Format==RARFMT15 &&
+       Arc.SubHead.CmpName(SUBHEAD_TYPE_UOWNER))
+     ExtractUnixOwner30(Arc,Name.c_str());
+@@ -59,7 +59,7 @@
+ // Extra data stored directly in file header.
+ void SetFileHeaderExtra(CommandData *Cmd,Archive &Arc,const std::wstring &Name)
+ {
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+    if (Cmd->ProcessOwners && Arc.Format==RARFMT50 && Arc.FileHead.UnixOwnerSet)
+      SetUnixOwner(Arc,Name);
+ #endif

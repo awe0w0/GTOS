@@ -1,0 +1,12 @@
+--- a/third_party/unrar/src/consio.cpp
++++ b/third_party/unrar/src/consio.cpp
+@@ -41,6 +41,9 @@
+   if (!StderrRedirected)
+     _setmode(_fileno(stderr), _O_U16TEXT);
+ #endif
++#elif defined(__GTOS__)
++  // Chromium's native archive worker has no controlling terminal.
++  StdoutRedirected=StderrRedirected=StdinRedirected=true;
+ #elif defined(_UNIX)
+   StdoutRedirected=!isatty(fileno(stdout));
+   StderrRedirected=!isatty(fileno(stderr));

@@ -1,0 +1,14 @@
+--- a/third_party/unrar/src/headers.hpp
++++ b/third_party/unrar/src/headers.hpp
+@@ -254,9 +254,9 @@
+   bool UnixOwnerSet,UnixOwnerNumeric,UnixGroupNumeric;
+   char UnixOwnerName[256],UnixGroupName[256];
+-#ifdef _UNIX
++#if defined(_UNIX) && !defined(__GTOS__)
+   uid_t UnixOwnerID;
+   gid_t UnixGroupID;
+-#else // Need these Unix fields in Windows too for 'list' command.
++#else // The list command still needs the archive's numeric owner and group.
+   uint UnixOwnerID;
+   uint UnixGroupID;
+ #endif
