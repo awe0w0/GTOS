@@ -37,6 +37,10 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/process_singleton.h':
+        '54a171c9b1a46604ff2a98ae414b2e8db5932d7856a0da5af734ae06f830b89e',
+    'chrome/browser/BUILD.gn':
+        '42332ce00bcfae2c6f57eea25149cb873334a2f65238e96c2572949950c714d4',
     'chrome/common/crash_keys.cc':
         '8b0bbeaeaef1f6de3cd1ec954068055764e1f8f275d22f6ab8f3c37d6447950c',
     'components/omnibox/browser/on_device_head_model.cc':
@@ -884,6 +888,7 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',
     'build/config/gtos/runtime/wide_string_gtos.cc': 'runtime/wide_string_gtos.cc',
     'chrome/browser/shell_integration_gtos.cc': 'browser/shell_integration_gtos.cc',
     'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
@@ -1115,6 +1120,7 @@ ADDITIONS = {
 
 # Patch private copies of the qualified platform sources.
 PATCHED_ADDITIONS = {
+    'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',
     'third_party/libc++abi/src/src/gtos/cxa_guard_impl.h',
     'build/config/gtos/runtime/platform_file.cpp',
     'third_party/boringssl/src/crypto/thread_gtos.cc',

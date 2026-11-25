@@ -1,0 +1,106 @@
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -189,6 +189,9 @@
+ 
+ source_set("shell_integration") {
+   sources = [ "shell_integration.h" ]
++  if (is_gtos) {
++    sources += [ "shell_integration_gtos.cc" ]
++  }
+   if (is_win) {
+     sources += [ "shell_integration_win.h" ]
+   }
+@@ -531,21 +534,32 @@
+     deps = [ ":chrome_browser_main" ]
+   }
+ 
+-  source_set("process_singleton_posix") {
+-    sources = [ "process_singleton_posix.cc" ]
+-    deps = [
+-      ":process_singleton",
+-      ":process_singleton_internal",
+-      "//chrome/common",
+-      "//chrome/common:non_code_constants",
+-      "//content/public/browser",
+-      "//ui/base",
+-    ]
+-    if (is_linux || is_chromeos) {
+-      deps += [ "//chrome/browser/ui/dialogs:process_singleton_dialog_linux" ]
++  if (is_gtos) {
++    source_set("process_singleton_gtos") {
++      sources = [ "process_singleton_gtos.cc" ]
++      deps = [
++        ":process_singleton",
++        "//base",
++        "//build/config/gtos/runtime:native_file_api",
++      ]
+     }
+-
+-    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
++  } else {
++    source_set("process_singleton_posix") {
++      sources = [ "process_singleton_posix.cc" ]
++      deps = [
++        ":process_singleton",
++        ":process_singleton_internal",
++        "//chrome/common",
++        "//chrome/common:non_code_constants",
++        "//content/public/browser",
++        "//ui/base",
++      ]
++      if (is_linux || is_chromeos) {
++        deps += [ "//chrome/browser/ui/dialogs:process_singleton_dialog_linux" ]
++      }
++
++      public_deps = [ "//chrome/browser:browser_public_dependencies" ]
++    }
+   }
+ }
+ 
+@@ -2611,7 +2625,6 @@
+       "//chrome/browser/profile_resetter:impl",
+       "//chrome/browser/record_replay",
+       "//chrome/browser/record_replay:impl",
+-      "//chrome/browser/screen_ai:screen_ai_service_router_factory",
+       "//chrome/browser/sharing_hub",
+       "//chrome/browser/sharing_hub:impl",
+       "//chrome/browser/smart_card",
+@@ -2712,6 +2725,10 @@
+       "//ui/web_dialogs",
+     ]
+ 
++    if (enable_screen_ai_service) {
++      deps += [ "//chrome/browser/screen_ai:screen_ai_service_router_factory" ]
++    }
++
+     if (is_win || is_chromeos) {
+       deps += [ "//chrome/browser/ui/webui/signin:inline_login_impl" ]
+     }
+@@ -2729,10 +2746,14 @@
+         # TODO(crbug.com/369883710): Remove this dependency when
+         # profiles/profile_manager.h gets componentized.
+         "//chrome/browser/ui/startup/default_browser_prompt:impl",
+-        "//chrome/browser/ui/webui/app_home",
+-        "//chrome/browser/ui/webui/app_home:impl",
+         "//chrome/browser/ui/webui/signin:profile_impl",
+       ]
++      if (!is_gtos) {
++        deps += [
++          "//chrome/browser/ui/webui/app_home",
++          "//chrome/browser/ui/webui/app_home:impl",
++        ]
++      }
+ 
+       if (is_win) {
+         deps +=
+@@ -2740,7 +2761,9 @@
+       }
+     }
+ 
+-    if (!is_win) {
++    if (is_gtos) {
++      deps += [ ":process_singleton_gtos" ]
++    } else if (!is_win) {
+       deps += [ ":process_singleton_posix" ]
+     }
+   }

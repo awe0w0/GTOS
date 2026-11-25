@@ -278,6 +278,17 @@ if platform:
         with destination.open('xb') as stream:
             stream.write(data)
         print('BROWSER_SDK_INPUT', rel, port.ADDITION_SHA256[rel], flush=True)
+        rel = 'chrome/browser/process_singleton_gtos.cc'
+        destination = port.private_target(view.resolve(), rel)
+        source = port.addition_source(view, rel, port.ADDITIONS[rel])
+        data = source.read_bytes()
+        if destination.is_symlink():
+            destination.unlink()
+        with destination.open('xb') as stream:
+            stream.write(data)
+        destination.chmod(0o444)
+        assert source.read_bytes() == destination.read_bytes() == data, rel
+        print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
         # Compose the platform-independent clipboard policy engine.
         replace('components/enterprise/buildflags/buildflags.gni',
                 '7e68ca21ed93cd845737bb05fc701d3fb7f78a7745ab2d1dbc3924a6ec4517ee', [
@@ -557,19 +568,6 @@ if platform:
              b'void AXTreeFixingServicesRouter::MakeMainNodeRequestToScreenAI('),
             (b'void AXTreeFixingServicesRouter::IdentifyHeadings(',
              b'#endif\n\nvoid AXTreeFixingServicesRouter::IdentifyHeadings('),
-        ])
-        replace('chrome/browser/BUILD.gn',
-                '42332ce00bcfae2c6f57eea25149cb873334a2f65238e96c2572949950c714d4', [
-            (b'source_set("shell_integration") {\n  sources = [ "shell_integration.h" ]',
-             b'source_set("shell_integration") {\n  sources = [ "shell_integration.h" ]\n  if (is_gtos) {\n    sources += [ "shell_integration_gtos.cc" ]\n  }'),
-            # App Home manages OS-installed apps and launch-on-login. The
-            # native browser core and profile services do not require it.
-            (b'        "//chrome/browser/ui/webui/app_home",\n        "//chrome/browser/ui/webui/app_home:impl",\n        "//chrome/browser/ui/webui/signin:profile_impl",\n      ]',
-             b'        "//chrome/browser/ui/webui/signin:profile_impl",\n      ]\n      if (!is_gtos) {\n        deps += [\n          "//chrome/browser/ui/webui/app_home",\n          "//chrome/browser/ui/webui/app_home:impl",\n        ]\n      }'),
-            (b'      "//chrome/browser/record_replay:impl",\n      "//chrome/browser/screen_ai:screen_ai_service_router_factory",\n',
-             b'      "//chrome/browser/record_replay:impl",\n'),
-            (b'      "//ui/web_dialogs",\n    ]\n\n    if (is_win || is_chromeos) {\n      deps += [ "//chrome/browser/ui/webui/signin:inline_login_impl" ]',
-             b'      "//ui/web_dialogs",\n    ]\n\n    if (enable_screen_ai_service) {\n      deps += [ "//chrome/browser/screen_ai:screen_ai_service_router_factory" ]\n    }\n\n    if (is_win || is_chromeos) {\n      deps += [ "//chrome/browser/ui/webui/signin:inline_login_impl" ]'),
         ])
         replace('chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc',
                 '14095a24209d175c922f860d30537ebde31112db7508fa4fbda3515b10481608', [
