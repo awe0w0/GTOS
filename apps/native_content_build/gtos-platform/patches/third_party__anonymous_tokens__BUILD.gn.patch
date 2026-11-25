@@ -1,0 +1,13 @@
+--- a/third_party/anonymous_tokens/BUILD.gn
++++ b/third_party/anonymous_tokens/BUILD.gn
+@@ -368,6 +368,10 @@
+     # `allow` the way Cargo does for dependencies, rather than enforcing
+     # Chromium's first-party `-D warnings`.
+     rustflags = [ "--cap-lints=allow" ]
++    if (is_gtos) {
++      configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++      rustflags += [ "-Zallow-features=restricted_std" ]
++    }
+     deps = [
+       "//third_party/boringssl:bssl_sys",
+       "//third_party/rust/subtle/v2:lib",

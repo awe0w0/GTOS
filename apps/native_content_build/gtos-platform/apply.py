@@ -37,6 +37,8 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/net/profile_network_context_service.cc':
+        '4ea0e2949e8b9578f6f07bd625814092b61b41d7e356156289392443e1dca12c',
     'chrome/browser/resources/certificate_manager/certificate_manager.html.ts':
         '329916414b6940d0b1c6da902096a6bd8775e1283770ef17748e828a7f8ad065',
     'chrome/browser/resources/certificate_manager/certificate_manager.ts':
@@ -77,6 +79,12 @@ BROWSER_PORTABILITY_INPUTS = {
         '14cc23ce91fabc0db09a7d6865239d966c8d960ecc2f2487e12e7255a03a4528',
     'extensions/common/value_counter.h':
         '4678b921af67a86598ba5c9b128681191e55061b3250231ec12d50c4bcec556b',
+    'third_party/anonymous_tokens/BUILD.gn':
+        'bfccc506c92de6ba64fcdea7f1add80914100c777f50f703ac8ce5ad19b325a6',
+    'third_party/anonymous_tokens/src/athm/src/lib.rs':
+        '92588e3a6391c76711e4ee601152da474f116a88daa4550ed0b76d11d0f698f7',
+    'third_party/lzma_sdk/src/C/7zFile.c':
+        'dcdb148580ee3d7ab8bc557d3cae8741f88735eca883e569b3183a60a8e4830d',
     'ui/base/accelerators/command.cc':
         '4f41dcaf3305f67c9ad76c754644a7b41852000745196917b3f740a8f51332a8',
     'ui/webui/resources/mojo/BUILD.gn':

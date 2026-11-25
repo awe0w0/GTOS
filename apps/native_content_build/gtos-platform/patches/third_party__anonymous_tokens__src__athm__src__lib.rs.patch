@@ -1,0 +1,11 @@
+--- a/third_party/anonymous_tokens/src/athm/src/lib.rs
++++ b/third_party/anonymous_tokens/src/athm/src/lib.rs
+@@ -58,6 +58,8 @@
+ //! 4. Client unblinds with [`finalize_token`]
+ //! 5. Server verifies with [`verify_token`]
+ 
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
++
+ pub(crate) mod backend;
+ 
+ use backend::{AthmBackend, DefaultBackend, Point as ProjectivePoint, Scalar};

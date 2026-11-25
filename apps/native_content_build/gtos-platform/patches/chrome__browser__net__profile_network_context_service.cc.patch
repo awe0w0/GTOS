@@ -1,0 +1,34 @@
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -136,3 +136,3 @@
+-#if BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_GTOS)
+ #include "net/ssl/client_cert_store_empty.h"
+-#endif  // BUILDFLAG(IS_ANDROID)
++#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_GTOS)
+@@ -144,3 +144,3 @@
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_ANDROID)
++    BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_GTOS)
+ #include "chrome/browser/enterprise/client_certificates/certificate_provisioning_service_factory.h"
+@@ -323,3 +323,3 @@
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_ANDROID)
++    BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_GTOS)
+ std::unique_ptr<net::ClientCertStore> GetWrappedCertStore(
+@@ -348,3 +348,3 @@
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+-        // BUILDFLAG(IS_ANDROID)
++        // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_GTOS)
+ 
+@@ -1305,5 +1305,10 @@
+   return GetWrappedCertStore(profile_,
+                              std::make_unique<net::ClientCertStoreEmpty>());
++#elif BUILDFLAG(IS_GTOS)
++  // GTOS has no system client certificate store. Keep Chromium's profile
++  // and browser certificate provisioning services available.
++  return GetWrappedCertStore(profile_,
++                             std::make_unique<net::ClientCertStoreEmpty>());
+ #else
+ #error Unknown platform.
+ #endif
