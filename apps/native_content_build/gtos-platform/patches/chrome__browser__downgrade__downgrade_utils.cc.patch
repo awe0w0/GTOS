@@ -1,0 +1,40 @@
+--- a/chrome/browser/downgrade/downgrade_utils.cc
++++ b/chrome/browser/downgrade/downgrade_utils.cc
+@@ -12,7 +12,7 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include <windows.h>
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ #include "base/files/file.h"
+ #endif
+ 
+@@ -35,9 +35,19 @@
+   auto result = ::MoveFileEx(source.value().c_str(), target.value().c_str(), 0);
+   PLOG_IF(ERROR, !result) << source << " -> " << target;
+   return result;
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+   // Windows compatibility: if |target| exists, |source| and |target|
+   // must be the same type, either both files, or both directories.
++#if BUILDFLAG(IS_GTOS)
++  base::File::Info target_info;
++  if (base::GetFileInfo(target, &target_info)) {
++    base::File::Info source_info;
++    if (!base::GetFileInfo(source, &source_info) ||
++        target_info.is_directory != source_info.is_directory) {
++      return false;
++    }
++  }
++#else
+   base::stat_wrapper_t target_info;
+   if (base::File::Stat(target, &target_info) == 0) {
+     base::stat_wrapper_t source_info;
+@@ -47,6 +57,7 @@
+     if (S_ISDIR(target_info.st_mode) != S_ISDIR(source_info.st_mode))
+       return false;
+   }
++#endif
+ 
+   auto result = rename(source.value().c_str(), target.value().c_str());
+   PLOG_IF(ERROR, result) << source << " -> " << target;

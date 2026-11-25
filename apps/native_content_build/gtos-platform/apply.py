@@ -37,6 +37,12 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc':
+        'e5d04b6ac06b1ddd1a9337ebe11dd5616bbfbba855ef763b01fd23af841ae2bb',
+    'chrome/browser/downgrade/downgrade_utils.cc':
+        '930d9e875e2a29f985997683343f121e600220685663872caf589e5ca158ee4c',
+    'chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc':
+        '111870c75e4476800a2e82c2a4321908c6eb391bd1e7956f10e0101e0338c993',
     'components/regional_capabilities/regional_capabilities_service.h':
         '6a4a7426af8984df8222b900215ca851563b332583f5394acd98b91e437b66f8',
     'components/regional_capabilities/regional_capabilities_service.cc':

@@ -1,0 +1,51 @@
+--- a/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
++++ b/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
+@@ -127,7 +127,9 @@
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+ #include "ui/webui/color_change_listener/color_change_handler.h"
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ #include "ui/webui/resources/cr_components/app_management/app_management.mojom.h"
++#endif
+ #include "ui/webui/resources/cr_components/color_change_listener/color_change_listener.mojom.h"
+ #include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
+ #include "ui/webui/resources/cr_components/customize_color_scheme_mode/customize_color_scheme_mode.mojom.h"
+@@ -154,13 +156,17 @@
+ #include "chrome/browser/ui/webui/intro/sign_in_promo.mojom.h"  // nogncheck
+ #include "chrome/browser/ui/webui/intro/welcome.mojom.h"  // nogncheck
+ #include "chrome/browser/ui/webui/on_device_translation_internals/on_device_translation_internals_ui.h"
++#include "chrome/browser/ui/webui/updater/updater_ui.h"
++#include "chrome/browser/ui/webui/updater/updater_ui.mojom.h"
++#include "chrome/browser/ui/webui/whats_new/whats_new_ui.h"
++#endif
++
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_GTOS)
+ #include "chrome/browser/ui/webui/signin/history_sync_optin/history_sync_optin.mojom.h"
+ #include "chrome/browser/ui/webui/signin/history_sync_optin/history_sync_optin_ui.h"
+ #include "chrome/browser/ui/webui/signin/profile_customization_ui.h"
+ #include "chrome/browser/ui/webui/signin/profile_picker_ui.h"
+-#include "chrome/browser/ui/webui/updater/updater_ui.h"
+-#include "chrome/browser/ui/webui/updater/updater_ui.mojom.h"
+-#include "chrome/browser/ui/webui/whats_new/whats_new_ui.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -510,10 +516,17 @@
+       on_device_translation_internals::mojom::PageHandlerFactory,
+       OnDeviceTranslationInternalsUI>(map);
+ 
++#endif
++
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_GTOS)
+   if (syncer::IsReplaceSyncPromosWithSignInPromosEnabled()) {
+     RegisterWebUIControllerInterfaceBinder<
+         history_sync_optin::mojom::PageHandlerFactory, HistorySyncOptinUI>(map);
+   }
++#endif
++
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   RegisterWebUIControllerInterfaceBinder<
+       intro::mojom::SignInCelebrationPageHandlerFactory, IntroUI>(map);
+   RegisterWebUIControllerInterfaceBinder<intro::mojom::IntroPageHandlerFactory,
