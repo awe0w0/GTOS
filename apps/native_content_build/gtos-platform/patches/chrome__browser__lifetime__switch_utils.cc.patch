@@ -1,0 +1,13 @@
+--- a/chrome/browser/lifetime/switch_utils.cc
++++ b/chrome/browser/lifetime/switch_utils.cc
+@@ -28,7 +28,10 @@ constexpr const char* kSwitchesToRemoveOnAutorestart[] = {
+ #if BUILDFLAG(IS_WIN)
+     switches::kFromInstaller,
+ #endif
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || \
++    BUILDFLAG(IS_WIN)
+     switches::kGuest,
++#endif
+     switches::kIncognito,
+ #if BUILDFLAG(IS_WIN)
+     switches::kIsolated,

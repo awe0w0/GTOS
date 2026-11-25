@@ -37,6 +37,12 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/importer/firefox_profile_lock_posix.cc':
+        'ad54b231e927950954387c85a1bfea72231f2fe4915c8d096c5e95842c407621',
+    'chrome/browser/lifetime/switch_utils.cc':
+        '304ed27bf406ed9cf6d7648c027fdd5654eadf8cde2bdd611e0c5f55dde9bdc2',
+    'chrome/browser/ui/webui/print_preview/pdf_printer_handler.cc':
+        '50b19d2189401e5ec20c5bba65499ba52e6f4684b0d45799d09a8edd62ea8078',
     'chrome/browser/media/webrtc/webrtc_text_log_handler.cc':
         'fcad2c2caf377812d127dc729c11680cac40a4f36da6166290381281fd6177f1',
     'chrome/browser/extensions/external_pref_loader.cc':

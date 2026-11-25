@@ -1022,19 +1022,6 @@ if platform:
         ):
             replace(rel, expected, [(b'#elif BUILDFLAG(IS_POSIX)',
                                      b'#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)')])
-        replace('chrome/browser/importer/firefox_profile_lock_posix.cc',
-                'ad54b231e927950954387c85a1bfea72231f2fe4915c8d096c5e95842c407621', [
-            (b'#include "base/files/file_util.h"\n',
-             b'#include "base/files/file_util.h"\n#include "build/build_config.h"\n'),
-            (b'  bool fcntl_lock = LockWithFcntl();',
-             b'#if BUILDFLAG(IS_GTOS)\n  // Direct access to a live Firefox profile is unsupported.\n  return;\n#else\n  bool fcntl_lock = LockWithFcntl();'),
-            (b'    lock_fd_ = open(old_lock_file_.value().c_str(), O_CREAT | O_EXCL, 0644);\n  }\n}',
-             b'    lock_fd_ = open(old_lock_file_.value().c_str(), O_CREAT | O_EXCL, 0644);\n  }\n#endif\n}'),
-            (b'bool FirefoxProfileLock::LockWithFcntl() {',
-             b'#if !BUILDFLAG(IS_GTOS)\nbool FirefoxProfileLock::LockWithFcntl() {'),
-            (b'    // We have the lock.\n    return true;\n  }\n}\n',
-             b'    // We have the lock.\n    return true;\n  }\n}\n#endif  // !BUILDFLAG(IS_GTOS)\n'),
-        ])
         replace('chrome/browser/media/webrtc/BUILD.gn',
                 '2143fd15edcc9e65ab53b9e6adea8fa2319bfbd126306f3c9689ecda815105eb', [
             (b'assert(is_win || is_mac || is_linux || is_chromeos || is_android)',
