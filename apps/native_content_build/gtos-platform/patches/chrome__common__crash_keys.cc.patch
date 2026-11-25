@@ -1,0 +1,44 @@
+--- a/chrome/common/crash_keys.cc
++++ b/chrome/common/crash_keys.cc
+@@ -96,6 +96,7 @@
+   return false;
+ }
+ 
++#if BUILDFLAG(USE_CRASHPAD_ANNOTATION)
+ std::deque<CrashKeyWithName>& GetCommandLineStringAnnotations() {
+   static base::NoDestructor<std::deque<CrashKeyWithName>>
+       command_line_string_annotations;
+@@ -119,14 +120,19 @@
+   }
+ }
+ 
++#endif  // BUILDFLAG(USE_CRASHPAD_ANNOTATION)
++
+ }  // namespace
+ 
+ void AllocateCrashKeyInBrowserAndChildren(std::string_view key,
+                                           std::string_view value) {
++#if BUILDFLAG(USE_CRASHPAD_ANNOTATION)
+   GetCommandLineStringAnnotations().emplace_back(std::string(key)).Set(value);
++#endif
+ }
+ 
+ void AppendStringAnnotationsCommandLineSwitch(base::CommandLine* command_line) {
++#if BUILDFLAG(USE_CRASHPAD_ANNOTATION)
+   std::string string_annotations;
+   for (const auto& crash_key : GetCommandLineStringAnnotations()) {
+     if (!string_annotations.empty()) {
+@@ -139,10 +145,13 @@
+     return;
+   }
+   command_line->AppendSwitchASCII(kStringAnnotationsSwitch, string_annotations);
++#endif
+ }
+ 
+ void SetCrashKeysFromCommandLine(const base::CommandLine& command_line) {
++#if BUILDFLAG(USE_CRASHPAD_ANNOTATION)
+   SetStringAnnotations(command_line);
++#endif
+   SetFeaturesFromCommandLine(command_line);
+   SetSwitchesFromCommandLine(command_line, &IsBoringSwitch);
+ 

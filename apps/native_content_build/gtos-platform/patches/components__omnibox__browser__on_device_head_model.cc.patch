@@ -1,0 +1,185 @@
+--- a/components/omnibox/browser/on_device_head_model.cc
++++ b/components/omnibox/browser/on_device_head_model.cc
+@@ -6,12 +6,13 @@
+ 
+ #include <algorithm>
+ #include <cstring>
+-#include <fstream>
+ #include <list>
+ #include <memory>
+ 
+ #include "base/containers/heap_array.h"
+ #include "base/containers/span.h"
++#include "base/files/file.h"
++#include "base/files/file_path.h"
+ #include "base/logging.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/strings/strcat.h"
+@@ -60,21 +61,33 @@
+       const std::string& model_filename,
+       const uint32_t max_num_matches_to_return);
+ 
+-  std::ifstream* GetModelFileStream() { return &model_filestream_; }
++  int64_t position() const { return position_; }
++  void set_position(int64_t address) { position_ = address; }
++
++  bool Read(base::span<char> buf) {
++    if (!model_file_.ReadAndCheck(position_, base::as_writable_bytes(buf))) {
++      return false;
++    }
++    position_ += buf.size();
++    return true;
++  }
++
+   uint32_t score_size() const { return score_size_; }
+   uint32_t address_size() const { return address_size_; }
+   uint32_t max_num_matches_to_return() const {
+     return max_num_matches_to_return_;
+   }
+ 
+-  ~OnDeviceModelParams();
+   OnDeviceModelParams(const OnDeviceModelParams&) = delete;
+   OnDeviceModelParams& operator=(const OnDeviceModelParams&) = delete;
+ 
+  private:
+-  OnDeviceModelParams() = default;
+-
+-  std::ifstream model_filestream_;
++  explicit OnDeviceModelParams(const std::string& model_filename)
++      : model_file_(base::FilePath::FromUTF8Unsafe(model_filename),
++                    base::File::FLAG_OPEN | base::File::FLAG_READ) {}
++
++  base::File model_file_;
++  int64_t position_ = 0;
+   uint32_t score_size_;
+   uint32_t address_size_;
+   uint32_t max_num_matches_to_return_;
+@@ -89,46 +102,11 @@
+   return result;
+ }
+ 
+-bool OpenModelFileStream(OnDeviceModelParams* params,
+-                         const std::string& model_filename,
+-                         const uint32_t start_address) {
+-  if (model_filename.empty()) {
+-    DVLOG(1) << "Model filename is empty";
+-    return false;
+-  }
+-
+-  // First close the file if it's still open.
+-  if (params->GetModelFileStream()->is_open()) {
+-    DVLOG(1) << "Previous file is still open";
+-    params->GetModelFileStream()->close();
+-  }
+-
+-  params->GetModelFileStream()->open(model_filename,
+-                                     std::ios::in | std::ios::binary);
+-  if (!params->GetModelFileStream()->is_open()) {
+-    DVLOG(1) << "Failed to open model file from [" << model_filename << "]";
+-    return false;
+-  }
+-
+-  if (start_address > 0) {
+-    params->GetModelFileStream()->seekg(start_address);
+-  }
+-  return true;
+-}
+-
+-void MaybeCloseModelFileStream(OnDeviceModelParams* params) {
+-  if (params->GetModelFileStream()->is_open()) {
+-    params->GetModelFileStream()->close();
+-  }
+-}
+-
+ // Reads next num_bytes from the file stream.
+ bool ReadNext(OnDeviceModelParams* params, base::span<char> buf) {
+-  uint32_t address = params->GetModelFileStream()->tellg();
+-  params->GetModelFileStream()->read(buf.data(), buf.size());
+-  if (params->GetModelFileStream()->fail()) {
+-    DVLOG(1) << "On Device Head model: ifstream read error at address ["
+-             << address << "], when trying to read [" << buf.size()
++  if (!params->Read(buf)) {
++    DVLOG(1) << "On Device Head model: read error at address ["
++             << params->position() << "], when trying to read [" << buf.size()
+              << "] bytes";
+     return false;
+   }
+@@ -211,7 +189,7 @@
+     return 0;
+   }
+ 
+-  params->GetModelFileStream()->seekg(address);
++  params->set_position(address);
+   uint32_t max_score_block =
+       ReadNextNumBytesAsInt(params, params->score_size(), is_successful);
+   if (!*is_successful) {
+@@ -235,8 +213,8 @@
+   return max_score;
+ }
+ 
+-// Reads a child block and move ifstream cursor to next child; returns false
+-// when reaching the end of the node or ifstream read error happens.
++// Reads a child block and advances to the next child. Returns false at the
++// end of the node or if a read fails.
+ bool ReadNextChild(OnDeviceModelParams* params, MatchCandidate* candidate) {
+   if (candidate == nullptr) {
+     return false;
+@@ -294,10 +272,10 @@
+       candidate->is_complete_suggestion = false;
+ 
+       MatchCandidate unused_candidate;
+-      uint32_t address = params->GetModelFileStream()->tellg();
++      int64_t address = params->position();
+       uint32_t max_score = ReadMaxScoreAsRoot(
+           params, score_or_address, &unused_candidate, &is_successful);
+-      params->GetModelFileStream()->seekg(address);
++      params->set_position(address);
+       if (is_successful) {
+         candidate->score = max_score;
+       }
+@@ -450,11 +428,14 @@
+ std::unique_ptr<OnDeviceModelParams> OnDeviceModelParams::Create(
+     const std::string& model_filename,
+     const uint32_t max_num_matches_to_return) {
+-  std::unique_ptr<OnDeviceModelParams> params(new OnDeviceModelParams());
++  if (model_filename.empty()) {
++    return nullptr;
++  }
++  auto params = base::WrapUnique(new OnDeviceModelParams(model_filename));
+ 
+   // TODO(crbug.com/40610979): Add DCHECK and code to report failures to UMA
+   // histogram.
+-  if (!OpenModelFileStream(params.get(), model_filename, 0)) {
++  if (!params->model_file_.IsValid()) {
+     DVLOG(1) << "On Device Head Params: cannot access on device head params "
+              << "instance because model file cannot be opened";
+     return nullptr;
+@@ -475,12 +456,6 @@
+ 
+   params->max_num_matches_to_return_ = max_num_matches_to_return;
+   return params;
+-}
+-
+-OnDeviceModelParams::~OnDeviceModelParams() {
+-  if (model_filestream_.is_open()) {
+-    model_filestream_.close();
+-  }
+ }
+ 
+ // static
+@@ -496,13 +471,12 @@
+   std::unique_ptr<OnDeviceModelParams> params =
+       OnDeviceModelParams::Create(model_filename, max_num_matches_to_return);
+ 
+-  if (params && params->GetModelFileStream()->is_open()) {
+-    params->GetModelFileStream()->seekg(kRootNodeOffset);
++  if (params) {
++    params->set_position(kRootNodeOffset);
+     MatchCandidate start_match;
+     if (FindStartNode(params.get(), prefix, &start_match)) {
+       suggestions = DoSearch(params.get(), start_match);
+     }
+-    MaybeCloseModelFileStream(params.get());
+   }
+   return suggestions;
+ }

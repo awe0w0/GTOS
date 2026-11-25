@@ -37,6 +37,10 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/common/crash_keys.cc':
+        '8b0bbeaeaef1f6de3cd1ec954068055764e1f8f275d22f6ab8f3c37d6447950c',
+    'components/omnibox/browser/on_device_head_model.cc':
+        'f5cd890dc47f047f386664b3330df4bbf288a2fdc76945d4cd791e05520e44cc',
     'chrome/browser/net/profile_network_context_service.cc':
         '4ea0e2949e8b9578f6f07bd625814092b61b41d7e356156289392443e1dca12c',
     'chrome/browser/resources/certificate_manager/certificate_manager.html.ts':
