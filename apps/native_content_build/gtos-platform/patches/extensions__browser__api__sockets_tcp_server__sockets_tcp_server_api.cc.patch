@@ -1,0 +1,33 @@
+--- a/extensions/browser/api/sockets_tcp_server/sockets_tcp_server_api.cc
++++ b/extensions/browser/api/sockets_tcp_server/sockets_tcp_server_api.cc
+@@ -8,6 +8,7 @@
+ #include <vector>
+ 
+ #include "base/functional/bind.h"
++#include "build/build_config.h"
+ #include "content/public/common/socket_permission_request.h"
+ #include "extensions/browser/api/socket/tcp_socket.h"
+ #include "extensions/browser/api/sockets_tcp_server/tcp_server_socket_event_dispatcher.h"
+@@ -18,6 +19,10 @@
+ #include "net/base/sys_addrinfo.h"
+ #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
+ 
++#if BUILDFLAG(IS_GTOS)
++#include <process/loopback_abi.h>
++#endif
++
+ using content::SocketPermissionRequest;
+ using extensions::ResumableTCPServerSocket;
+ using extensions::api::sockets_tcp_server::SocketInfo;
+@@ -27,7 +32,11 @@
+ 
+ const char kSocketNotFoundError[] = "Socket not found";
+ const char kPermissionError[] = "Does not have permission";
++#if BUILDFLAG(IS_GTOS)
++constexpr int kDefaultListenBacklog = GTOS_LOOPBACK_BACKLOG_LIMIT;
++#else
+ const int kDefaultListenBacklog = SOMAXCONN;
++#endif
+ 
+ SocketInfo CreateSocketInfo(int socket_id, ResumableTCPServerSocket* socket) {
+   SocketInfo socket_info;

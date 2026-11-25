@@ -61,6 +61,10 @@ BROWSER_PORTABILITY_INPUTS = {
         'f29ba1fd1508a7257b87a7e7c42746cb11506c367b534e64f1c238935369c7af',
     'components/sessions/core/command_storage_backend.cc':
         '8c3ebfb986a762c3652f15ffc6c69d788aa9402eeed442dc0b3c17fa16b46381',
+    'extensions/browser/api/sockets_tcp_server/sockets_tcp_server_api.cc':
+        '9ac0b4f17ed982f886532926148000df006e320a5795731faf5407d176122306',
+    'extensions/browser/api/web_request/web_request_permissions.cc':
+        '38cdc431171240c69ec11e0842557dfc8f1454d57140723afc4a7076c528d802',
     'extensions/common/command.cc':
         '08fbfd2fcb94344bf70064d07a950e121fdee0047197559540c17c0d6d972de1',
     'extensions/common/value_counter.cc':
