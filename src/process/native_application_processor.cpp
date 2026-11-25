@@ -171,10 +171,12 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         const int slot = scheduler.IndexOf(&thread.task);
         if (slot < 0 || !thread.status.live || thread.task.state != TaskOnApplicationProcessor)
             runtime.fp.Panic("application processor trap owner");
+        Task* const interrupted = scheduler.CurrentTask();
         CPUState* frame = scheduler.DispatchReady(slot);
+        const bool syscall = frame->vector == 0x80;
         ap.relaying = true;
         CPUState* next;
-        if (frame->vector == 0x80) {
+        if (syscall) {
             ++ap.statistics.systemCalls;
             next = runtime.HandleSyscall(frame);
         } else {
@@ -183,6 +185,17 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         }
         ap.relaying = false;
         if (!next) runtime.fp.Panic("application processor trap dispatch");
+        if (syscall && next == frame && scheduler.CurrentTask() == &thread.task
+            && thread.task.state == TaskRunning) {
+            // The AP's syscall is complete. Let the regular BSP rotation pick
+            // who runs next. A join can move or remove the interrupted task.
+            const int interruptedSlot = interrupted ? scheduler.IndexOf(interrupted) : -1;
+            if (!interrupted || interruptedSlot >= 0) {
+                thread.task.state = TaskReady;
+                scheduler.currentTask = interruptedSlot;
+                return 0;
+            }
+        }
         return next;
     }
 
