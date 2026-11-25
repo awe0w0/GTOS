@@ -1,0 +1,22 @@
+--- a/chrome/browser/metrics/chrome_metrics_service_client.cc
++++ b/chrome/browser/metrics/chrome_metrics_service_client.cc
+@@ -25,6 +25,7 @@
+ #include "base/metrics/statistics_recorder.h"
+ #include "base/no_destructor.h"
+ #include "base/path_service.h"
++#include "base/process/process.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+@@ -391,6 +392,11 @@
+   if (kill(pid, 0) == 0 || errno != ESRCH) {
+     return true;
+   }
++#elif BUILDFLAG(IS_GTOS)
++  base::Process child = base::Process::Open(pid);
++  if (child.IsValid() && !child.WaitForExitWithTimeout(base::TimeDelta(), nullptr)) {
++    return true;
++  }
+ #else
+ #error Unsupported OS. Might be okay to just return false.
+ #endif

@@ -37,6 +37,14 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/download/download_commands.h':
+        '8a2c3cbd3c0ea4b3156e9c64a5c7d82790715c751adf38e45c9c5db4c3c563e0',
+    'chrome/browser/download/download_commands.cc':
+        'f8ea046b2cbb7a658946bfd89b3c9add7edc1da4af109c8f19af5237fd97c67d',
+    'chrome/browser/metrics/chrome_metrics_service_client.cc':
+        'd6d695cebd26c69419dfb0858d38ea3ea2a70d4c9d8dfc1ecc0513fe82c53965',
+    'chrome/browser/ui/startup/google_chrome_scheme_util.cc':
+        'b265e317bd954dcfa9e21897d96a2423054554589ce38f3c426e8127f7529095',
     'components/supervised_user/core/common/features.h':
         'cce436380df7ea26b2a63270ac53cfe7eb32bcf714e87fb0bab1453f1ff9f5d0',
     'components/supervised_user/core/common/features.cc':
