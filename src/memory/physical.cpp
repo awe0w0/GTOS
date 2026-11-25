@@ -398,6 +398,21 @@ bool PhysicalMemoryManager::isAllocated(uint32_t address) const {
     InterruptGuard guard;
     return isAllocatedLocked(address);
 }
+bool PhysicalMemoryManager::isAllocatedRunLocked(uint32_t first, uint32_t count, bool high) const {
+    const uint32_t total = high ? highFrameCount : frameCount;
+    if (!ready || !count || first >= total || count > total - first) return false;
+    const uint32_t* bitmap = high ? highAllocated : allocated;
+    while (count) {
+        const uint32_t shift = first & 31;
+        const uint32_t remaining = 32 - shift;
+        const uint32_t chunk = count < remaining ? count : remaining;
+        const uint32_t mask = (0xFFFFFFFFu >> (32 - chunk)) << shift;
+        if ((bitmap[first >> 5] & mask) != mask) return false;
+        first += chunk;
+        count -= chunk;
+    }
+    return true;
+}
 bool PhysicalMemoryManager::allocateHigh(uint64_t& address) {
     InterruptGuard guard;
     address = 0;

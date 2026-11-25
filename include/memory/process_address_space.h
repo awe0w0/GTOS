@@ -162,6 +162,7 @@ namespace gtos { namespace memory {
         bool AllocateFrame(uint32_t& address);
         bool AllocateDataFrame(uint32_t& number);
         bool ValidDataFrame(uint32_t number) const;
+        bool ValidDataFrameRun(uint32_t first, uint32_t count) const;
         uint32_t MapDataFrame(uint32_t number) const;
         void UnmapDataFrame(uint32_t number) const;
         void ClearDataFrame(uint32_t number) const;

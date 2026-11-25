@@ -226,6 +226,17 @@ inline bool ProcessAddressSpace::ValidDataFrame(uint32_t number) const {
     const uint32_t address = number << 12;
     return frames->isAllocatedLocked(address) && !IsMetadataFrame(address) && KernelPageAlias(address, true);
 }
+bool ProcessAddressSpace::ValidDataFrameRun(uint32_t first, uint32_t count) const {
+    if (HighFrame(first))
+        return kernel->highWindow && frames->isAllocatedRunLocked(first - (uint32_t)(AddressLimit >> 12),
+                                                                  count, true);
+    if (!frames->isAllocatedRunLocked(first, count, false)) return false;
+    const uint32_t address = first << 12;
+    const uint32_t bytes = count * 4096;
+    if (metadataBase && address < (uint64_t)metadataBase + metadataPages * 4096
+        && (uint64_t)address + bytes > metadataBase) return false;
+    return KernelAlias(address, bytes, true);
+}
 uint32_t ProcessAddressSpace::MapDataFrame(uint32_t number) const {
     if (!HighFrame(number)) return number << 12;
     kernel->bindHighWindow(FrameAddress(number));
@@ -600,6 +611,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     bool hasUnreservedDynamicPages = false;
     const uint32_t directoryShift = kernel->pae ? 21 : 22;
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
+    uint32_t checkedFrames = 0;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = records[i];
         if (page.borrowedImage && (!imageSource || page.region || page.writable))
@@ -654,8 +666,25 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         // A validated page in the user arena indexes only owned user tables.
         const uint32_t table = tables[(page.address - UserBase) >> directoryShift];
         const uint32_t index = (page.address >> 12) & leafMask;
-        if (!table || !ValidDataFrame(page.frameNumber)
-            || (kernel->entry(table, index) & ~(Accessed | Dirty))
+        if (i == checkedFrames) {
+            const uint32_t first = page.frameNumber;
+            const bool high = HighFrame(first);
+            uint32_t count = 1;
+            // Group only adjacent physical frames. Leaf identity and
+            // permissions still have an independent check for each record.
+            while (count < 64 && count < pageCount - i
+                && records[i + count].frameNumber == first + count
+                && HighFrame(records[i + count].frameNumber) == high)
+                ++count;
+            if (count >= 4) {
+                if (!ValidDataFrameRun(first, count)) return Fail(ProcessMemoryBadMapping);
+            } else {
+                count = 1;
+                if (!ValidDataFrame(first)) return Fail(ProcessMemoryBadMapping);
+            }
+            checkedFrames = i + count;
+        }
+        if (!table || (kernel->entry(table, index) & ~(Accessed | Dirty))
                 != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
             return Fail(ProcessMemoryBadMapping);
         presentPages += page.present;

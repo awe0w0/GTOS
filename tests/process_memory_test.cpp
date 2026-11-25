@@ -998,6 +998,19 @@ namespace {
         CHECK(physical(first, base) == saved && all((uint8_t*)saved, 4096, 0x6B));
         CHECK(all((uint8_t*)physical(first, base + bytes - 4096), 4096, 0));
         CHECK(first.ValidateUserRange(base, bytes, true));
+        // Every allocation bit in a contiguous run is required, including
+        // a frame unrelated to the range whose permissions are being changed.
+        const uint32_t interior = physical(first, base + 70 * 4096);
+        CHECK(physical(first, base + 69 * 4096) + 4096 == interior);
+        CHECK(physical(first, base + 71 * 4096) == interior + 4096);
+        const uint32_t savedEntry = entry(first, base);
+        CHECK(frames.free(interior));
+        gtos_process_memory_test_invalidations = 0;
+        CHECK(!first.SetPermissions(handle, 0, 4096, ProcessMemoryNone));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(entry(first, base) == savedEntry && !gtos_process_memory_test_invalidations);
+        CHECK(frames.allocate(frame) && frame == interior);
+        CHECK(first.ValidateUserRange(base, bytes, true));
         CHECK(first.Release(handle));
         gtos_process_memory_test_cr3 = kernel.getStatistics().directoryAddress;
         CHECK(first.Destroy() && used() == baseline);

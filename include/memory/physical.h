@@ -77,6 +77,7 @@ namespace gtos { namespace memory {
             return ready && frame < highFrameCount
                 && (highAllocated[frame >> 5] & (1u << (frame & 31)));
         }
+        bool isAllocatedRunLocked(uint32_t first, uint32_t count, bool high) const;
         PhysicalMemoryManager(const PhysicalMemoryManager&);
         PhysicalMemoryManager& operator=(const PhysicalMemoryManager&);
     public:
