@@ -1,6 +1,10 @@
 #define NativeProcessSmoke ContentLoopbackUnusedBaseline
 #include "native_process_smoke.cpp"
 #undef NativeProcessSmoke
+#include <drivers/ata.h>
+#include <process/native_files.h>
+#include <storage/content_volume_layout.h>
+#include <storage/filestore.h>
 #include "../apps/native_content_build/gtos-platform/probe/memory_record.h"
 #include <memory/criticalsection.h>
 #include <process/native_events.h>
@@ -38,12 +42,12 @@ namespace {
         NativeContentChild result;
         uint32_t calls;
         static int32_t Boot(void* context, NativeRuntime& runtime, uint32_t parent,
-            const NativeEnvironment& environment, NativeContentChild& child) {
+            const NativeEnvironment& environment, NativeContentPolicy policy, NativeContentChild& child) {
             auto& fixture = *static_cast<QueueFixture*>(context);
             ++fixture.calls;
             fixture.source.reads = fixture.source.closes = 0;
             if (!runtime.CreateConnectedContentElfFile(parent, ModuleSource::Read, ModuleSource::Close,
-                    &fixture.source, fixture.source.bytes, child, connectedProfile, environment))
+                    &fixture.source, fixture.source.bytes, child, connectedProfile, environment, nullptr, policy))
                 return GTOS_CONTENT_LAUNCH_ERR_EXEC;
             fixture.result = child;
             return 0;
@@ -196,8 +200,25 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     NativeLoopback loopback;
     NativeEvents events;
     NativeSharedMemory shared(frames);
+    gtos::drivers::AdvancedTechnologyAttachment disk(0x1f0, true);
+    gtos::storage::FileStore store;
+    NativeFiles files(store, GTOS_CHROMIUM_PROFILE_DIRECTORY);
+    Require(disk.Identify() && disk.SectorCount() == 2064 &&
+        store.Format(&disk, 8, 2048) == 0 && store.Mount(&disk, 8, 2048) == 0,
+        "dedicated renderer resource test volume");
+    Require(store.MakeDirectory(GTOS_CONTENT_ASSET_DIRECTORY) == 0 &&
+        store.MakeDirectory(GTOS_CHROMIUM_PROFILE_DIRECTORY) == 0, "create separated resource paths");
+    const char* const paths[] = {GTOS_CONTENT_ASSET_DIRECTORY "/icudtl.dat",
+                                 GTOS_CHROMIUM_PROFILE_DIRECTORY "/Preferences"};
+    for (const char* path : paths) {
+        constexpr uint32_t owner = 0x80000000U;
+        const int handle = store.Open(owner, path, gtos::storage::FileStore::Write |
+                                                    gtos::storage::FileStore::Create);
+        Require(handle > 0 && store.WriteFile(owner, handle, "FR", 2) == 2 &&
+            store.Close(owner, handle) == 0, "seed distinct asset and profile paths");
+    }
     NativeRuntime runtime;
-    Require(runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
+    Require(runtime.AttachFiles(files) && runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
         loopback.AttachEvents(events) && runtime.AttachEvents(events) &&
         loopback.AttachSharedMemory(shared) && runtime.AttachSharedMemory(shared) &&
         runtime.PrepareStacks(paging, frames, true), "loopback endpoint");
@@ -362,7 +383,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
         queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
     const NativeContentChild firstChild = queue.result;
-    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 13);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 24);
     Require(runtime.Reap(true) == 1, "first child reaped while browser remains live");
     NativeRuntime::SlotObservation firstSlot = {}, secondSlot = {};
     Require(runtime.ObserveSlot(firstChild.id, firstSlot) && !firstSlot.occupied && firstSlot.reaped,
@@ -372,15 +393,16 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(queue.calls == 2 && queue.result.id > firstChild.id && queue.source.closes == 1 &&
         runtime.ObserveSlot(queue.result.id, secondSlot) && secondSlot.occupied &&
         secondSlot.index == firstSlot.index, "second child reuses the first child's slot");
-    const NativeStatus secondChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 5, 42);
+    const NativeStatus secondChildStatus = CheckConnectedExit(runtime, tasks, queue.result.id, 7, 8, 42);
     Require(runtime.Reap(true) == 1, "terminated child reaped while browser remains live");
-    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 43);
+    const NativeStatus queueParentStatus = CheckConnectedExit(runtime, tasks, queueParent, 6, 44);
     gtos_perfetto_probe::Record queueProof = {};
     Require(runtime.ReadMemory(queueParent, gtos_perfetto_probe::RecordAddress, &queueProof, sizeof(queueProof)) &&
         queueProof.base == firstChild.id && queueProof.fault_address == firstChild.channel &&
         queueParentStatus.statistics.sleeps && queueParentStatus.directory != queueChildStatus.directory &&
         queueParentStatus.directory != secondChildStatus.directory && runtime.Reap() == 1 &&
-        !events.Statistics().handles && !events.Statistics().objects &&
+        !events.Statistics().handles && !events.Statistics().objects && !store.OpenCount() &&
+        !files.Statistics().reclaimFailures &&
         frames.getStatistics().freeFrames == baseline, "launch broker returns the actual child and channel");
 
     // Keep stopped slots occupied during admission so the second waiter uses
@@ -443,7 +465,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
 
     CheckBorrowedImage(runtime, tasks, frames, events, upperWaiter + 1, moduleSource(8));
     CheckPairCapacity(loopback);
-    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=61 reaped=3 events=0\n");
+    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=76 reaped=3 events=0\n");
+    printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 profile_denied=1 exit_reap=1\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT DIRECT STREAM PASS parent_checks=20 child_checks=14 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");

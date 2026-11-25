@@ -17,6 +17,8 @@ class NativeFiles:public NativeFileEndpoint {
     int32_t ReadPathWithCheckedLayout(memory::ProcessAddressSpace& space,uint32_t address,
         uint32_t bytes,uint32_t index=0);
     bool CanModifyPath(const char* path) const;
+    int32_t Dispatch(uint32_t owner,memory::ProcessAddressSpace& space,uint32_t operation,
+        uint32_t request,uint32_t bytes,bool contentAssetsOnly);
     NativeFiles(const NativeFiles&);
     NativeFiles& operator=(const NativeFiles&);
 public:
@@ -27,6 +29,8 @@ public:
         uint8_t (*bulkReadBuffer)[GTOS_FILE_BULK_READ_LIMIT]=0);
     virtual int32_t Call(uint32_t owner,memory::ProcessAddressSpace& space,
         uint32_t operation,uint32_t request,uint32_t bytes);
+    int32_t CallContentAsset(uint32_t owner,memory::ProcessAddressSpace& space,
+        uint32_t operation,uint32_t request,uint32_t bytes) override;
     virtual void ReclaimOwner(uint32_t owner);
     NativeFileStatistics Statistics() const;
 };

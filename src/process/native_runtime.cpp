@@ -236,7 +236,8 @@ NativeRuntime::Slot* NativeRuntime::FreeSlot(uint32_t& index) {
     return 0;
 }
 bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& id,
-                           uint32_t stackPages, const NativeEnvironment* environment) {
+                           uint32_t stackPages, const NativeEnvironment* environment,
+                           uint32_t parent, NativeContentPolicy policy) {
     // Leave the upper half of the ID space to kernel-owned service handles.
     if (!nextId || nextId > 0x7fffffffU) return false;
     const uint32_t stackBottom = UserStackTop - stackPages * 4096;
@@ -258,6 +259,8 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     if (!fp.Initialize(slot.fp, nextId)) return false;
     if (environment) slot.environment = *environment;
     else slot.environment.Clear();
+    slot.contentParent = parent;
+    slot.contentPolicy = policy;
     if (!scheduler->AddTask(&slot.task)) { fp.Invalidate(slot.fp); slot.environment.Clear(); return false; }
     Zero(&slot.status, sizeof(slot.status));
     id = slot.status.id = nextId++; slot.status.directory = slot.space.DirectoryAddress();
@@ -266,7 +269,6 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
     slot.syscallRunTick = 0;
     slot.clockPageBase = 0;
-    slot.contentParent = 0;
     ClearEventWait(slot);
     slot.userStackBegin = stackBottom; slot.userStackEnd = UserStackTop;
     return true;
@@ -380,13 +382,15 @@ bool NativeRuntime::CreateContentElfFile(Elf32ReadAt read, bool (*close)(void*),
                                          const NativeElfLaunchProfile& profile,
                                          const NativeEnvironment& environment,
                                          const void* immutableImage) {
-    return LoadContentElfFile(read, close, source, bytes, id, profile, environment, immutableImage, 0);
+    return LoadContentElfFile(read, close, source, bytes, id, profile, environment, immutableImage, 0,
+                              NativeContentPolicy::Default);
 }
 bool NativeRuntime::LoadContentElfFile(Elf32ReadAt read, bool (*close)(void*), void* source,
                                       uint32_t bytes, uint32_t& id,
                                       const NativeElfLaunchProfile& profile,
                                       const NativeEnvironment& environment,
-                                      const void* immutableImage, Slot* parent) {
+                                      const void* immutableImage, Slot* parent,
+                                      NativeContentPolicy policy) {
     InterruptGuard guard;
     ContentElfReader reader(read, close, source);
     const uint32_t maximumCapacity = ProcessAddressSpace::MaximumContentFileCapacityPages;
@@ -410,7 +414,8 @@ bool NativeRuntime::LoadContentElfFile(Elf32ReadAt read, bool (*close)(void*), v
         imageSource = &parent->space;
     }
     if (!LoadElf(plan, 0, id, profile.stackPages, profile.runtimePages, &environment,
-                 ContentElf, ContentElfReader::Read, &reader, ContentElfReader::Close, imageSource))
+                 ContentElf, ContentElfReader::Read, &reader, ContentElfReader::Close, imageSource,
+                 parent ? parent->status.id : 0, policy))
         return false;
     if (!parent && immutableImage) contentFileImage = {immutableImage, id, bytes, plan};
     return true;
@@ -418,7 +423,7 @@ bool NativeRuntime::LoadContentElfFile(Elf32ReadAt read, bool (*close)(void*), v
 bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
     bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild& result,
     const NativeElfLaunchProfile& profile, const NativeEnvironment& environment,
-    const void* immutableImage) {
+    const void* immutableImage, NativeContentPolicy policy) {
     InterruptGuard guard;
     ContentElfReader reader(read, close, source);
     result = {};
@@ -442,12 +447,8 @@ bool NativeRuntime::CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt r
     NativeEnvironment launch;
     if (launch.Assign(data, input.data_bytes + sizeof(entry)) &&
         LoadContentElfFile(ContentElfReader::Read, ContentElfReader::Close, &reader,
-                           bytes, result.id, profile, launch, immutableImage, parentSlot)) {
+                           bytes, result.id, profile, launch, immutableImage, parentSlot, policy)) {
         result.channel = pair.first;
-        for (uint32_t i = 0; i < slotCount; ++i) {
-            Slot& slot = slots[i];
-            if (slot.occupied && slot.status.id == result.id) { slot.contentParent = parent; break; }
-        }
         return true;
     }
     loopback->CloseForOwner(parent, pair.first);
@@ -467,7 +468,8 @@ namespace {
         return !text[index] && (prefix || index == bytes);
     }
 
-    bool ValidChildArguments(const char* arguments, uint32_t length, uint32_t count) {
+    bool ValidChildArguments(const char* arguments, uint32_t length, uint32_t count,
+                             NativeContentPolicy& policy) {
         uint32_t offset = 0;
         bool hasType = false;
         bool switches = true;
@@ -486,6 +488,8 @@ namespace {
                     !Matches(argument, bytes, "--type=utility") &&
                     !Matches(argument, bytes, "--type=gpu-process"))) return false;
                 hasType = true;
+                if (Matches(argument, bytes, "--type=renderer"))
+                    policy = NativeContentPolicy::Renderer;
             }
             ++offset;
         }
@@ -506,6 +510,42 @@ namespace {
             do { data[at++] = arguments[arg]; } while (arguments[arg++]);
         }
         return environment.Assign(data, at);
+    }
+
+    // Renderers get their own address space, clocks, events and owned IPC.
+    // Their only initial external capability is the browser's private stream.
+    bool RendererSyscallAllowed(uint32_t operation) {
+        switch (operation) {
+        case GTOS_SYS_CONTENT_RENDERER_POLICY:
+        case GTOS_SYS_ABI: case GTOS_SYS_ENVIRONMENT_READ: case GTOS_SYS_WRITE:
+        case GTOS_SYS_YIELD: case GTOS_SYS_EXIT: case GTOS_SYS_TICKS:
+        case GTOS_SYS_CLOCK_MAP: case GTOS_SYS_CLOCK_READ: case GTOS_SYS_REALTIME_READ:
+        case GTOS_SYS_CPU_CLOCK_READ: case GTOS_SYS_SYSTEM_MEMORY_INFO:
+        case GTOS_SYS_PROCESS_IDENTITY: case GTOS_SYS_PROCESS_AVAILABLE_CPUS: case GTOS_SYS_PROCESS_INFO:
+        case GTOS_SYS_THREAD_SLOT_IDENTITY: case GTOS_SYS_THREAD_SLOT_INFO:
+        case GTOS_SYS_THREAD_CREATE: case GTOS_SYS_THREAD_TRY_JOIN: case GTOS_SYS_THREAD_EXIT:
+        case GTOS_SYS_VM_RESERVE: case GTOS_SYS_VM_SET_PERMISSIONS: case GTOS_SYS_VM_DECOMMIT:
+        case GTOS_SYS_VM_DISCARD: case GTOS_SYS_VM_RELEASE: case GTOS_SYS_VM_TRIM:
+        case GTOS_SYS_VM_QUERY: case GTOS_SYS_DATA_READONLY:
+        case GTOS_SYS_EVENT_CREATE: case GTOS_SYS_EVENT_DUP: case GTOS_SYS_EVENT_CLOSE:
+        case GTOS_SYS_EVENT_SET: case GTOS_SYS_EVENT_RESET: case GTOS_SYS_EVENT_WAIT:
+        case GTOS_SYS_SHARED_MEMORY_CREATE: case GTOS_SYS_SHARED_MEMORY_DUP:
+        case GTOS_SYS_SHARED_MEMORY_CLOSE: case GTOS_SYS_SHARED_MEMORY_CONVERT:
+        case GTOS_SYS_SHARED_MEMORY_INFO: case GTOS_SYS_SHARED_MEMORY_MAP: case GTOS_SYS_SHARED_MEMORY_UNMAP:
+        case GTOS_SYS_LOOPBACK_PAIR: case GTOS_SYS_LOOPBACK_READ: case GTOS_SYS_LOOPBACK_WRITE:
+        case GTOS_SYS_LOOPBACK_INFO: case GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE: case GTOS_SYS_LOOPBACK_CLOSE:
+        case GTOS_SYS_LOOPBACK_READ_EVENT: case GTOS_SYS_LOOPBACK_WRITE_EVENT:
+        case GTOS_SYS_LOOPBACK_SHARED_SEND: case GTOS_SYS_LOOPBACK_SHARED_TAKE:
+        case GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT: case GTOS_SYS_LOOPBACK_STREAM_SEND:
+        case GTOS_SYS_LOOPBACK_RECEIVE_GRANT:
+        case GTOS_SYS_FILE_OPEN: case GTOS_SYS_FILE_STAT: case GTOS_SYS_FILE_READ:
+        case GTOS_SYS_FILE_READ_AT: case GTOS_SYS_FILE_READ_BULK_AT: case GTOS_SYS_FILE_SEEK:
+        case GTOS_SYS_FILE_SIZE: case GTOS_SYS_FILE_HANDLE_INFO: case GTOS_SYS_FILE_CLOSE:
+        case GTOS_SYS_FILE_STREAM_MODE: case GTOS_SYS_FILE_DUP:
+            return true;
+        default:
+            return false;
+        }
     }
 }
 
@@ -539,8 +579,10 @@ int32_t NativeRuntime::LaunchContentCall(Slot& slot, const CPUState& cpu) {
         if (contentLaunch.nextTicket > 0x7fffffffU) return GTOS_CONTENT_LAUNCH_ERR_LIMIT;
         if (!slot.space.CopyFromUserWithCheckedLayout(contentLaunch.arguments, request.arguments_va,
                 request.arguments_bytes)) return GTOS_CONTENT_LAUNCH_ERR_BAD_ADDRESS;
-        if (!ValidChildArguments(contentLaunch.arguments, request.arguments_bytes, request.count))
+        auto policy = NativeContentPolicy::Default;
+        if (!ValidChildArguments(contentLaunch.arguments, request.arguments_bytes, request.count, policy))
             return GTOS_CONTENT_LAUNCH_ERR_INVALID;
+        contentLaunch.policy = policy;
         contentLaunch.count = request.count;
         contentLaunch.complete = false;
         contentLaunch.ticket = contentLaunch.nextTicket++;
@@ -578,7 +620,8 @@ void NativeRuntime::ServiceContentChildLaunch() {
     NativeEnvironment environment;
     NativeContentChild child = {};
     const int32_t status = MakeChildEnvironment(contentLaunch.arguments, contentLaunch.count, environment)
-        ? contentLaunch.bootstrap(contentLaunch.context, *this, contentLaunch.owner, environment, child)
+        ? contentLaunch.bootstrap(contentLaunch.context, *this, contentLaunch.owner, environment,
+                                  contentLaunch.policy, child)
         : GTOS_CONTENT_LAUNCH_ERR_INVALID;
     contentLaunch.result = {status, status ? 0 : child.id, status ? 0 : child.channel};
     contentLaunch.complete = true;
@@ -652,7 +695,7 @@ bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uin
                             uint32_t stackPages, uint32_t runtimePages,
                             const NativeEnvironment* environment, ElfLaunchKind kind,
                             Elf32ReadAt read, void* source, bool (*close)(void*),
-                            ProcessAddressSpace* imageSource) {
+                            ProcessAddressSpace* imageSource, uint32_t parent, NativeContentPolicy policy) {
     const bool content = kind == ContentElf;
     const uint32_t capacity = runtimePages ? plan.pageCount + stackPages + runtimePages
                                           : ProcessAddressSpace::MaximumPages;
@@ -700,7 +743,8 @@ bool NativeRuntime::LoadElf(const Elf32LoadPlan& plan, const uint8_t* image, uin
         if (!(segment.flags & Elf32Write) && !slot.space.ProtectRange(begin, end - begin, false))
             goto rollback;
     }
-    if ((!close || close(source)) && Admit(slot, index, plan.entry, id, stackPages, environment)) {
+    if ((!close || close(source)) &&
+        Admit(slot, index, plan.entry, id, stackPages, environment, parent, policy)) {
         slot.content = content;
         if (content && applicationProcessor.count)
             scheduler->SetAffinity(&slot.task, (1U << scheduler->OnlineProcessors()) - 1);
@@ -1014,7 +1058,17 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     Observe(*thread, *cpu, directory); ++thread->status.systemCalls;
     if (applicationProcessor.count > 1) thread->syscallRunTick = thread->task.statistics.runTicks;
     cpu->eflags = (cpu->eflags & 0xCD5U) | 0x202U;
+    const bool renderer = slot->contentPolicy == NativeContentPolicy::Renderer;
+    if (renderer && !RendererSyscallAllowed(cpu->eax)) {
+        cpu->eax = static_cast<uint32_t>(GTOS_CONTENT_LAUNCH_ERR_DENIED);
+        return cpu;
+    }
     switch (cpu->eax) {
+    case GTOS_SYS_CONTENT_RENDERER_POLICY:
+        cpu->eax = cpu->ebx || cpu->ecx ? static_cast<uint32_t>(GTOS_CONTENT_LAUNCH_ERR_INVALID)
+            : renderer ? GTOS_CONTENT_RENDERER_POLICY_VERSION
+                       : static_cast<uint32_t>(GTOS_CONTENT_LAUNCH_ERR_DENIED);
+        break;
     case GTOS_SYS_ENVIRONMENT_READ: {
         if (cpu->ecx != GTOS_ENVIRONMENT_REQUEST_BYTES) {
             cpu->eax = (uint32_t)GTOS_ENVIRONMENT_ERR_BAD_SIZE; break;
@@ -1164,8 +1218,10 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_FILE_SIZE:
     case GTOS_SYS_FILE_HANDLE_INFO:
     case GTOS_SYS_FILE_DUP:
-        cpu->eax = files ? (uint32_t)files->Call(slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx)
-            : (uint32_t)GTOS_FILE_ERR_UNAVAILABLE;
+        if (!files) cpu->eax = static_cast<uint32_t>(GTOS_FILE_ERR_UNAVAILABLE);
+        else if (renderer) cpu->eax = static_cast<uint32_t>(
+            files->CallContentAsset(slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx));
+        else cpu->eax = static_cast<uint32_t>(files->Call(slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx));
         break;
     case GTOS_SYS_ABI: cpu->eax = GTOS_NATIVE_ABI_VERSION; break;
     case GTOS_SYS_TICKS: cpu->eax = scheduler->Ticks(); break;

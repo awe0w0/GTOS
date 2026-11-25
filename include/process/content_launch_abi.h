@@ -8,6 +8,8 @@
 #define GTOS_SYS_CONTENT_CHILD_EXIT 0x4793U
 #define GTOS_SYS_CONTENT_CHILD_RETAIN 0x4794U
 #define GTOS_SYS_CONTENT_CHILD_RELEASE 0x4795U
+#define GTOS_SYS_CONTENT_RENDERER_POLICY 0x4798U
+#define GTOS_CONTENT_RENDERER_POLICY_VERSION 1U
 #define GTOS_CONTENT_LAUNCH_ARGUMENT_LIMIT 61U
 #define GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES 3700U
 
@@ -22,6 +24,10 @@
 #define GTOS_CONTENT_LAUNCH_ERR_LIMIT (-75)
 #define GTOS_CONTENT_CHILD_RUNNING 1U
 #define GTOS_CONTENT_CHILD_REAPED 2U
+
+// With EBX=ECX=0, RENDERER_POLICY returns the active restriction version.
+// The kernel applies it before the renderer starts and to all its threads.
+// Other callers receive DENIED. Unsupported versions must fail closed.
 
 // The authorized browser root can queue arguments for a new instance of its
 // boot-selected executable. Arguments exclude argv[0] and are packed as

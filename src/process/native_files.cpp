@@ -1,6 +1,7 @@
 #include <process/native_files.h>
 #include <process/abi.h>
 #include <storage/filestore.h>
+#include <storage/content_volume_layout.h>
 #include <memory/criticalsection.h>
 using namespace gtos::process;
 using gtos::memory::ProcessAddressSpace;
@@ -19,6 +20,23 @@ namespace {
         GtosFileInfo result={};result.version=GTOS_FILE_ABI_VERSION;result.type=value.type;result.bytes=value.size;
         for (uint32_t i=0;i<sizeof(result.name);i++) result.name[i]=value.name[i];
         return result;
+    }
+    bool SamePath(const char* first,const char* second) {
+        while (*first&&*first==*second) { ++first; ++second; }
+        return *first==*second;
+    }
+    bool ContentAsset(const char* path,bool stat) {
+        constexpr const char* assets[]={
+            GTOS_CONTENT_ASSET_DIRECTORY "/icudtl.dat",
+            GTOS_CONTENT_ASSET_DIRECTORY "/snapshot_blob.bin",
+            GTOS_CONTENT_ASSET_DIRECTORY "/resources.pak",
+            GTOS_CONTENT_ASSET_DIRECTORY "/chrome_100_percent.pak",
+            GTOS_CONTENT_ASSET_DIRECTORY "/chrome_200_percent.pak",
+            GTOS_CONTENT_ASSET_DIRECTORY "/locales/en-US.pak",
+        };
+        for (const char* asset:assets) if (SamePath(path,asset)) return true;
+        return stat&&(SamePath(path,GTOS_CONTENT_ASSET_DIRECTORY)
+            ||SamePath(path,GTOS_CONTENT_ASSET_DIRECTORY "/locales"));
     }
 }
 NativeFiles::NativeFiles(FileStore& files,const char* directory,
@@ -58,6 +76,21 @@ int32_t NativeFiles::ReadPathWithCheckedLayout(ProcessAddressSpace& space,uint32
     return 0;
 }
 int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t operation,uint32_t address,uint32_t bytes) {
+    return Dispatch(owner,space,operation,address,bytes,false);
+}
+int32_t NativeFiles::CallContentAsset(uint32_t owner,ProcessAddressSpace& space,
+        uint32_t operation,uint32_t address,uint32_t bytes) {
+    switch (operation) {
+    case GTOS_SYS_FILE_OPEN: case GTOS_SYS_FILE_STAT: case GTOS_SYS_FILE_READ:
+    case GTOS_SYS_FILE_READ_AT: case GTOS_SYS_FILE_READ_BULK_AT: case GTOS_SYS_FILE_SEEK:
+    case GTOS_SYS_FILE_SIZE: case GTOS_SYS_FILE_HANDLE_INFO: case GTOS_SYS_FILE_CLOSE:
+    case GTOS_SYS_FILE_STREAM_MODE: case GTOS_SYS_FILE_DUP:
+        return Dispatch(owner,space,operation,address,bytes,true);
+    default:return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+    }
+}
+int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t operation,
+        uint32_t address,uint32_t bytes,bool contentAssetsOnly) {
     InterruptGuard guard;statistics.calls++;
     if (!owner||!store.Mounted()) return GTOS_FILE_ERR_UNAVAILABLE;
     // After Snapshot audits the layout, reuse it under this interrupt guard.
@@ -66,6 +99,8 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
     case GTOS_SYS_FILE_OPEN: {
         GtosFileOpenRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (contentAssetsOnly&&(request.flags!=GTOS_FILE_READ||!ContentAsset(paths[0],false)))
+            return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         if (((request.flags&3)!=GTOS_FILE_READ||(request.flags&GTOS_FILE_CREATE))
             &&!CanModifyPath(paths[0])) return FileStore::ReadOnly;
         return store.Open(owner,paths[0],request.flags);
@@ -166,6 +201,7 @@ int32_t NativeFiles::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t ope
     case GTOS_SYS_FILE_STAT: {
         GtosFileStatRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (contentAssetsOnly&&!ContentAsset(paths[0],true)) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         if (request.result_bytes!=GTOS_FILE_INFO_BYTES) return GTOS_FILE_ERR_INVALID;
         if (!space.CheckCopyRange(request.result,sizeof(GtosFileInfo),true)) return GTOS_FILE_ERR_BAD_ADDRESS;
         FileStore::Info value={};error=store.Stat(paths[0],value);if (error) return error;

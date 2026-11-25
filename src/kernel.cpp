@@ -1282,7 +1282,8 @@ process::NativeElfLaunchProfile chromiumChildProfile;
 constexpr char ChromiumExecutable[] = GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf";
 
 int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t parent,
-    const process::NativeEnvironment& environment, process::NativeContentChild& child) {
+    const process::NativeEnvironment& environment, process::NativeContentPolicy policy,
+    process::NativeContentChild& child) {
     if (!contentVolume) return GTOS_CONTENT_LAUNCH_ERR_UNAVAILABLE;
     const int32_t handle = contentVolume->Open(ContentBootFile::Owner,
         ChromiumExecutable, storage::FileStore::Read);
@@ -1291,7 +1292,7 @@ int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t pare
     const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
     if (!runtime.CreateConnectedContentElfFile(parent, ContentBootFile::Read, ContentBootFile::Close,
             &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, chromiumChildProfile,
-            environment, ChromiumExecutable))
+            environment, ChromiumExecutable, policy))
         return GTOS_CONTENT_LAUNCH_ERR_EXEC;
     LogValue("CHROMIUM CHILD ADMITTED ", child.id);
     return 0;

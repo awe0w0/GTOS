@@ -31,6 +31,7 @@ namespace gtos { namespace process {
     struct NativeContentChild {
         uint32_t id, channel;
     };
+    enum class NativeContentPolicy { Default, Renderer };
     struct NativeStatus {
         uint32_t id, directory, exitCode, faultVector, faultError, faultAddress;
         uint32_t observedCs, observedCr3, observedEflags, systemCalls;
@@ -57,7 +58,7 @@ namespace gtos { namespace process {
         friend struct ::gtos::NativeClockFixture;
     public:
         using ContentBootstrap = int32_t (*)(void*, NativeRuntime&, uint32_t,
-            const NativeEnvironment&, NativeContentChild&);
+            const NativeEnvironment&, NativeContentPolicy, NativeContentChild&);
         static const uint32_t MaximumProcesses = GTOS_THREAD_SLOT_LIMIT;
         static const uint32_t MaximumApplicationProcessors =
             NativeApplicationProcessorStatistics::MaximumProcessors;
@@ -90,6 +91,7 @@ namespace gtos { namespace process {
             Slot* process;
             uint32_t userStackBegin, userStackEnd, stackHandle;
             uint32_t syscallRunTick, clockPageBase, contentParent;
+            NativeContentPolicy contentPolicy;
             uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount;
             CPUState* eventWaitFrame;
             struct CodeRange { uint32_t begin, end; } code[Elf32MaximumSegments];
@@ -98,6 +100,7 @@ namespace gtos { namespace process {
             bool occupied, content;
             Slot() : task((uint16_t)0, 0), process(this), userStackBegin(UserStackBottom),
                 userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0), clockPageBase(0), contentParent(0),
+                contentPolicy(NativeContentPolicy::Default),
                 eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
                 codeCount(0), dataCount(0), occupied(false), content(false) {}
             memory::ProcessAddressSpace& Space() { return process->space; }
@@ -130,6 +133,7 @@ namespace gtos { namespace process {
             ContentBootstrap bootstrap;
             void* context;
             uint32_t owner, ticket, nextTicket, count;
+            NativeContentPolicy policy;
             bool complete;
             GtosContentLaunchResult result;
             char arguments[GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES];
@@ -185,7 +189,8 @@ namespace gtos { namespace process {
         bool TrustedImage(const uint8_t*, uint32_t, uint32_t) const;
         Slot* FreeSlot(uint32_t& index);
         bool Admit(Slot&, uint32_t index, uint32_t entry, uint32_t& id, uint32_t stackPages = 2,
-                   const NativeEnvironment* environment = 0);
+                   const NativeEnvironment* environment = 0, uint32_t parent = 0,
+                   NativeContentPolicy policy = NativeContentPolicy::Default);
         enum ElfLaunchKind { OrdinaryElf, ContentElf };
         bool CreateElfWithBudget(const uint8_t*, uint32_t bytes, uint32_t& id,
                                  uint32_t imagePageLimit, uint32_t stackPages, uint32_t runtimePages,
@@ -194,10 +199,11 @@ namespace gtos { namespace process {
         bool LoadElf(const Elf32LoadPlan&, const uint8_t* memoryImage, uint32_t& id,
                      uint32_t stackPages, uint32_t runtimePages, const NativeEnvironment*,
                      ElfLaunchKind, Elf32ReadAt read = 0, void* source = 0,
-                     bool (*close)(void*) = 0, memory::ProcessAddressSpace* imageSource = 0);
+                     bool (*close)(void*) = 0, memory::ProcessAddressSpace* imageSource = 0,
+                     uint32_t parent = 0, NativeContentPolicy policy = NativeContentPolicy::Default);
         bool LoadContentElfFile(Elf32ReadAt, bool (*close)(void*), void* source, uint32_t bytes,
                                 uint32_t& id, const NativeElfLaunchProfile&, const NativeEnvironment&,
-                                const void* immutableImage, Slot* parent);
+                                const void* immutableImage, Slot* parent, NativeContentPolicy);
         NativeRuntime(const NativeRuntime&);
         NativeRuntime& operator=(const NativeRuntime&);
     public:
@@ -252,7 +258,8 @@ namespace gtos { namespace process {
         // The parent's immutable image identity allows read-only frame reuse.
         bool CreateConnectedContentElfFile(uint32_t parent, Elf32ReadAt read,
             bool (*close)(void*), void* source, uint32_t bytes, NativeContentChild&,
-            const NativeElfLaunchProfile&, const NativeEnvironment&, const void* immutableImage = 0);
+            const NativeElfLaunchProfile&, const NativeEnvironment&, const void* immutableImage = 0,
+            NativeContentPolicy policy = NativeContentPolicy::Default);
         bool EnableContentChildLaunch(uint32_t parent, ContentBootstrap, void* context);
         void ServiceContentChildLaunch();
         // Boot/desktop context only, never from a trap or on a victim stack.

@@ -671,7 +671,9 @@ if args.component in ('event', 'wait', 'base_event', 'loopback'):
 if args.component in ('base_shared', 'loopback'):
     sources.append('src/process/native_shared_memory.cpp')
 if args.component == 'loopback':
-    sources.append('src/process/native_loopback.cpp')
+    sources += ['src/process/native_loopback.cpp', 'src/process/native_files.cpp', 'src/drivers/ata.cpp',
+                'src/storage/filestore.cpp', 'src/storage/littlefs_port.cpp', 'src/storage/littlefs/lfs.c',
+                'src/storage/littlefs/lfs_util.c', 'apps/native_v8_runtime/runtime/memory.cc']
 assembly = ['tests/native_process_loader.s', 'tests/native_process_user.s',
             'src/process/native_fp.s', 'src/hardwarecommunication/interruptstubs.s']
 bind(repo / 'tools/kernel-cxxflags')
@@ -709,10 +711,16 @@ for source in sources:
     path = repo / source
     bind(path)
     output = directory / (path.stem + '.o')
-    run('kernel-' + path.stem, ['/usr/bin/g++', '-m32', '-std=c++11', '-O2', '-ffreestanding',
-        '-nostdlib', '-fno-builtin', '-fno-exceptions', '-fno-rtti', '-fno-stack-protector',
-        '-fno-pie', '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables',
-        '-ffunction-sections', '-fdata-sections', '-Iinclude', '-Wno-write-strings',
+    compiler = '/usr/bin/g++'
+    language = ['-std=c++11', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics',
+                '-fno-use-cxa-atexit', '-Wno-write-strings']
+    if path.suffix == '.c':
+        compiler = '/usr/bin/gcc'
+        language = ['-std=c99', '-DLFS_DEFINES=storage/littlefs_port.h']
+    storage_headers = ['-Iinclude/storage/littlefs-sdk', '-Iinclude/storage/littlefs'] if args.component == 'loopback' else []
+    run('kernel-' + path.stem, [compiler, '-m32', *language, '-O2', '-ffreestanding',
+        '-nostdlib', '-fno-builtin', '-fno-stack-protector', '-fno-pie', '-fno-asynchronous-unwind-tables',
+        '-ffunction-sections', '-fdata-sections', '-Iinclude', *storage_headers,
         '-Wall', '-Wextra', '-Werror', *kernel_flags, '-MD', '-MF', str(output) + '.d', '-c', path, '-o', output])
     dependencies(output)
     objects.append(output)

@@ -4,8 +4,11 @@
 #include <process/content_launch_abi.h>
 #include <process/environment_abi.h>
 #include <process/event_abi.h>
+#include <process/file_abi.h>
 #include <process/loopback_abi.h>
 #include <process/shared_memory_abi.h>
+#include <process/tcp_abi.h>
+#include <process/window_abi.h>
 
 extern "C" {
 __attribute__((section(".data.vm_record"), used))
@@ -22,6 +25,29 @@ int Call(unsigned op, const Request& request) {
     asm volatile("int $0x80" : "+a"(op)
                  : "b"(&request), "c"(sizeof(request)) : "cc", "memory");
     return static_cast<int>(op);
+}
+
+int CallScalar(unsigned op, unsigned first = 0, unsigned second = 0) {
+    asm volatile("int $0x80" : "+a"(op) : "b"(first), "c"(second) : "cc", "memory");
+    return static_cast<int>(op);
+}
+
+template <unsigned Size>
+int OpenFile(const char (&path)[Size], unsigned flags = GTOS_FILE_READ) {
+    return Call(GTOS_SYS_FILE_OPEN, GtosFileOpenRequest{GTOS_FILE_ABI_VERSION,
+        reinterpret_cast<unsigned>(path), Size, flags});
+}
+
+template <unsigned Size>
+bool ReadFixture(const char (&path)[Size]) {
+    const int fd = OpenFile(path);
+    if (fd <= 0) return false;
+    const auto handle = static_cast<unsigned>(fd);
+    char bytes[2] = {};
+    const int count = Call(GTOS_SYS_FILE_READ, GtosFileTransferRequest{GTOS_FILE_ABI_VERSION,
+        handle, reinterpret_cast<unsigned>(bytes), sizeof(bytes)});
+    return Call(GTOS_SYS_FILE_CLOSE, GtosFileControlRequest{GTOS_FILE_ABI_VERSION, handle}) == 0 &&
+        count == 2 && bytes[0] == 'F' && bytes[1] == 'R';
 }
 
 int Control(unsigned op, unsigned handle) {
@@ -384,6 +410,7 @@ bool ConsumeShared(unsigned channel) {
 }
 
 int RunQueuedParent() {
+    if (!Check(CallScalar(GTOS_SYS_CONTENT_RENDERER_POLICY) == GTOS_CONTENT_LAUNCH_ERR_DENIED)) return 54;
     const char arguments[] = "--type=renderer\0--probe-marker=gtos-child";
     const char badType[] = "--type=browser";
     const char hiddenType[] = "--\0--type=renderer";
@@ -489,11 +516,34 @@ int RunQueuedChild() {
         !Check(Queue("--type=renderer", sizeof("--type=renderer"), 1) == GTOS_CONTENT_LAUNCH_ERR_DENIED))
         return 45;
     if (terminated) {
+        if (!Check(CallScalar(GTOS_SYS_CONTENT_RENDERER_POLICY) == GTOS_CONTENT_LAUNCH_ERR_DENIED))
+            return 55;
+        const int socket = Control(GTOS_SYS_LOOPBACK_OPEN, 0);
+        if (!Check(socket > 0 && Control(GTOS_SYS_LOOPBACK_CLOSE, socket) == 0)) return 56;
+        if (!Check(ReadFixture("/content/chromium-profile/Preferences"))) return 58;
         const char reply = 'T';
         if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1)) return 53;
         native_memory_record.stage = 2;
         for (;;) Yield();
     }
+    if (!Check(CallScalar(GTOS_SYS_CONTENT_RENDERER_POLICY) == GTOS_CONTENT_RENDERER_POLICY_VERSION) ||
+        !Check(CallScalar(GTOS_SYS_CONTENT_RENDERER_POLICY, 1) == GTOS_CONTENT_LAUNCH_ERR_INVALID) ||
+        !Check(Control(GTOS_SYS_LOOPBACK_OPEN, 0) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(CallScalar(GTOS_SYS_TCP_CONNECT) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(CallScalar(GTOS_SYS_FILE_WRITE) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(CallScalar(GTOS_SYS_WINDOW_CREATE) == GTOS_CONTENT_LAUNCH_ERR_DENIED)) return 57;
+    constexpr char profile[] = "/content/chromium-profile/Preferences";
+    constexpr char asset[] = "/content/icudtl.dat";
+    GtosFileInfo metadata = {};
+    metadata.bytes = 0x1234;
+    if (!Check(ReadFixture(asset)) ||
+        !Check(OpenFile(profile) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(OpenFile("/content/./icudtl.dat") == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(OpenFile(asset, GTOS_FILE_READ_WRITE) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(Call(GTOS_SYS_FILE_STAT, GtosFileStatRequest{GTOS_FILE_ABI_VERSION,
+            reinterpret_cast<unsigned>(profile), sizeof(profile),
+            reinterpret_cast<unsigned>(&metadata), sizeof(metadata)}) == GTOS_CONTENT_LAUNCH_ERR_DENIED &&
+            metadata.bytes == 0x1234)) return 59;
     char byte = 0;
     const char reply = 'B';
     const int readable = Control(GTOS_SYS_LOOPBACK_READ_EVENT, handle);
