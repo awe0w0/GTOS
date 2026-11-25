@@ -37,6 +37,14 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'components/regional_capabilities/regional_capabilities_service.h':
+        '6a4a7426af8984df8222b900215ca851563b332583f5394acd98b91e437b66f8',
+    'components/regional_capabilities/regional_capabilities_service.cc':
+        'af6b14506bc0d6459d1df2a0c70e8998571418b2e00151f3fc69b23ed1db0d6e',
+    'chrome/browser/regional_capabilities/regional_capabilities_service_factory.cc':
+        '6af2758f2361c0586e884b72fa34fe2811e220a51291c9a731e915c92f0c89f5',
+    'chrome/browser/regional_capabilities/regional_capabilities_service_factory.h':
+        '7c83ea3f4a56e9d10cbe9853c0c915d75642558915721e9dcc8e6402f92fe2ec',
     'chrome/browser/download/download_commands.h':
         '8a2c3cbd3c0ea4b3156e9c64a5c7d82790715c751adf38e45c9c5db4c3c563e0',
     'chrome/browser/download/download_commands.cc':

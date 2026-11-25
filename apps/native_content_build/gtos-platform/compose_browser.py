@@ -1207,11 +1207,6 @@ if platform:
             (b'  if (is_linux) {\n    sources += [\n      "regional_capabilities_service_client_linux.cc",',
              b'  if (is_linux || is_gtos) {\n    sources += [\n      "regional_capabilities_service_client_linux.cc",'),
         ])
-        replace('chrome/browser/regional_capabilities/regional_capabilities_service_factory.cc',
-                '6af2758f2361c0586e884b72fa34fe2811e220a51291c9a731e915c92f0c89f5', [
-            (b'#if BUILDFLAG(IS_LINUX)\n', b'#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_GTOS)\n'),
-            (b'#elif BUILDFLAG(IS_LINUX)\n', b'#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_GTOS)\n'),
-        ])
         replace('components/webapps/isolated_web_apps/BUILD.gn',
                 '6221d8e7fbaf4a696246f134d5fe39c945523598b3b2ebb430b02bc9082275d6', [
             (b'assert(is_chromeos || is_win || is_mac || is_linux,',
