@@ -1,0 +1,19 @@
+--- a/chrome/browser/media/webrtc/webrtc_text_log_handler.cc
++++ b/chrome/browser/media/webrtc/webrtc_text_log_handler.cc
+@@ -15,6 +15,7 @@
+ #include "base/check_op.h"
++#include "base/containers/span.h"
+ #include "base/cpu.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notreached.h"
+@@ -119,7 +120,7 @@
+       // TODO(grunell): Create a string of format "1:2:3:x:x:x:x:x" to clarify
+       // that the end has been stripped out.
+       net::IPAddressBytes stripped = address.bytes();
+-      std::fill(stripped.begin() + 6, stripped.end(), 0);
++      std::ranges::fill(base::span(stripped).subspan<6>(), uint8_t{0});
+       sensitive_address = net::IPAddress(stripped).ToString();
+       break;
+     }

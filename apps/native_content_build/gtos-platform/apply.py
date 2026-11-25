@@ -37,6 +37,10 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/browser/media/webrtc/webrtc_text_log_handler.cc':
+        'fcad2c2caf377812d127dc729c11680cac40a4f36da6166290381281fd6177f1',
+    'chrome/browser/extensions/external_pref_loader.cc':
+        '69a2017075fd5104912c0a5ac00aa346ad0de609278791cffe2837fc53b36e51',
     'tools/metrics/histograms/generate_expired_histograms_array.py':
         '4b6bd5cc2af6bf8d197fcea12ee42ba87944d638c3eff6afcdc07b136b1d8abe',
     'third_party/pdfium/core/fxcrt/BUILD.gn':

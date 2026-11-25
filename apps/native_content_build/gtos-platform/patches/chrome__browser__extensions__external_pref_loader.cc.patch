@@ -1,0 +1,20 @@
+--- a/chrome/browser/extensions/external_pref_loader.cc
++++ b/chrome/browser/extensions/external_pref_loader.cc
+@@ -90,7 +90,7 @@
+       base::FileEnumerator::FILES);
+ #if BUILDFLAG(IS_WIN)
+   base::FilePath::StringType extension = base::UTF8ToWide(".json");
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+   base::FilePath::StringType extension(".json");
+ #endif
+   do {
+@@ -334,7 +334,7 @@
+ #if BUILDFLAG(IS_WIN)
+         base::WideToASCII(
+             extension_candidate_path.RemoveExtension().BaseName().value());
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+         extension_candidate_path.RemoveExtension().BaseName().value();
+ #endif
+ 
