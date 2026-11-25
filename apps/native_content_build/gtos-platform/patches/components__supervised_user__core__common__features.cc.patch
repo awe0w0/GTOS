@@ -1,0 +1,29 @@
+--- a/components/supervised_user/core/common/features.cc
++++ b/components/supervised_user/core/common/features.cc
+@@ -30,14 +30,14 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_IOS) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_WIN)
++    BUILDFLAG(IS_WIN) || BUILDFLAG(IS_GTOS)
+ const int kLocalWebApprovalBottomSheetLoadTimeoutDefaultValueMs = 5000;
+ 
+ const base::FeatureParam<int> kLocalWebApprovalBottomSheetLoadTimeoutMs{
+     &kLocalWebApprovals, /*name=*/"LocalWebApprovalBottomSheetLoadTimeoutMs",
+     kLocalWebApprovalBottomSheetLoadTimeoutDefaultValueMs};
+ #endif  // BUILDFLAG(IS_IOS) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+-        // BUILDFLAG(IS_WIN)
++        // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_GTOS)
+ 
+ bool IsGoogleBrandedBuild() {
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+@@ -69,7 +69,8 @@
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
++    BUILDFLAG(IS_GTOS)
+ BASE_FEATURE(kEnableSupervisedUserVersionSignOutDialog,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ #endif

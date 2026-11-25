@@ -37,6 +37,10 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'components/supervised_user/core/common/features.h':
+        'cce436380df7ea26b2a63270ac53cfe7eb32bcf714e87fb0bab1453f1ff9f5d0',
+    'components/supervised_user/core/common/features.cc':
+        'ec69321d038cdbd2831c283edb7295e7b322e993cafecef4a3e8be6361a19a36',
     'components/browser_actuator/internal/transport/proto_stream_client/BUILD.gn':
         '94687f3e44112a397c020894b48d09b21f1a0b8685a74938ebab31230912c94d',
     'components/browser_actuator/internal/transport/proto_stream_client/rust/stream_body_parser.rs':
