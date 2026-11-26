@@ -1,6 +1,21 @@
 --- a/chrome/app/chrome_main.cc
 +++ b/chrome/app/chrome_main.cc
-@@ -86,7 +86,7 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
+@@ -31,6 +31,14 @@
+ #include "content/public/common/content_switches.h"
+ #include "partition_alloc/buildflags.h"
+ 
++#if BUILDFLAG(IS_GTOS)
++#include <cstdlib>
++
++#include "base/base_paths.h"
++#include "base/files/file_path.h"
++#include "base/path_service.h"
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/app/chrome_main_mac.h"
+ #include "chrome/common/mac/detect_inappropriate_exit.h"
+@@ -86,7 +94,7 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
                                   int64_t preread_begin_ticks,
                                   int64_t preread_end_ticks);
  }
@@ -9,7 +24,7 @@
  extern "C" {
  // This function must be marked with NO_STACK_PROTECTOR or it may crash on
  // return, see the --change-stack-guard-on-fork command line flag.
-@@ -104,7 +104,7 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
+@@ -104,14 +112,28 @@ DLLEXPORT int __cdecl ChromeMain(HINSTANCE instance,
                                   int64_t exe_entry_point_ticks,
                                   int64_t preread_begin_ticks,
                                   int64_t preread_end_ticks) {
@@ -18,3 +33,25 @@
  int ChromeMain(int argc, const char** argv) {
  #else
  #error Unknown platform.
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_GTOS)
++  const char* asset_directory = std::getenv("GTOS_CONTENT_ASSET_DIR");
++  const base::FilePath assets(asset_directory ? asset_directory : "");
++  if (!assets.IsAbsolute() || assets.ReferencesParent()) {
++    return CHROME_RESULT_CODE_MISSING_DATA;
++  }
++  // The GTOS loader starts the browser and its children from this static ELF.
++  const base::FilePath executable = assets.AppendASCII("chrome.elf");
++  if (!base::PathService::OverrideAndCreateIfNeeded(
++          base::FILE_EXE, executable, /*is_absolute=*/true, /*create=*/false) ||
++      !base::PathService::OverrideAndCreateIfNeeded(
++          base::FILE_MODULE, executable, /*is_absolute=*/true, /*create=*/false)) {
++    return CHROME_RESULT_CODE_MISSING_DATA;
++  }
++#elif BUILDFLAG(IS_LINUX)
+   PossiblyDetermineFallbackChromeChannel(argv[0]);
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
