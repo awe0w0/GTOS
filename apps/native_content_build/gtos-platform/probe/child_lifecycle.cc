@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include <process/content_launch_abi.h>
+#include <process/thread_abi.h>
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
@@ -28,6 +29,41 @@ void Report(std::string_view message) {
   unsigned operation = 0x4701;
   asm volatile("int $0x80" : "+a"(operation)
                : "b"(message.data()), "c"(message.size()) : "cc", "memory");
+}
+
+int SleepTicks(unsigned ticks, unsigned version) {
+  unsigned operation = GTOS_SYS_THREAD_SLEEP_TICKS;
+  asm volatile("int $0x80" : "+a"(operation)
+               : "b"(ticks), "c"(version) : "cc", "memory");
+  return static_cast<int>(operation);
+}
+
+bool CheckSleep() {
+  const int zero = SleepTicks(0, GTOS_THREAD_ABI_VERSION);
+  if (zero == GTOS_THREAD_ERR_BAD_SIZE) {
+    if (SleepTicks(GTOS_THREAD_SLEEP_TICK_LIMIT + 1, GTOS_THREAD_ABI_VERSION) !=
+            GTOS_THREAD_ERR_BAD_SIZE ||
+        SleepTicks(1, GTOS_THREAD_ABI_VERSION + 1) != GTOS_THREAD_ERR_UNSUPPORTED) {
+      return false;
+    }
+    const auto start = base::TimeTicks::Now();
+    if (SleepTicks(2, GTOS_THREAD_ABI_VERSION) != 0 ||
+        base::TimeTicks::Now() - start < base::Milliseconds(19)) {
+      return false;
+    }
+    Report("GTOS CHILD LIFECYCLE SLEEP TICKS SUPPORTED\n");
+  } else if (zero == GTOS_THREAD_ERR_UNSUPPORTED || zero == GTOS_CONTENT_LAUNCH_ERR_DENIED) {
+    Report("GTOS CHILD LIFECYCLE SLEEP TICKS LEGACY\n");
+  } else {
+    return false;
+  }
+  const auto start = base::TimeTicks::Now();
+  base::PlatformThread::Sleep(base::Milliseconds(17));
+  if (base::TimeTicks::Now() - start < base::Milliseconds(17)) {
+    return false;
+  }
+  Report("GTOS CHILD LIFECYCLE PLATFORM SLEEP ELAPSED\n");
+  return true;
 }
 
 base::Process StartChild(bool parked) {
@@ -97,6 +133,9 @@ int RunParent() {
 extern "C" int __wrap_ChromeMain(int argc, const char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
+  if (!CheckSleep()) {
+    return 47;
+  }
   const auto& command = *base::CommandLine::ForCurrentProcess();
   if (command.GetSwitchValueASCII("type") == "renderer") {
     if (command.HasSwitch("gtos-child-lifecycle-park")) {

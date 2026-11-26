@@ -524,6 +524,7 @@ namespace {
         case GTOS_SYS_PROCESS_IDENTITY: case GTOS_SYS_PROCESS_AVAILABLE_CPUS: case GTOS_SYS_PROCESS_INFO:
         case GTOS_SYS_THREAD_SLOT_IDENTITY: case GTOS_SYS_THREAD_SLOT_INFO:
         case GTOS_SYS_THREAD_CREATE: case GTOS_SYS_THREAD_TRY_JOIN: case GTOS_SYS_THREAD_EXIT:
+        case GTOS_SYS_THREAD_SLEEP_TICKS:
         case GTOS_SYS_VM_RESERVE: case GTOS_SYS_VM_SET_PERMISSIONS: case GTOS_SYS_VM_DECOMMIT:
         case GTOS_SYS_VM_DISCARD: case GTOS_SYS_VM_RELEASE: case GTOS_SYS_VM_TRIM:
         case GTOS_SYS_VM_QUERY: case GTOS_SYS_DATA_READONLY:
@@ -1386,6 +1387,23 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_YIELD:
         cpu->eax = 0; ++thread->task.statistics.yields;
         return scheduler->Reschedule(cpu);
+    case GTOS_SYS_THREAD_SLEEP_TICKS: {
+        InterruptGuard guard;
+        if (cpu->ecx != GTOS_THREAD_ABI_VERSION) {
+            cpu->eax = (uint32_t)GTOS_THREAD_ERR_UNSUPPORTED;
+            break;
+        }
+        if (!cpu->ebx || cpu->ebx > GTOS_THREAD_SLEEP_TICK_LIMIT) {
+            cpu->eax = (uint32_t)GTOS_THREAD_ERR_BAD_SIZE;
+            break;
+        }
+        if (!scheduler->SleepTask(&thread->task, cpu->ebx)) {
+            cpu->eax = (uint32_t)GTOS_THREAD_ERR_BAD_STATE;
+            break;
+        }
+        cpu->eax = 0;
+        return scheduler->Reschedule(cpu);
+    }
     case GTOS_SYS_EXIT:
         ++statistics.exited; return Stop(*thread, cpu, cpu->ebx);
     case GTOS_SYS_THREAD_EXIT:

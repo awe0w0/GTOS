@@ -6,9 +6,14 @@
 
 #include <__external_threading>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
+
+#include <process/clock_abi.h>
+#include <process/content_launch_abi.h>
 #include <process/identity_abi.h>
+#include <process/thread_abi.h>
 
 #include "base/check_op.h"
 #include "base/location.h"
@@ -18,6 +23,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread_id_name_manager.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time_override.h"
 #include "partition_alloc/buildflags.h"
 #include "tools/gtos_native_sdk/native-thread.h"
 
@@ -108,7 +114,28 @@ void PlatformThreadBase::YieldCurrentThread() {
 }
 
 void PlatformThreadBase::Sleep(TimeDelta duration) {
-  std::__libcpp_thread_sleep_for(std::chrono::nanoseconds(duration.InNanoseconds()));
+  if (!duration.is_positive()) {
+    return;
+  }
+  const TimeTicks start = subtle::TimeTicksNowIgnoringOverride();
+  for (TimeDelta remaining = duration; remaining.is_positive();
+       remaining = duration - (subtle::TimeTicksNowIgnoringOverride() - start)) {
+    // A tick ceiling can add an entire tick when the PIT period is fractional.
+    // Recheck the monotonic clock after each sleep to honor the full duration.
+    const int64_t whole_ticks = remaining.InMicroseconds() / GTOS_CLOCK_RESOLUTION_US;
+    const auto ticks = static_cast<unsigned>(
+        std::clamp<int64_t>(whole_ticks, 1, GTOS_THREAD_SLEEP_TICK_LIMIT));
+    unsigned call = GTOS_SYS_THREAD_SLEEP_TICKS;
+    asm volatile("int $0x80" : "+a"(call)
+                 : "b"(ticks), "c"(GTOS_THREAD_ABI_VERSION) : "cc", "memory");
+    const auto status = static_cast<int>(call);
+    // Old kernels return UNSUPPORTED, or DENIED from their renderer allowlist.
+    if (status == GTOS_THREAD_ERR_UNSUPPORTED || status == GTOS_CONTENT_LAUNCH_ERR_DENIED) {
+      std::__libcpp_thread_sleep_for(std::chrono::nanoseconds(remaining.InNanoseconds()));
+      return;
+    }
+    CHECK_EQ(status, 0);
+  }
 }
 
 void PlatformThreadBase::SetName(const std::string& name) {

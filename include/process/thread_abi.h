@@ -7,6 +7,10 @@
 #define GTOS_SYS_THREAD_CREATE 0x4730U
 #define GTOS_SYS_THREAD_TRY_JOIN 0x4731U
 #define GTOS_SYS_THREAD_EXIT 0x4732U
+// SLEEP_TICKS takes EBX=1..LIMIT delivered PIT ticks and ECX=ABI version.
+// The calling task becomes non-runnable until its tick deadline.
+#define GTOS_SYS_THREAD_SLEEP_TICKS 0x4734U
+#define GTOS_THREAD_SLEEP_TICK_LIMIT 0x7FFFFFFFU
 #define GTOS_THREAD_CREATE_REQUEST_BYTES 24U
 #define GTOS_THREAD_JOIN_REQUEST_BYTES 12U
 #define GTOS_THREAD_ERR_LIMIT (-11)
