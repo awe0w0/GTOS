@@ -3,6 +3,7 @@
 #include <__external_threading>
 #include <errno.h>
 #include <process/thread_abi.h>
+#include <process/vm_abi.h>
 
 #include "tools/gtos_native_sdk/native-services.h"
 #include "tools/gtos_native_sdk/native-thread.h"
@@ -88,6 +89,56 @@ void Release(Job& job) {
   __atomic_store_n(&job.release, true, __ATOMIC_RELEASE);
 }
 
+template <class Request>
+int Call(unsigned operation, const Request& request) {
+  asm volatile("int $0x80" : "+a"(operation)
+               : "b"(&request), "c"(sizeof(request)) : "memory", "cc");
+  return static_cast<int>(operation);
+}
+
+void CheckStackAdmission() {
+  constexpr unsigned page = GTOS_VM_PAGE_BYTES;
+  constexpr unsigned marker = 0x1234abcdU;
+  GtosVmReserveResult stack{};
+  const GtosVmReserveRequest reserve{GTOS_VM_ABI_VERSION, 4 * page, page, 0,
+                                    reinterpret_cast<unsigned>(&stack)};
+  if (!Check(Call(GTOS_SYS_VM_RESERVE, reserve) == 0 && stack.handle != 0)) {
+    return;
+  }
+  const auto set = [&](unsigned offset, unsigned length, unsigned protection) {
+    return Call(GTOS_SYS_VM_SET_PERMISSIONS,
+                GtosVmRangeRequest{GTOS_VM_ABI_VERSION, stack.handle, offset,
+                                   length, protection}) == 0;
+  };
+  if (Check(set(page, 2 * page, GTOS_VM_READ_WRITE))) {
+    volatile unsigned& entry_word =
+        *reinterpret_cast<volatile unsigned*>(stack.base + 3 * page - 20);
+    entry_word = marker;
+    unsigned output = marker;
+    const unsigned entry = reinterpret_cast<unsigned>(&Worker);
+    GtosThreadCreateRequest create{GTOS_THREAD_ABI_VERSION, 0, entry, 0,
+                                   stack.handle, stack.base};
+    const auto refused = [&](int error) {
+      return Call(GTOS_SYS_THREAD_CREATE, create) == error &&
+             entry_word == marker && output == marker;
+    };
+    Check(refused(GTOS_THREAD_ERR_BAD_ADDRESS));
+    create.result_va = reinterpret_cast<unsigned>(&output);
+    create.entry = stack.base + page;
+    Check(refused(GTOS_THREAD_ERR_BAD_ADDRESS));
+    create.entry = entry;
+    create.result_va = reinterpret_cast<unsigned>(&entry_word);
+    Check(refused(GTOS_THREAD_ERR_BAD_ADDRESS));
+    create.result_va = reinterpret_cast<unsigned>(&output);
+    Check(set(3 * page, page, GTOS_VM_READ_WRITE) &&
+          refused(GTOS_THREAD_ERR_BAD_STATE));
+    Check(set(3 * page, page, GTOS_VM_NONE) &&
+          set(page, page, GTOS_VM_READ) && refused(GTOS_THREAD_ERR_BAD_ADDRESS));
+  }
+  Check(Call(GTOS_SYS_VM_RELEASE,
+             GtosVmControlRequest{GTOS_VM_ABI_VERSION, stack.handle, 0}) == 0);
+}
+
 int Finish() {
   native_memory_record.stage = 2;
   return native_memory_record.failures != 0;
@@ -103,6 +154,7 @@ extern "C" int NativeEntry() {
   Check(StartThread(kStackBytes, nullptr, nullptr, &untouched) == EINVAL && untouched == 0xabcdefU);
   Check(StartThread(1024 * 1024, Worker, nullptr, &untouched) == EINVAL && untouched == 0xabcdefU);
   Check(CollectDetachedThreads() == 0);
+  CheckStackAdmission();
 
   Job jobs[3];
   jobs[2].self_detach = true;

@@ -171,7 +171,7 @@ namespace gtos { namespace process {
         void Observe(Slot&, const CPUState&, uint32_t directory);
         CPUState* Stop(Slot&, CPUState*, uint32_t code);
         void StopGroup(Slot&, uint32_t code);
-        int CreateThread(Slot&, const GtosThreadCreateRequest&);
+        int CreateThreadWithCheckedLayout(Slot&, const GtosThreadCreateRequest&);
         int TryJoin(Slot&, const GtosThreadJoinRequest&);
         CPUState* WaitForEvents(Slot&, CPUState*);
         void ClearEventWait(Slot&);

@@ -884,25 +884,25 @@ bool NativeRuntime::LoadedDataRange(const Slot& process, uint32_t address, uint3
     }
     return true;
 }
-int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& request) {
+int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadCreateRequest& request) {
     Slot& process = *caller.process;
     ProcessAddressSpace& space = process.space;
     if (request.version != GTOS_THREAD_ABI_VERSION) return GTOS_THREAD_ERR_UNSUPPORTED;
     if (request.flags) return GTOS_THREAD_ERR_BAD_SIZE;
-    if (!space.ValidateUserRange(request.result_va, sizeof(uint32_t), true))
+    if (!space.CheckCopyRange(request.result_va, sizeof(uint32_t), true))
         return GTOS_THREAD_ERR_BAD_ADDRESS;
     if (!ExecutableEntry(process, request.entry)
-        || !space.ValidateUserRange(request.entry, 1, false)) return GTOS_THREAD_ERR_BAD_ADDRESS;
+        || !space.CheckCopyRange(request.entry, 1, false)) return GTOS_THREAD_ERR_BAD_ADDRESS;
     ProcessMemoryRegionInfo region;
     if (!space.QueryRegion(request.stack_handle, region)) return GTOS_THREAD_ERR_BAD_STATE;
     if (region.bytes < 4 * 4096 || region.bytes > 64 * 4096
         || (region.base & 4095) || (region.bytes & 4095)) return GTOS_THREAD_ERR_BAD_STATE;
     const uint32_t begin = region.base + 4096, end = region.base + region.bytes - 4096;
-    // Both guards must be wholly inaccessible, even to reads. Region bounds
-    // are validated by QueryRegion, so these additions cannot wrap.
-    if (space.ValidateUserRange(region.base, 4096, false)
-        || space.ValidateUserRange(end, 4096, false)) return GTOS_THREAD_ERR_BAD_STATE;
-    if (!space.ValidateUserRange(begin, end - begin, true)) return GTOS_THREAD_ERR_BAD_ADDRESS;
+    // QueryRegion has audited the whole layout. Check both guard pages and
+    // the writable stack using that layout while the BSP holds interrupts off.
+    if (space.CheckCopyRange(region.base, 4096, false)
+        || space.CheckCopyRange(end, 4096, false)) return GTOS_THREAD_ERR_BAD_STATE;
+    if (!space.CheckCopyRange(begin, end - begin, true)) return GTOS_THREAD_ERR_BAD_ADDRESS;
     if ((uint64_t)request.result_va < (uint64_t)region.base + region.bytes
         && (uint64_t)region.base < (uint64_t)request.result_va + sizeof(uint32_t))
         return GTOS_THREAD_ERR_BAD_ADDRESS;
@@ -911,7 +911,8 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     if (!target || !nextId || nextId > 0x7FFFFFFFU) return GTOS_THREAD_ERR_LIMIT;
     const uint32_t esp = end - 20;
     uint32_t previous[2], initial[2] = {0, request.argument};
-    if (!space.CopyFromUser(previous, esp, sizeof(previous))) return GTOS_THREAD_ERR_BAD_ADDRESS;
+    if (!space.CopyFromUserWithCheckedLayout(previous, esp, sizeof(previous)))
+        return GTOS_THREAD_ERR_BAD_ADDRESS;
     const uint32_t top = StackTop(index);
     Zero((void*)(top - KernelStackPages * 4096), KernelStackPages * 4096);
     target->task.Initialize(gdt->CodeSegmentSelector(), 0);
@@ -933,8 +934,8 @@ int NativeRuntime::CreateThread(Slot& caller, const GtosThreadCreateRequest& req
     }
     // IF=0 on BSP: the admitted task cannot run before all checked copies
     // finish. On failure restore stack bytes, remove its frame and FP owner.
-    if (!space.CopyToUser(esp, initial, sizeof(initial))
-        || !space.CopyToUser(request.result_va, &nextId, sizeof(nextId))) {
+    if (!space.CopyToUserWithCheckedLayout(esp, initial, sizeof(initial))
+        || !space.CopyToUserWithCheckedLayout(request.result_va, &nextId, sizeof(nextId))) {
         space.CopyToUser(esp, previous, sizeof(previous));
         scheduler->RemoveTask(&target->task); fp.Invalidate(target->fp);
         return GTOS_THREAD_ERR_BAD_ADDRESS;
@@ -1394,14 +1395,16 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         ++statistics.exited; scheduler->TerminateTask(&thread->task);
         return scheduler->Reschedule(cpu);
     case GTOS_SYS_THREAD_CREATE: {
+        InterruptGuard guard;
         if (!threadsEnabled) { cpu->eax = (uint32_t)GTOS_THREAD_ERR_UNSUPPORTED; break; }
         if (cpu->ecx != GTOS_THREAD_CREATE_REQUEST_BYTES) {
             cpu->eax = (uint32_t)GTOS_THREAD_ERR_BAD_SIZE; break;
         }
         GtosThreadCreateRequest request;
-        if (!slot->space.CopyFromUser(&request, cpu->ebx, sizeof(request)))
+        if (!slot->space.CheckCopyLayout() ||
+            !slot->space.CopyFromUserWithCheckedLayout(&request, cpu->ebx, sizeof(request)))
             cpu->eax = (uint32_t)GTOS_THREAD_ERR_BAD_ADDRESS;
-        else cpu->eax = (uint32_t)CreateThread(*thread, request);
+        else cpu->eax = (uint32_t)CreateThreadWithCheckedLayout(*thread, request);
         break;
     }
     case GTOS_SYS_THREAD_TRY_JOIN: {

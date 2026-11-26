@@ -50,8 +50,8 @@ static const unsigned ExpectedChecks = 19;
 static const char* const CheckDescription = "Skia wait, signal and native thread identity";
 #elif defined(GTOS_CONTENT_THREAD_PROBE)
 #define CONTENT_BASE_PROBE "CONTENT NATIVE THREAD"
-static const unsigned ExpectedChecks = 25;
-static const char* const CheckDescription = "guarded thread start, join and detach";
+static const unsigned ExpectedChecks = 33;
+static const char* const CheckDescription = "guarded thread admission, join and detach";
 #elif defined(GTOS_CONTENT_TLS_PROBE)
 #define CONTENT_BASE_PROBE "CONTENT BASE TLS"
 static const unsigned ExpectedChecks = 31;
