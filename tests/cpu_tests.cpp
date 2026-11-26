@@ -187,6 +187,29 @@ namespace {
             && full.SleepTask(tail, 1) && full.WakeTask(tail) && full.AddTask(spare)
             && full.RemoveTask(tail) && full.SetAffinity(spare, 1),
               "removal updates shifted tasks and reuses the last slot");
+
+        bool sleepSparse = true;
+        for (int slot = 0; slot < full.TaskCount(); ++slot) {
+            if (slot == 31 || slot == 32 || slot == 63 || slot == 64 || slot == 254) continue;
+            if (!full.SleepTask(full.tasks[slot], 20)) sleepSparse = false;
+        }
+        Check(sleepSparse && full.FirstReady(0, 31) == -1 && full.FirstReady(0, 32) == 31
+            && full.FirstReady(32, 63) == 32 && full.FirstReady(33, 64) == 63
+            && full.FirstReady(64, 65) == 64 && full.FirstReady(65, 255) == 254,
+              "ready ranges include both ends of a word without escaping the range");
+        Task* shifted = full.tasks[32];
+        Check(full.RemoveTask(full.tasks[31]) && full.tasks[31] == shifted
+            && full.FirstReady(0, 32) == 31 && full.FirstReady(32, 63) == 62
+            && full.FirstReady(63, 64) == 63 && full.FirstReady(64, 254) == 253
+            && full.FirstReady(254, 256) == -1,
+              "removing a ready slot shifts sparse state across word boundaries");
+        Check(full.Reschedule(&boot) && full.CurrentTask() == shifted
+            && full.SleepTask(shifted, 1) && full.FirstReady(0, 62) == -1
+            && full.Reschedule(&firstFrame) && full.CurrentTask() == full.tasks[62]
+            && full.Ticks() == 0, "dispatch skips a blocked slot while preserving order");
+        Check(full.Schedule(&secondFrame) && full.CurrentTask() == full.tasks[63]
+            && full.FirstReady(0, 62) == 31,
+              "PIT wake restores the ready slot without disturbing the next dispatch");
     }
 }
 extern "C" int CpuTestsMain() {

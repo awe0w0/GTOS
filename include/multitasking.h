@@ -82,7 +82,9 @@ namespace gtos {
         friend struct NativeClockFixture;
         friend struct NativeCpuClockFixture;
         private:
-            Task* tasks[256];
+            static const int MaxTaskCount = 256;
+            Task* tasks[MaxTaskCount];
+            uint32_t readySlots[(MaxTaskCount + 31) / 32];
             int numTasks;
             int currentTask;
             CPUState* bootContext;
@@ -103,6 +105,18 @@ namespace gtos {
             void SetClockPage(GtosClockPage*);
             CPUState* SelectContext(Task* task, CPUState* state);
             int IndexOf(Task* task) const;
+            // All changes to the admission order and readiness run on the BSP.
+            void SetReadySlot(int slot, bool ready) {
+                const uint32_t bit = 1U << (slot % 32);
+                uint32_t& word = readySlots[slot / 32];
+                if (ready) word |= bit;
+                else word &= ~bit;
+            }
+            void SetTaskState(Task& task, TaskState state) {
+                task.state = state;
+                SetReadySlot(task.schedulerSlot, state == TaskReady);
+            }
+            int FirstReady(int begin, int end) const;
             TaskManager(const TaskManager&);
             TaskManager& operator=(const TaskManager&);
         public:

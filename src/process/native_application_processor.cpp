@@ -81,7 +81,7 @@ bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
     if (status == CpuWorkFailed) {
         ++ap.statistics.failures;
         lane.limited = true;
-        thread.task.state = TaskReady;
+        scheduler->SetTaskState(thread.task, TaskReady);
         return true;
     }
     if (result.directory != thread.task.directoryAddress || result.frame.cs != 0x23
@@ -101,7 +101,7 @@ bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
                 scheduler->AccountUserTick(thread.task);
             }
         }
-        thread.task.state = TaskReady;
+        scheduler->SetTaskState(thread.task, TaskReady);
     } else {
         lane.faultAddress = result.faultAddress;
         lane.pending = &thread;
@@ -188,7 +188,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             // who runs next. A join can move or remove the interrupted task.
             const int interruptedSlot = interrupted ? scheduler.IndexOf(interrupted) : -1;
             if (!interrupted || interruptedSlot >= 0) {
-                thread.task.state = TaskReady;
+                scheduler.SetTaskState(thread.task, TaskReady);
                 scheduler.currentTask = interruptedSlot;
                 return 0;
             }
@@ -196,14 +196,24 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         return next;
     }
 
+    if (!idle) return 0;
     // Leave a runnable thread on the BSP. The first AP normally receives
     // recently syscall-active threads. When it is occupied, another process
     // with no active worker may use one of the remaining lanes.
-    int slot = scheduler.currentTask;
+    const int begin = scheduler.currentTask + 1;
+    int end = scheduler.numTasks;
+    bool wrapped = false;
     bool reservedForBootstrap = false;
     const Task* previous = scheduler.CurrentTask();
-    for (int visited = 0; idle && visited < scheduler.numTasks; ++visited) {
-        if (++slot == scheduler.numTasks) slot = 0;
+    for (int slot = scheduler.FirstReady(begin, end); idle;
+         slot = scheduler.FirstReady(slot + 1, end)) {
+        if (slot < 0) {
+            if (wrapped) break;
+            wrapped = true;
+            end = begin;
+            slot = scheduler.FirstReady(0, end);
+            if (slot < 0) break;
+        }
         Task& task = *scheduler.tasks[slot];
         if (task.state != TaskReady || !task.userMode || !(task.affinityMask & ~1U)
             || task.nativeSlot >= runtime.slotCount) continue;
@@ -235,7 +245,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
         }
         if (submitted == CpuWorkAccepted || submitted == CpuWorkAcceptedWakeFailed) {
-            task.state = TaskOnApplicationProcessor;
+            scheduler.SetTaskState(task, TaskOnApplicationProcessor);
             ++task.statistics.dispatches;
             lane.running = &thread;
             idle &= ~(1U << (index + 1));
