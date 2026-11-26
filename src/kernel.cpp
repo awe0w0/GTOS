@@ -1385,11 +1385,23 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (chromium) {
-        auto* socketStorage = new process::NativeLoopback::BrowserStorage;
-        if (!socketStorage || !nativeLoopback.EnableBrowserProfile(*socketStorage)) {
-            delete socketStorage;
+        using BrowserSocketStorage = process::NativeLoopback::BrowserStorage;
+        const uint32_t pages = (sizeof(BrowserSocketStorage) + 4095) / 4096;
+        uint32_t address = 0;
+        // Keep the large, permanent browser pool out of the desktop heap.
+        if (!frames.allocateContiguous(pages, address, 1,
+                                       memory::ProcessAddressSpace::UserBase - 1)) {
+            printf("CONTENT LOOPBACK SOCKET STORAGE ALLOCATION FAILED\n");
             return false;
         }
+        auto* socketStorage = paging.mappedBytes(address, sizeof(BrowserSocketStorage), true)
+            ? new (reinterpret_cast<void*>(address)) BrowserSocketStorage : nullptr;
+        if (!socketStorage || !nativeLoopback.EnableBrowserProfile(*socketStorage)) {
+            if (!frames.freeContiguous(address, pages))
+                printf("CONTENT LOOPBACK SOCKET STORAGE REAP FAILED\n");
+            return false;
+        }
+        LogValue("CONTENT LOOPBACK SOCKET PAGES ", pages);
         LogValue("CONTENT LOOPBACK SOCKET LIMIT ", process::NativeLoopback::BrowserMaximumSockets);
     }
     if (!environment.Assign(launchArguments, launchBytes - 1) ||

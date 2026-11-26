@@ -66,7 +66,6 @@ namespace gtos { namespace memory {
         bool identityBytes(uint32_t address, uint64_t length);
         bool bootMappings(const MultibootInfo* info);
         bool ownsPagingFrame(uint32_t address) const;
-        bool mappedBytes(uint32_t address, uint32_t length, bool writable) const;
         uint32_t directoryIndex(uint32_t address) const { return address >> (pae ? 21 : 22); }
         uint32_t leafIndex(uint32_t address) const { return (address >> 12) & (pae ? 511 : 1023); }
         uint64_t entry(uint32_t page, uint32_t index) const {
@@ -107,6 +106,8 @@ namespace gtos { namespace memory {
         bool protectOwnedPage(uint32_t virtualAddress, bool writable);
         // Byte-address query. False clears the result, including on null/holes.
         bool query(uint32_t virtualAddress, PagingMapping& result) const;
+        // Verify the entire range is identity-mapped and accessible only to the kernel.
+        bool mappedBytes(uint32_t address, uint32_t length, bool writable) const;
         // Identity check for consumers borrowing this allocator-owned template.
         bool usesAllocator(const PhysicalMemoryManager& allocator) const;
         PagingStatistics getStatistics() const;
