@@ -534,9 +534,14 @@ int RunQueuedChild() {
         !Check(CallScalar(GTOS_SYS_WINDOW_CREATE) == GTOS_CONTENT_LAUNCH_ERR_DENIED)) return 57;
     constexpr char profile[] = "/content/chromium-profile/Preferences";
     constexpr char asset[] = "/content/icudtl.dat";
+    constexpr char font[] = "/content/Roboto-Regular.ttf";
     GtosFileInfo metadata = {};
     metadata.bytes = 0x1234;
     if (!Check(ReadFixture(asset)) ||
+        !Check(ReadFixture(font)) ||
+        !Check(OpenFile(font, GTOS_FILE_READ_WRITE) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(OpenFile("/content/./Roboto-Regular.ttf") == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(OpenFile("/content/Roboto-LICENSE.txt") == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(OpenFile(profile) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(OpenFile("/content/./icudtl.dat") == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(OpenFile(asset, GTOS_FILE_READ_WRITE) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||

@@ -33,6 +33,7 @@ namespace {
             GTOS_CONTENT_ASSET_DIRECTORY "/chrome_100_percent.pak",
             GTOS_CONTENT_ASSET_DIRECTORY "/chrome_200_percent.pak",
             GTOS_CONTENT_ASSET_DIRECTORY "/locales/en-US.pak",
+            GTOS_CONTENT_ASSET_DIRECTORY "/Roboto-Regular.ttf",
         };
         for (const char* asset:assets) if (SamePath(path,asset)) return true;
         return stat&&(SamePath(path,GTOS_CONTENT_ASSET_DIRECTORY)

@@ -209,6 +209,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(store.MakeDirectory(GTOS_CONTENT_ASSET_DIRECTORY) == 0 &&
         store.MakeDirectory(GTOS_CHROMIUM_PROFILE_DIRECTORY) == 0, "create separated resource paths");
     const char* const paths[] = {GTOS_CONTENT_ASSET_DIRECTORY "/icudtl.dat",
+                                 GTOS_CONTENT_ASSET_DIRECTORY "/Roboto-Regular.ttf",
+                                 GTOS_CONTENT_ASSET_DIRECTORY "/Roboto-LICENSE.txt",
                                  GTOS_CHROMIUM_PROFILE_DIRECTORY "/Preferences"};
     for (const char* path : paths) {
         constexpr uint32_t owner = 0x80000000U;
@@ -383,7 +385,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
         queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
     const NativeContentChild firstChild = queue.result;
-    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 24);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 28);
     Require(runtime.Reap(true) == 1, "first child reaped while browser remains live");
     NativeRuntime::SlotObservation firstSlot = {}, secondSlot = {};
     Require(runtime.ObserveSlot(firstChild.id, firstSlot) && !firstSlot.occupied && firstSlot.reaped,
@@ -465,8 +467,8 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
 
     CheckBorrowedImage(runtime, tasks, frames, events, upperWaiter + 1, moduleSource(8));
     CheckPairCapacity(loopback);
-    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=76 reaped=3 events=0\n");
-    printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 profile_denied=1 exit_reap=1\n");
+    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=80 reaped=3 events=0\n");
+    printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 font_read=1 profile_denied=1 exit_reap=1\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT DIRECT STREAM PASS parent_checks=20 child_checks=14 reaped=2\n");
     printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
