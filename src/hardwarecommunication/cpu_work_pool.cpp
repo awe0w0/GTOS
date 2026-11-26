@@ -193,6 +193,7 @@ namespace gtos { namespace hardwarecommunication {
         CpuMemoryTypes memoryTypes;
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
         memory::KernelPaging* paging;
+        uint32_t bootstrapDirectory;
 #endif
         Worker* byApic[256];
         Worker* workers[256];
@@ -589,6 +590,7 @@ bool CpuWorkPool::Start(memory::KernelPaging& paging){
     error=CpuWorkPoolOk;shared->directory=workerDirectory;shared->pae=stats.pae;
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
     shared->paging=&paging;
+    shared->bootstrapDirectory=stats.directoryAddress;
 #endif
     activePool=shared;
     // Admission opens only after delivery actually succeeded. Setting it first meant a failed delivery still left the
@@ -861,7 +863,8 @@ bool CpuWorkPool::InterruptUser(uint32_t apicId) {
     return SendWake(shared, apicId, 0xF1);
 }
 
-CpuWorkCollectStatus CpuWorkPool::CollectUser(uint32_t apicId, CpuWorkUserResult& result) {
+CpuWorkCollectStatus CpuWorkPool::CollectUser(uint32_t apicId, CpuWorkUserResult& result,
+                                             bool useKernelDirectoryForLease) {
     Guard guard;
     if (!OnBootstrapProcessor()) return CpuWorkTicketInvalid;
     const int index = FindWorker(apicId);
@@ -871,7 +874,17 @@ CpuWorkCollectStatus CpuWorkPool::CollectUser(uint32_t apicId, CpuWorkUserResult
     const uint32_t state = __atomic_load_n(&user->state, __ATOMIC_ACQUIRE);
     if (state == UserIdle) return CpuWorkTicketInvalid;
     if (state != UserReturned) return CpuWorkPending;
-    if (!user->space->ReleaseRemoteExecution(user->lease)) return CpuWorkTicketInvalid;
+    // The worker state is shared under every process directory. Switch only
+    // for the lease release, which checks the owning process or kernel CR3.
+    const uint32_t kernel = shared->bootstrapDirectory;
+    const uint32_t previous = useKernelDirectoryForLease ? Cr3() : kernel;
+    const bool switchDirectory = previous != kernel;
+    if (switchDirectory)
+        asm volatile("mov %0,%%cr3" :: "r"(kernel) : "memory");
+    const bool released = user->space->ReleaseRemoteExecution(user->lease);
+    if (switchDirectory)
+        asm volatile("mov %0,%%cr3" :: "r"(previous) : "memory");
+    if (!released) return CpuWorkTicketInvalid;
     const bool valid = user->valid;
     if (valid) {
         result.frame = user->frame;

@@ -58,6 +58,21 @@ namespace {
         Require(status == CpuWorkComplete, "collect an actual user frame");
     }
 
+    CpuWorkCollectStatus CollectFromProcess(CpuWorkPool& pool, uint32_t apicId,
+        CpuWorkUserResult& result, const memory::ProcessAddressSpace& process,
+        bool useKernelDirectoryForLease) {
+        memory::InterruptGuard guard;
+        uint32_t previous, active;
+        asm volatile("mov %%cr3,%0" : "=r"(previous));
+        const uint32_t directory = process.DirectoryAddress();
+        asm volatile("mov %0,%%cr3" :: "r"(directory) : "memory");
+        const auto status = pool.CollectUser(apicId, result, useKernelDirectoryForLease);
+        asm volatile("mov %%cr3,%0" : "=r"(active));
+        asm volatile("mov %0,%%cr3" :: "r"(previous) : "memory");
+        Require(active == directory, "collect restores the BSP's process CR3");
+        return status;
+    }
+
     uint32_t VerifyUserExecution(CpuWorkPool& pool,memory::KernelPaging& paging,
                                  memory::PhysicalMemoryManager& frames,uint32_t ready,bool useFp) {
         if (!ready) return 0;
@@ -105,6 +120,12 @@ namespace {
             Require(space.CopyFromUser(&arrived,base+4096,sizeof(arrived)),"observe AP arrival at shared barrier");
             asm volatile("pause");
         } while (arrived!=count);
+        static memory::ProcessAddressSpace observer;
+        Require(observer.Prepare(paging, frames) && observer.MapNewPage(base, true)
+            && observer.Seal(), "prepare another mapped BSP address space");
+        CpuWorkUserResult stopped;
+        Require(CollectFromProcess(pool, apics[0], stopped, observer, true) == CpuWorkPending,
+                "an AP with a live lease is still pending from another process CR3");
         const uint32_t reserved=frames.getStatistics().freeFrames;
         Require(!space.Destroy() && space.GetLastError()==memory::ProcessMemoryActive
             && frames.getStatistics().freeFrames==reserved,"reject reap while APs execute in address space");
@@ -112,8 +133,19 @@ namespace {
                 "reject leaf protection change while APs execute in address space");
         Require(!pool.RequestPark() && pool.InterruptUser(apics[0]),
                 "send asynchronous stop only to a running AP probe");
-        CpuWorkUserResult stopped;
-        WaitUser(pool, apics[0], stopped);
+        const uint32_t stopAt = workSmokeTicks;
+        CpuWorkCollectStatus stopStatus;
+        do {
+            stopStatus = CollectFromProcess(pool, apics[0], stopped, observer, false);
+            Require(workSmokeTicks - stopAt < 200, "stopped AP publishes its result");
+            asm volatile("pause");
+        } while (stopStatus == CpuWorkPending);
+        Require(stopStatus == CpuWorkTicketInvalid && !space.Destroy()
+            && space.GetLastError() == memory::ProcessMemoryActive,
+            "default collection cannot release a lease from another process CR3");
+        Require(CollectFromProcess(pool, apics[0], stopped, observer, true) == CpuWorkComplete,
+                "release a returned AP lease using the kernel directory");
+        Require(observer.Destroy(), "reclaim the BSP observer address space");
         Require(stopped.frame.vector == 0xF1 && stopped.frame.cs == 0x23
             && stopped.frame.fs == 0 && stopped.frame.esp == stacks[0],
             "AP left CPL3 with its complete register frame after the stop interrupt");
@@ -188,7 +220,6 @@ void printf(char* text){Print(text);}
 extern "C" void WorkSmokeUnexpected(){Print("BSP UNEXPECTED EXCEPTION\n");Finish(false);}
 extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     Print("WORK POOL SMOKE BOOT\n");GlobalDescriptorTable gdt;InstallIdt(gdt.CodeSegmentSelector());
-    memory::PhysicalMemoryManager frames;Require(frames.initialize(multiboot,magic,(uint32_t)&kernel_start,(uint32_t)&kernel_end),"physical memory");
     const memory::MultibootInfo* mbi=(const memory::MultibootInfo*)multiboot;
     const char* command=(mbi->flags&4)?(const char*)mbi->commandLine:0;
     uint32_t expected=Expected(command);bool checksumTest=Contains(command,"bad-checksum");
@@ -196,6 +227,10 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     const bool pae=Contains(command,"pae-probe");
     uint32_t limit=((mbi->memUpper+2047)/1024)*1024*1024;
     CpuManager cpu;cpu.Detect(limit);Value("DETECTED ",cpu.DetectedLogicalProcessors());
+    memory::PhysicalMemoryManager frames;
+    Require(frames.initialize(multiboot, magic, (uint32_t)&kernel_start, (uint32_t)&kernel_end,
+        0, 0, pae ? CpuManager::PaeAddressBits() : 32), "physical memory");
+    Require(!pae || frames.getHighStatistics().freeFrames, "PAE test has physical pages above 4 GiB");
     Require(!expected||expected==cpu.DetectedLogicalProcessors(),"expected firmware count");
     CpuStartup startup;CpuWorkPool pool;
     Require(!pool.Prepare(startup,frames),"reject unprepared AP resources");
@@ -223,6 +258,12 @@ extern "C" void WorkPoolSmoke(void* multiboot,uint32_t magic){
     if(!started){for(uint32_t index=0;index<report.configuredWorkers;++index){CpuWorkerSnapshot failed;pool.GetWorker(index,failed);Value("FAILED APIC ",failed.apicId);Value("FAILURE REASON ",failed.failure);}}
     Require(started&&report.readyWorkers+1==cpu.DetectedLogicalProcessors(),"every AP worker ready after paging retry");
     Require(!report.configuredWorkers||(paging.getStatistics().sealedForSharing&&!paging.abandon()),"shared page tables sealed before BSP PG");
+    if (pae) {
+        const uint32_t bspDirectory = paging.getStatistics().directoryAddress;
+        Require(report.sharedPageDirectory != bspDirectory, "AP directory omits the BSP high-memory window");
+        Value("BSP KERNEL DIRECTORY ", bspDirectory);
+        Value("AP KERNEL DIRECTORY ", report.sharedPageDirectory);
+    }
     Require(paging.enable(),"BSP shared paging activation");StartTimer();
     uint32_t completions=VerifyUserExecution(pool,paging,frames,report.readyWorkers,pae);
     uint32_t beginTicks=workSmokeTicks;

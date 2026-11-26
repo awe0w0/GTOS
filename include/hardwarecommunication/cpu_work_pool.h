@@ -154,7 +154,10 @@ namespace gtos { namespace hardwarecommunication {
         bool InterruptUser(uint32_t apicId);
         // A completed result is published only after the AP has left the
         // process CR3. Collecting releases the lease and frees the slot.
-        CpuWorkCollectStatus CollectUser(uint32_t apicId, CpuWorkUserResult&);
+        // The scheduler can release a returned lease from the kernel
+        // directory when the BSP is running a different process.
+        CpuWorkCollectStatus CollectUser(uint32_t apicId, CpuWorkUserResult&,
+                                         bool useKernelDirectoryForLease = false);
 #endif
         bool Kick(uint32_t apicId);
         // One-way: after this returns true, no new job is admitted on any worker, whatever its state. Existing

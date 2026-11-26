@@ -8,8 +8,8 @@ using namespace gtos::process;
 
 namespace {
     // The scheduler runs on the BSP with interrupts disabled. When another
-    // process owns the BSP's CR3, use the shared supervisor mappings for the
-    // worker's lease operation and then restore the interrupted address space.
+    // process owns the BSP's CR3, use the kernel directory to give the worker
+    // a lease and then restore the interrupted address space.
     class WorkerAddressSpace {
         uint32_t previous;
     public:
@@ -64,12 +64,9 @@ bool NativeRuntime::CollectApplicationProcessor(uint32_t index) {
     Slot& thread = *lane.running;
     Task* local = scheduler->CurrentTask();
     CpuWorkUserResult result;
-    CpuWorkCollectStatus status;
-    {
-        WorkerAddressSpace root(scheduler->kernelDirectory,
-            local && local->userMode && local->directoryAddress != thread.task.directoryAddress);
-        status = ap.pool->CollectUser(lane.apicId, result);
-    }
+    const bool otherProcess = local && local->userMode &&
+        local->directoryAddress != thread.task.directoryAddress;
+    const CpuWorkCollectStatus status = ap.pool->CollectUser(lane.apicId, result, otherProcess);
     if (status == CpuWorkPending) return false;
     if (status == CpuWorkTicketInvalid) {
         if (!lane.limited) ++ap.statistics.failures;
