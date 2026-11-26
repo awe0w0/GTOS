@@ -1252,7 +1252,8 @@ if platform:
                         'build/config/gtos/runtime/BUILD.gn',
                         'build/config/gtos/runtime/posix_file.cpp',
                         'build/config/gtos/runtime/time_gtos.cc',
-                        'content/browser/child_process_launcher_helper_gtos.cc'):
+                        'content/browser/child_process_launcher_helper_gtos.cc',
+                        'content/renderer/renderer_main_platform_delegate_gtos.cc'):
                 target = port.private_target(view.resolve(), rel)
                 source = port.addition_source(view, rel, port.ADDITIONS[rel])
                 data = source.read_bytes()
