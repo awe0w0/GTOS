@@ -32,6 +32,10 @@ void KeyboardDriver::Activate() {
         dataport.Read();
 }
 uint32_t KeyboardDriver::HandlerInterrupt(uint32_t esp) {
+    // A pending interrupt can outlive its data. Leave auxiliary bytes for the mouse.
+    const uint8_t status = commandport.Read();
+    if ((status & 0x21) != 0x01)
+        return esp;
     uint8_t key;
     bool down;
     const uint8_t before = keymap.Modifiers();
