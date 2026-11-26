@@ -18,3 +18,14 @@
    endpoint = mojo::PlatformChannel::RecoverPassedEndpointFromCommandLine(
        *base::CommandLine::ForCurrentProcess());
  #elif BUILDFLAG(IS_APPLE)
+@@ -751,4 +749,10 @@ void ChildThreadImpl::Init(const Options& options) {
+   int connection_timeout = kConnectionTimeoutS;
++#if BUILDFLAG(IS_GTOS)
++  // Service children get their first reply from the browser UI thread.
++  // Synchronous startup I/O can delay that thread beyond the default deadline.
++  if (!options.with_legacy_ipc_channel)
++    connection_timeout = 150;
++#endif
+   std::string connection_override =
+       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+           switches::kIPCConnectionTimeout);
