@@ -997,6 +997,7 @@ ADDITIONS = {
     'build/config/gtos/runtime/exit_gtos.cc': 'runtime/exit_gtos.cc',
     'build/config/gtos/runtime/fnmatch_gtos.cc': 'runtime/fnmatch_gtos.cc',
     'build/config/gtos/runtime/putc_gtos.cc': 'runtime/putc_gtos.cc',
+    'build/config/gtos/runtime/time_gtos.cc': 'runtime/time_gtos.cc',
     'build/config/gtos/include/fnmatch.h': 'sdk/fnmatch.h',
     'build/config/gtos/include/llvm-libc-macros/fnmatch-macros.h': '//third_party/llvm-libc/src/include/llvm-libc-macros/fnmatch-macros.h',
     'third_party/dav1d/config/gtos/x86/config.h': 'dav1d/config.h',

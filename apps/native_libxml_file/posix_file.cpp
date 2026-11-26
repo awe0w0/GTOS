@@ -367,6 +367,14 @@ int RemoveTyped(const char *path, unsigned type) {
 extern "C" int unlink(const char *path) { return RemoveTyped(path, GTOS_FILE_TYPE_REGULAR); }
 extern "C" int rmdir(const char *path) { return RemoveTyped(path, GTOS_FILE_TYPE_DIRECTORY); }
 
+extern "C" int remove(const char *path) noexcept {
+  unsigned bytes = 0;
+  if (path_bytes(path, &bytes) != 0) return -1;
+  const GtosFilePathRequest request{GTOS_FILE_ABI_VERSION, reinterpret_cast<unsigned>(path), bytes};
+  const int result = call(GTOS_SYS_FILE_REMOVE, &request, sizeof(request));
+  return result < 0 ? translate(result) : result == 0 ? 0 : fail_with(EIO);
+}
+
 extern "C" int rename(const char *from, const char *to) noexcept {
   unsigned from_bytes = 0, to_bytes = 0;
   if (path_bytes(from, &from_bytes) != 0 || path_bytes(to, &to_bytes) != 0) return -1;

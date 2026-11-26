@@ -1247,6 +1247,11 @@ if platform:
                 print('BROWSER_SDK_INPUT', rel, hashlib.sha256(target.read_bytes()).hexdigest(), flush=True)
             for rel in ('mojo/core/channel_gtos.cc', 'base/process/process_gtos.cc',
                         'base/process/process_metrics_gtos.cc',
+                        'base/files/file_util_gtos.cc',
+                        'build/config/gtos/include/process/file_abi.h',
+                        'build/config/gtos/runtime/BUILD.gn',
+                        'build/config/gtos/runtime/posix_file.cpp',
+                        'build/config/gtos/runtime/time_gtos.cc',
                         'content/browser/child_process_launcher_helper_gtos.cc'):
                 target = port.private_target(view.resolve(), rel)
                 source = port.addition_source(view, rel, port.ADDITIONS[rel])

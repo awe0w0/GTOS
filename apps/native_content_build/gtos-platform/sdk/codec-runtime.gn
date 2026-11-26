@@ -198,13 +198,18 @@ source_set("native_base_libc") {
     "fnmatch_gtos.cc",
     "perror_gtos.cc",
     "putc_gtos.cc",
+    "time_gtos.cc",
     "//third_party/llvm-libc/src/src/ctype/isalpha.cpp",
     "//third_party/llvm-libc/src/src/ctype/isgraph.cpp",
+    "//third_party/llvm-libc/src/src/ctype/ispunct.cpp",
+    "//third_party/llvm-libc/src/src/ctype/isupper.cpp",
     "//third_party/llvm-libc/src/src/math/generic/nextafter.cpp",
     "//third_party/llvm-libc/src/src/stdlib/atol.cpp",
     "//third_party/llvm-libc/src/src/string/strnlen.cpp",
     "//third_party/llvm-libc/src/src/time/gmtime.cpp",
     "//third_party/llvm-libc/src/src/wchar/wcschr.cpp",
+    "//third_party/llvm-libc/src/src/wctype/iswalnum.cpp",
+    "//third_party/llvm-libc/src/src/wctype/iswdigit.cpp",
   ]
   include_dirs = [ "//third_party/llvm-libc/src" ]
   defines = [
