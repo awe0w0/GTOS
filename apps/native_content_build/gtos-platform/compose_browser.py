@@ -1286,7 +1286,8 @@ if platform:
                 with target.open('xb') as stream:
                     stream.write(data)
                 print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
-            for name in ('content_launch_abi.h', 'loopback_abi.h', 'scheduling_abi.h'):
+            for name in ('content_launch_abi.h', 'loopback_abi.h', 'scheduling_abi.h',
+                         'thread_slot_abi.h'):
                 rel = 'build/config/gtos/include/process/' + name
                 source = port.addition_source(view, rel, port.ADDITIONS[rel])
                 target = port.private_target(view.resolve(), rel)
