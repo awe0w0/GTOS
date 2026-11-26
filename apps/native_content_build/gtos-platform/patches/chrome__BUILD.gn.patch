@@ -49,7 +49,7 @@
  
        ldflags = []
  
-@@ -375,6 +379,31 @@ if (!is_android && !is_mac) {
+@@ -375,6 +379,35 @@ if (!is_android && !is_mac) {
        }
      }
  
@@ -57,13 +57,17 @@
 +      assert(gtos_browser_runtime_archive != "", "GTOS requires a native SDK runtime archive")
 +      sources += [
 +        "//build/config/gtos/runtime/assert.cc",
++        "//build/config/gtos/runtime/browser_clock.cc",
 +        "//build/config/gtos/runtime/browser_entry.cc",
 +        "//build/config/gtos/runtime/browser_heap.cc",
 +        "//build/config/gtos/runtime/native-start.s",
 +      ]
 +      native_script = "//build/config/gtos/runtime/native.ld"
 +      inputs = [ native_script, gtos_browser_runtime_archive ]
-+      ldflags += [ "-Wl,-T," + rebase_path(native_script, root_build_dir) ]
++      ldflags += [
++        "-Wl,-T," + rebase_path(native_script, root_build_dir),
++        "-Wl,--wrap=clock_gettime",
++      ]
 +      libs = [ gtos_browser_runtime_archive ]
 +      defines += [
 +        "GTOS_EXECUTABLE_MAIN=ChromeMain",

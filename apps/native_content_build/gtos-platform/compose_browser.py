@@ -1278,6 +1278,7 @@ if platform:
                 assert target.read_bytes() == source.read_bytes(), rel
                 print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
             for name, source in (
+                ('browser_clock.cc', platform / 'runtime/browser_clock.cc'),
                 ('browser_entry.cc', platform / 'content/entry_gtos.cc'),
                 ('browser_heap.cc', prior / 'content/shell/app/heap_gtos.cc'),
                 ('native-start.s', prior / 'content/shell/app/native-start.s'),
@@ -1289,7 +1290,8 @@ if platform:
                 with target.open('xb') as stream:
                     stream.write(data)
                 print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
-            for name in ('content_launch_abi.h', 'loopback_abi.h', 'scheduling_abi.h',
+            for name in ('clock_abi.h', 'clock_page_abi.h', 'monotonic_clock_page.h',
+                         'content_launch_abi.h', 'loopback_abi.h', 'scheduling_abi.h',
                          'thread_slot_abi.h'):
                 rel = 'build/config/gtos/include/process/' + name
                 source = port.addition_source(view, rel, port.ADDITIONS[rel])
