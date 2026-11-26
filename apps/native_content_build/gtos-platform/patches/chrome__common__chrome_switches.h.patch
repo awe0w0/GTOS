@@ -1,0 +1,14 @@
+--- a/chrome/common/chrome_switches.h
++++ b/chrome/common/chrome_switches.h
+@@ -1113,7 +1113,11 @@
+ // Pass the basename of the profile directory to specify which profile to get
+ // information. Only relevant when used with --list-apps switch.
+ inline constexpr char kProfileBaseName[] = "profile-base-name";
++#endif
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
++    BUILDFLAG(IS_GTOS)
++
+ // Domains and associated SAML attributes for which third-party profile
+ // management should be enabled. Input should be in JSON format.
+ inline constexpr char kProfileManagementAttributes[] =

@@ -1,0 +1,13 @@
+--- a/chrome/browser/enterprise/signin/enterprise_signin_service.h
++++ b/chrome/browser/enterprise/signin/enterprise_signin_service.h
+@@ -10,7 +10,8 @@
+ #include "build/build_config.h"
+ 
+-#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN))
++#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
++      BUILDFLAG(IS_GTOS))
+ #error EnterpriseSigninService should only be built on desktop platforms.
+-#endif  // !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN))
++#endif
+ 
+ #include "base/memory/raw_ptr.h"

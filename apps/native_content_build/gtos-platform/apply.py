@@ -37,6 +37,14 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'chrome/app/generated_resources.grd':
+        'b2b049d0baf52fb29923612c7e6fc4fc90c6a87b7f73ce0898c7fd080182f699',
+    'chrome/browser/enterprise/signin/enterprise_signin_service.h':
+        'ccc8f94883461e730f1bcbecb2cefaf672e86e5c07ab7cb85d2c0ba698411c2e',
+    'chrome/common/chrome_switches.h':
+        'cdee5caf5f25ea1480f05d5f97b643d84721d8e622f4fa5adbe359e7b2994e40',
+    'chrome/common/url_constants.h':
+        'b973ac413c32cf8c1dd8f1e7474c3b4d04c4105f898003d79bbacd055dc11c58',
     'chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc':
         'e5d04b6ac06b1ddd1a9337ebe11dd5616bbfbba855ef763b01fd23af841ae2bb',
     'components/enterprise/net/content/enterprise_proxy_tab_helper.cc':
