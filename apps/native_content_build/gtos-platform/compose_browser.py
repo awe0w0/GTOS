@@ -1109,11 +1109,19 @@ if platform:
                         'content/common/pseudonymization_salt.h',
                         'content/browser/child_process_launcher_helper.cc',
                         'content/browser/child_process_launcher_helper.h',
-                        'content/child/child_thread_impl.cc'):
+                        'content/child/child_thread_impl.cc',
+                        'third_party/skia/src/core/SkThreadID.cpp',
+                        'v8/tools/gtos_isolate_diagnostic/runtime/condition-variable-core.cc'):
                 target = port.private_target(view.resolve(), rel)
                 assert target.is_symlink(), rel
-                original = (full / rel).read_bytes()
-                assert hashlib.sha256(original).hexdigest() == port.INPUTS[rel], rel
+                if rel in port.PATCHED_ADDITIONS:
+                    source = port.addition_source(view, rel, port.ADDITIONS[rel])
+                    expected = port.ADDITION_SHA256[rel]
+                else:
+                    source = full / rel
+                    expected = port.INPUTS[rel]
+                original = source.read_bytes()
+                assert hashlib.sha256(original).hexdigest() == expected, rel
                 target.unlink()
                 with target.open('xb') as stream:
                     stream.write(original)
@@ -1126,6 +1134,7 @@ if platform:
                         'base/files/file_gtos.cc',
                         'base/files/file_util_gtos.cc',
                         'base/threading/platform_thread_gtos.cc',
+                        'build/config/gtos/include/gtos_condition_variable.h',
                         'build/config/gtos/include/process/thread_abi.h',
                         'build/config/gtos/include/process/file_abi.h',
                         'build/config/gtos/runtime/BUILD.gn',
