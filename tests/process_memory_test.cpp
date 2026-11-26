@@ -7,6 +7,12 @@ namespace gtos { namespace memory {
         static bool DenseAddressIndex(const ProcessAddressSpace& space) {
             return space.denseLayoutAddresses;
         }
+        static bool DirectFrameIndex(const ProcessAddressSpace& space) {
+            return space.frameIndexRanges[0].count || space.frameIndexRanges[1].count;
+        }
+        static uint32_t DataFrame(const ProcessAddressSpace& space, uint32_t address) {
+            return static_cast<uint32_t>(space.Leaf(address)) & ~4095u;
+        }
         static uint32_t ChangePageAddress(ProcessAddressSpace& space, uint32_t slot, uint32_t address) {
             const uint32_t previous = space.pages[slot].address;
             space.pages[slot].address = address;
@@ -1066,18 +1072,34 @@ namespace {
         const uint32_t span = (pae ? 512 : 1024) * 4096;
         const uint32_t seam = UserBase + span, before = used();
         CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
-        CHECK(first.MapNewRange(seam - 4096, 8192, true) && first.Seal());
+        CHECK(first.MapNewPage(seam, true));
+        uint32_t gap = 0;
+        CHECK(frames.allocate(gap));
+        CHECK(first.MapNewPage(seam - 4096, true) && first.Seal());
         CHECK(ProcessMemoryTest::DenseAddressIndex(first));
+        CHECK(ProcessMemoryTest::DirectFrameIndex(first));
+        const uint32_t later = ProcessMemoryTest::DataFrame(first, seam - 4096);
+        CHECK(ProcessMemoryTest::DataFrame(first, seam) < gap && gap < later);
+        CHECK(frames.free(gap));
+        uint32_t base = 0, handle = 0;
+        CHECK(first.Reserve(4096, 4096, 0, base, handle) && first.Release(handle));
+        CHECK(frames.free(later));
+        CHECK(!first.SetDataReadOnly(seam, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        uint32_t restored = 0;
+        CHECK(frames.allocate(restored) && restored == gap);
+        CHECK(frames.allocate(restored) && restored == later);
+        CHECK(frames.free(gap));
         fill(input, 64, 0x4c);
         CHECK(first.CopyToUser(seam - 32, input, 64));
         CHECK(first.CopyFromUser(output, seam - 32, 64) && all(output, 64, 0x4c));
         CHECK(!first.ValidateUserRange(seam + 4096, 1, false));
-        const uint32_t secondAddress = ProcessMemoryTest::ChangePageAddress(first, 1, seam - 4096);
-        CHECK(secondAddress == seam);
+        const uint32_t secondAddress = ProcessMemoryTest::ChangePageAddress(first, 1, seam);
+        CHECK(secondAddress == seam - 4096);
         CHECK(!first.SetDataReadOnly(seam - 4096, 4096));
         CHECK(first.GetLastError() == ProcessMemoryBadMapping);
         ProcessMemoryTest::ChangePageAddress(first, 1, secondAddress);
-        CHECK(first.ValidateUserRange(seam - 4096, 8192, true));
+        CHECK(first.ValidateUserRange(seam - 4096, 8192, false));
         CHECK(first.Destroy() && used() == before);
 
         CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));

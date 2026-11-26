@@ -734,7 +734,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         // A validated page in the user arena indexes only owned user tables.
         const uint32_t table = tables[(page.address - UserBase) >> directoryShift];
         const uint32_t index = (page.address >> 12) & leafMask;
-        if (i == checkedFrames) {
+        if (!directFrameSlots && i == checkedFrames) {
             const uint32_t first = page.frameNumber;
             const bool high = HighFrame(first);
             uint32_t count = 1;
@@ -756,6 +756,23 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
                 != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
             return Fail(ProcessMemoryBadMapping);
         presentPages += page.present;
+    }
+    // The direct reverse index already sorts frames and marks holes. Walk
+    // each physical bank once, even when virtual pages were mapped out of
+    // order or several validated mappings share a frame.
+    if (directFrameSlots) {
+        const uint32_t* owned = layoutFrames;
+        for (const FrameIndexRange& range : frameIndexRanges) {
+            uint32_t next = 0;
+            while (next < range.count) {
+                if (!owned[next]) { ++next; continue; }
+                const uint32_t start = next++;
+                while (next < range.count && owned[next]) ++next;
+                if (!ValidDataFrameRun(range.first + start, next - start))
+                    return Fail(ProcessMemoryBadMapping);
+            }
+            owned += range.count;
+        }
     }
     // Unique addresses and exact leaves above account for every present page.
     // A larger table count means an unowned or nonpresent nonzero entry.
