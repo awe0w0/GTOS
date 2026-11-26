@@ -1,0 +1,17 @@
+--- a/third_party/hunspell/src/hunspell/filemgr.hxx
++++ b/third_party/hunspell/src/hunspell/filemgr.hxx
+@@ -72,10 +72,13 @@
+ #ifndef FILEMGR_HXX_
+ #define FILEMGR_HXX_
+ 
+-#include "hunzip.hxx"
+ #include <cstdio>
+ #include <string>
++
++#ifndef HUNSPELL_CHROME_CLIENT
+ #include <fstream>
++#include "hunzip.hxx"
++#endif
+ 
+ #ifdef HUNSPELL_CHROME_CLIENT
+ namespace hunspell {

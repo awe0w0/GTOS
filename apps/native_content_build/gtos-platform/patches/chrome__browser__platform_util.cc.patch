@@ -1,0 +1,45 @@
+--- a/chrome/browser/platform_util.cc
++++ b/chrome/browser/platform_util.cc
+@@ -8,6 +8,7 @@
+ #include "base/files/file.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
++#include "base/logging.h"
+ #include "base/task/thread_pool.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/platform_util_internal.h"
+@@ -41,12 +42,18 @@
+     return;
+   }
+ 
++  OpenOperationResult result = OPEN_SUCCEEDED;
+   if (internal::AreShellOperationsAllowed()) {
++#if BUILDFLAG(IS_GTOS)
++    // A verified path still needs an OS file association.
++    result = OPEN_FAILED_NO_HANLDER_FOR_FILE_TYPE;
++#else
+     internal::PlatformOpenVerifiedItem(path, type);
++#endif
+   }
+   if (!callback.is_null())
+     content::GetUIThreadTaskRunner({})->PostTask(
+-        FROM_HERE, base::BindOnce(std::move(callback), OPEN_SUCCEEDED));
++        FROM_HERE, base::BindOnce(std::move(callback), result));
+ }
+ 
+ }  // namespace
+@@ -79,5 +86,14 @@
+ #endif  // BUILDFLAG(IS_WIN)
+ }
+ 
++#if BUILDFLAG(IS_GTOS)
++void ShowItemInFolder(Profile*, const base::FilePath&) {
++  LOG(WARNING) << "GTOS has no file manager handler for this operation";
++}
++
++void OpenExternal(const GURL&) {
++  LOG(WARNING) << "GTOS has no registered external protocol handler";
++}
++#endif
+ 
+ }  // namespace platform_util

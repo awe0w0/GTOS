@@ -1,0 +1,18 @@
+--- a/third_party/hunspell/src/hunspell/csutil.cxx
++++ b/third_party/hunspell/src/hunspell/csutil.cxx
+@@ -105,6 +105,7 @@
+ using namespace mozilla;
+ #endif
+ 
++#if !defined(__GTOS__) || !defined(HUNSPELL_CHROME_CLIENT)
+ void myopen(std::ifstream& stream, const char* path, std::ios_base::openmode mode)
+ {
+ #if defined(_WIN32) && defined(_MSC_VER)
+@@ -124,6 +125,7 @@
+ #endif
+   stream.open(path, mode);
+ }
++#endif
+ 
+ std::string& u16_u8(std::string& dest, const std::vector<w_char>& src) {
+   dest.clear();

@@ -1,0 +1,11 @@
+--- a/components/private_verification_tokens/common/athm_ffi/athm_ffi.rs
++++ b/components/private_verification_tokens/common/athm_ffi/athm_ffi.rs
+@@ -28,6 +28,8 @@
+ //! TODO: These entry points decode untrusted serialized input and are prime
+ //! fuzz targets; add cargo-fuzz/libfuzzer coverage for them in a follow-up.
+ 
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
++
+ pub mod privacy_pass_client;
+ pub mod privacy_pass_common;
+ pub mod privacy_pass_issuer;

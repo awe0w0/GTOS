@@ -19,11 +19,38 @@ port does not claim a shared-library loader or a working Dawn GPU backend.
 
 `args.gn` selects existing Aura/Views code and disables unsupported dynamic CDMs,
 GLib, CUPS and Linux PipeWire capture. Host toolchains keep their platform D-Bus
-default. Set `gtos_ozone=true` for the native GTOS display profile. The backend
+default. It explicitly selects an optimized deployment build with DCHECKs enabled;
+regenerating a graph with this profile must not fall back to GN's debug default.
+Override `is_debug=true` explicitly for a diagnostic build and keep its performance
+results separate. Set `gtos_ozone=true` for the native GTOS display profile. The backend
 uses one 480×360-or-smaller Content window and presents a Skia software canvas
 through the native frame ABI. It reads keyboard, pointer and close events from
-the same handle. The backend requires single-process Content so the UI and Viz
-threads share that handle.
+the same handle. The Content Shell experiment keeps the UI and Viz threads in
+the same process. The full browser owns its native window and software Viz
+threads while running renderer and utility processes separately.
+
+## Chromium Browser
+
+Use the pinned GTOS SDK, qualified TLS view, and a new private Browser view.
+The `compose_browser.py` usage lists the view and SDK inputs. Enable all four
+switches for the desktop browser. Supply the verified GTOS browser runtime
+archive as `gtos_browser_runtime_archive` and select `gtos_ozone=true`. Keep
+the qualified GTOS SDK and toolchain paths when generating the build.
+
+```sh
+gn gen "$output" --root="$browser_view" --root-target=//chrome:chrome \
+  --root-pattern=//chrome:chrome --args="$gtos_args"
+ninja -C "$output" chrome
+```
+
+Package `chrome.elf`, its resource and locale PAKs, `icudtl.dat`, and
+`snapshot_blob.bin` from the same completed build. Place them in the Content
+volume with a writable `/content/chromium-profile` and select
+`content-assets chromium-browser content-image-file content-profile-write content-threads`.
+The 8 GiB NVMe setup also uses `content-nvme pae`. For a volume built with
+32 KiB blocks add `content-assets-large-blocks`. The restricted HTTPS test
+profile uses `content-web-proxy`. Software Viz and the native window are
+available in this profile.
 
 ## Replay
 
@@ -62,7 +89,7 @@ load or validate the port's root BUILD gate, and does not remove a Content dep.
 
 For the native executable, select `//content/shell:content_shell` for both GN
 switches, pass `gtos_ozone=true`, and set `gtos_content_runtime_archive` to the
-verified GTOS runtime archive. Build `content_shell.elf` with Ninja. Use
+verified GTOS runtime archive. Build `content_shell.elf` with Ninja. The profile sets
 `is_debug=false`, `symbol_level=0`, `optimize_for_size=true`, and
 `dcheck_always_on=true` for the deployment build. Check the actual ELF load
 segments against the boot loader's image budget before packaging. The resource

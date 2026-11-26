@@ -1,0 +1,75 @@
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -2582,7 +2582,6 @@
+       "//chrome/browser/lens/region_search",
+       "//chrome/browser/reading_list",
+       "//chrome/browser/safe_browsing",
+-      "//chrome/browser/screen_ai:screen_ai_service_router_factory",
+       "//chrome/browser/smart_card",
+       "//chrome/browser/support_tool",
+       "//chrome/browser/tab_group_sync:utils",
+@@ -2696,6 +2695,10 @@
+       "//ui/color/dynamic_color",
+       "//ui/events",
+     ]
++
++    if (enable_screen_ai_service) {
++      deps += [ "//chrome/browser/screen_ai:screen_ai_service_router_factory" ]
++    }
+ 
+     if (is_win || is_chromeos) {
+       deps += [
+@@ -3310,7 +3313,7 @@
+     }
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+     deps += [
+       "//chrome/browser/lifetime:termination_notification",
+       "//chrome/browser/ui/autofill/payments",
+@@ -3431,6 +3434,24 @@
+     }
+   }
+ 
++  if (is_gtos && enable_dice_support) {
++    deps += [
++      "//chrome/browser/ui/views/profiles:cross_device_signin_qr_bubble_views",
++      "//chrome/browser/ui/views/profiles:dice_web_signin_interception_bubble_view_impl",
++      "//chrome/browser/ui/views/profiles:first_run_flow_controller_impl",
++      "//chrome/browser/ui/views/profiles:profile_management_step_controller_impl",
++      "//chrome/browser/ui/views/profiles:profile_picker_feature_promo_controller_impl",
++      "//chrome/browser/ui/views/profiles:profile_picker_flow_controller_impl",
++      "//chrome/browser/ui/views/profiles:profile_picker_reauth_provider_impl",
++      "//chrome/browser/ui/views/profiles:profile_picker_sign_in_provider_impl",
++      "//chrome/browser/ui/views/profiles:profile_picker_view",
++      "//chrome/browser/ui/views/profiles:profile_picker_widget_impl",
++    ]
++    allow_circular_includes_from += [
++      "//chrome/browser/ui/views/profiles:dice_web_signin_interception_bubble_view_impl",
++    ]
++  }
++
+   if (enable_dice_support || is_chromeos) {
+     deps += [
+       "webui/signin:batch_upload",
+@@ -3556,7 +3577,7 @@
+     libs += [ "crypt32.lib" ]
+   }
+ 
+-  if (is_linux || is_mac) {
++  if (is_linux || is_mac || is_gtos) {
+     deps += [ "//chrome/browser/ui/views:first_run_dialog" ]
+   }
+ 
+@@ -4202,6 +4223,10 @@
+       "//chrome/browser/ui/views/renderer_context_menu:impl",
+     ]
+ 
++    if (is_gtos) {
++      deps += [ "//chrome/browser/ui/views/frame:browser_native_widget_factory_aura" ]
++    }
++
+     if (use_nss_certs) {
+       deps += [ "//chrome/browser/ui/views:crypto_module_password_dialog_view" ]
+     }

@@ -1,0 +1,22 @@
+--- a/chrome/chrome_paks.gni
++++ b/chrome/chrome_paks.gni
+@@ -570,6 +570,19 @@
+       deps += [ "//chrome/browser/resources/watermark:resources" ]
+     }
+ 
++    if (is_gtos) {
++      sources += [
++        "$root_gen_dir/chrome/ai_overlay_dialog_untrusted_resources.pak",
++        "$root_gen_dir/chrome/management_resources.pak",
++        "$root_gen_dir/chrome/signin_history_sync_optin_resources.pak",
++      ]
++      deps += [
++        "//chrome/browser/resources/management:resources",
++        "//chrome/browser/resources/signin/history_sync_optin:resources",
++        "//chrome/browser/ttc/resources",
++      ]
++    }
++
+     if (is_win || is_mac || is_linux) {
+       sources += [
+         "$root_gen_dir/chrome/app_home_resources.pak",

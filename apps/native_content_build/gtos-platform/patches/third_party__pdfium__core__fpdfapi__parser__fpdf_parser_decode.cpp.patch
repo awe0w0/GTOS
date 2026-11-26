@@ -1,0 +1,11 @@
+--- a/third_party/pdfium/core/fpdfapi/parser/fpdf_parser_decode.cpp
++++ b/third_party/pdfium/core/fpdfapi/parser/fpdf_parser_decode.cpp
+@@ -348,7 +348,7 @@
+     BlackIs1 = !!pParams->GetIntegerFor("BlackIs1");
+     Columns = pParams->GetIntegerFor("Columns", 1728);
+     Rows = pParams->GetIntegerFor("Rows");
+-    if (Rows > USHRT_MAX) {
++    if (Rows > static_cast<int>(USHRT_MAX)) {
+       Rows = 0;
+     }
+   }

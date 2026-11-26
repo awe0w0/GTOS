@@ -1,6 +1,26 @@
 --- a/chrome/common/BUILD.gn
 +++ b/chrome/common/BUILD.gn
-@@ -617,7 +617,9 @@
+@@ -103,7 +103,7 @@
+   } else if (is_chromeos) {
+     sources += [ "channel_info_chromeos.cc" ]
+     deps += [ "//chromeos/ash/components/channel" ]
+-  } else if (is_posix) {
++  } else if (is_posix || is_gtos) {
+     sources += [ "channel_info_posix.cc" ]
+   }
+ }
+@@ -309,6 +309,10 @@
+       "scoped_chrome_extensions_client.h",
+     ]
+ 
++    if (is_gtos && enable_extensions) {
++      deps += [ "//chrome/common/controlled_frame" ]
++    }
++
+     # Add controlled frame dependencies on platforms that support it.
+     if (is_win || is_mac || is_linux || is_chromeos) {
+       assert(enable_extensions)
+@@ -617,6 +621,8 @@
    if (is_linux || is_chromeos) {
      sources += [ "chrome_paths_linux.cc" ]
      deps += [ ":channel_info" ]
@@ -9,4 +29,3 @@
    }
    if (is_mac) {
      sources += [ "chrome_paths_mac.mm" ]
-   }

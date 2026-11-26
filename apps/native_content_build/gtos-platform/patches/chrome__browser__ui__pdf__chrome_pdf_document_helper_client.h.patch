@@ -1,0 +1,12 @@
+--- a/chrome/browser/ui/pdf/chrome_pdf_document_helper_client.h
++++ b/chrome/browser/ui/pdf/chrome_pdf_document_helper_client.h
+@@ -32,7 +32,9 @@
+   void OnSaveURL() override;
+   void SetPluginCanSave(content::RenderFrameHost& render_frame_host,
+                         bool can_save) override;
++#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+   void OnSearchifyStarted(content::RenderFrameHost& render_frame_host) override;
++#endif
+ 
+   void OnPdfTextExtracted(content::GlobalRenderFrameHostId render_frame_host_id,
+                           const std::u16string& text);

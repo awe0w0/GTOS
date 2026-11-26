@@ -1,0 +1,65 @@
+--- a/chrome/browser/ui/views/profiles/first_run_flow_controller.cc
++++ b/chrome/browser/ui/views/profiles/first_run_flow_controller.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/profiles/first_run_flow_controller.h"
++
++#include "build/build_config.h"
+ 
+ #include <memory>
+ #include <string_view>
+@@ -96,6 +98,14 @@
+ 
+ namespace {
+ 
++bool IsFirstRunSoundEnabled() {
++#if BUILDFLAG(IS_GTOS)
++  return false;
++#else
++  return base::FeatureList::IsEnabled(switches::kFirstRunDesktopRevampSound);
++#endif
++}
++
+ FirstRunFlowController::SoundsManagerFactory& GetSoundsManagerFactory() {
+   static base::NoDestructor<FirstRunFlowController::SoundsManagerFactory>
+       factory(base::BindRepeating(&audio::SoundsManager::Create));
+@@ -975,7 +985,7 @@
+     builder.WithEffectsControlButton(
+         base::BindRepeating(&FirstRunFlowController::ToggleMediaEffects,
+                             weak_ptr_factory_.GetWeakPtr()),
+-        base::FeatureList::IsEnabled(switches::kFirstRunDesktopRevampSound));
++        IsFirstRunSoundEnabled());
+ 
+     builder.WithStartBrowsingButton(
+         base::BindRepeating(&FirstRunFlowController::StartBrowsing,
+@@ -993,9 +1003,10 @@
+ }
+ 
+ void FirstRunFlowController::Init() {
++#if !BUILDFLAG(IS_GTOS)
+   if (switches::IsFirstRunDesktopRevampEnabled(
+           IsProfileInSearchEngineChoiceRegion(profile_))) {
+-    if (base::FeatureList::IsEnabled(switches::kFirstRunDesktopRevampSound)) {
++    if (IsFirstRunSoundEnabled()) {
+       sounds_manager_ = GetSoundsManagerFactory().Run(
+           content::GetAudioServiceStreamFactoryBinder());
+     }
+@@ -1019,6 +1030,7 @@
+                                   media::AudioCodec::kFLAC, /*loop=*/false);
+     }
+   }
++#endif
+ 
+   if (switches::IsPreFirstRunDesktopRefreshEnabled()) {
+     RegisterStep(
+@@ -1323,8 +1335,7 @@
+                            // step that `this` will own and outlive.
+                            base::Unretained(this), kAllSetSoundKey),
+             /*effects_button_shown_by_default=*/
+-            base::FeatureList::IsEnabled(
+-                switches::kFirstRunDesktopRevampSound)));
++            IsFirstRunSoundEnabled()));
+     post_identity_steps.emplace(
+         ProfileManagementFlowController::Step::kFinishOrContinue);
+   }

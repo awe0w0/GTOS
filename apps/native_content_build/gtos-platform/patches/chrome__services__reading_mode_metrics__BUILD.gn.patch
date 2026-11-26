@@ -1,0 +1,13 @@
+--- a/chrome/services/reading_mode_metrics/BUILD.gn
++++ b/chrome/services/reading_mode_metrics/BUILD.gn
+@@ -10,6 +10,10 @@
+   sources = [ crate_root ]
+   cxx_bindings = [ crate_root ]
+   allow_unsafe = true
++  if (is_gtos) {
++    configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++    rustflags = [ "-Zallow-features=restricted_std" ]
++  }
+   deps = [ "//third_party/rust/cxx/v1:lib" ]
+ }
+ 

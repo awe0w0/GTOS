@@ -1,0 +1,54 @@
+--- a/chrome/browser/upgrade_detector/version_history_client.cc
++++ b/chrome/browser/upgrade_detector/version_history_client.cc
+@@ -8,7 +8,9 @@
+ #include <string>
+ #include <utility>
+ 
++#include "base/functional/bind.h"
+ #include "base/functional/callback.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/json/json_reader.h"
+ #include "base/strings/escape.h"
+ #include "base/strings/stringprintf.h"
+@@ -27,6 +29,7 @@
+ #include "chromeos/ash/components/channel/channel_info.h"
+ #endif  // BUILDFLAG(IS_CHROMEOS) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ 
++#if !BUILDFLAG(IS_GTOS)
+ namespace {
+ 
+ // Returns the name of the current channel, as ingested by the VersionHistory
+@@ -160,11 +163,15 @@
+ }
+ 
+ }  // namespace
++#endif  // !BUILDFLAG(IS_GTOS)
+ 
+ // Returns the URL to get version info of `version` on the current platform
+ // and channel. The response contains the single release with the most recent
+ // `serving.endTime`.
+ GURL GetVersionReleasesUrl(base::Version version) {
++#if BUILDFLAG(IS_GTOS)
++  return GURL();
++#else
+ // CURRENT_PLATFORM is the platform name, as ingested by the VersionHistory API.
+ // Use #define instead of a constant, so it concatenates at compile-time.
+ #if BUILDFLAG(IS_WIN)
+@@ -205,9 +212,16 @@
+       "/channels/%s/versions/%s/releases/?order_by=endtime%%20desc&page_size=1",
+       GetChannelString(), version.GetString()));
+ #undef CURRENT_PLATFORM
++#endif
+ }
+ 
+ void GetLastServedDate(base::Version version, LastServedDateCallback callback) {
++#if BUILDFLAG(IS_GTOS)
++  // The VersionHistory service has no release history for GTOS.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(std::move(callback), std::nullopt));
++#else
+   FetchUrl(GetVersionReleasesUrl(std::move(version)),
+            base::BindOnce(&OnVersionReleasesFetched).Then(std::move(callback)));
+-}
++#endif
++}

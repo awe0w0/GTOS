@@ -1,0 +1,44 @@
+--- a/chrome/browser/policy/policy_path_parser_linux.cc
++++ b/chrome/browser/policy/policy_path_parser_linux.cc
+@@ -2,6 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/policy/policy_path_parser.h"
++
++#if !BUILDFLAG(IS_GTOS)
+ #include <pwd.h>
+ #include <stddef.h>
+ #include <string.h>
+@@ -9,8 +12,7 @@
+ #include <unistd.h>
+ 
+ #include <vector>
+-
+-#include "chrome/browser/policy/policy_path_parser.h"
++#endif
+ 
+ #include "base/logging.h"
+ 
+@@ -35,6 +37,13 @@
+     // Strip first and last char which should be matching quotes now.
+     result = result.substr(1, result.length() - 2);
+   }
++#if BUILDFLAG(IS_GTOS)
++  // Retain unexpanded names when the OS has no configurable user or host name.
++  if (result.find(kUserNamePolicyVarName) != std::string::npos ||
++      result.find(kMachineNamePolicyVarName) != std::string::npos) {
++    LOG(ERROR) << "GTOS cannot resolve the user or machine name in a path policy";
++  }
++#else
+   // Translate two special variables ${user_name} and ${machine_name}
+   size_t position = result.find(kUserNamePolicyVarName);
+   if (position != std::string::npos) {
+@@ -58,6 +67,7 @@
+       LOG(ERROR) << "Machine name variable can not be resolved.";
+     }
+   }
++#endif
+   return result;
+ }
+ 

@@ -1,6 +1,6 @@
 --- a/third_party/federated_compute/BUILD.gn
 +++ b/third_party/federated_compute/BUILD.gn
-@@ -54,6 +54,9 @@ source_set("base") {
+@@ -54,6 +54,9 @@
      "//third_party/protobuf:io_gzip_stream",
      "//third_party/protobuf:timestamp_proto",
    ]
@@ -10,3 +10,17 @@
  }
  
  proto_library("confidential_compute_proto") {
+@@ -328,6 +331,13 @@
+     "//third_party/protobuf:timestamp_proto",
+     "//third_party/re2",
+   ]
++  if (is_gtos) {
++    deps += [
++      "//base",
++      "//build/config/gtos/runtime:native_file_api",
++      "//build/config/gtos/runtime:native_file_output",
++    ]
++  }
+   check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
+ }
+ 

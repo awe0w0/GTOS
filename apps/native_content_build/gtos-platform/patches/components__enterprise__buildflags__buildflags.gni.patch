@@ -1,0 +1,16 @@
+--- a/components/enterprise/buildflags/buildflags.gni
++++ b/components/enterprise/buildflags/buildflags.gni
+@@ -18,11 +18,11 @@
+ 
+   # Indicates support for Data Control rules.
+   enterprise_data_controls =
+-      is_win || is_mac || is_linux || is_chromeos || is_android || is_ios
++      is_win || is_mac || is_linux || is_chromeos || is_android || is_ios || is_gtos
+ 
+   # Indicates support for watermark.
+   enterprise_watermark =
+-      (is_win || is_mac || is_linux || is_chromeos || is_ios) && !is_castos
++      (is_win || is_mac || is_linux || is_chromeos || is_ios || is_gtos) && !is_castos
+ 
+   enterprise_screenshot_protection = is_win || is_mac || is_ios || is_android
+ 

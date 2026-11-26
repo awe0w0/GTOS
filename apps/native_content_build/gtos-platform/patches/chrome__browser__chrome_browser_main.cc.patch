@@ -1,0 +1,32 @@
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -360,6 +360,19 @@
+ 
+ namespace {
+ 
++#if BUILDFLAG(IS_GTOS)
++class ChromeBrowserMainPartsGtos final : public ChromeBrowserMainParts {
++ public:
++  ChromeBrowserMainPartsGtos(bool is_integration_test, StartupData* startup_data)
++      : ChromeBrowserMainParts(is_integration_test, startup_data) {}
++
++ private:
++  void ShowMissingLocaleMessageBox() override {
++    LOG(ERROR) << "Chromium could not load its locale data on GTOS.";
++  }
++};
++#endif  // BUILDFLAG(IS_GTOS)
++
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || \
+     BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ constexpr base::FilePath::CharType kMediaHistoryDatabaseName[] =
+@@ -786,6 +799,9 @@
+       is_integration_test, startup_data);
+ #elif BUILDFLAG(IS_ANDROID)
+   main_parts = std::make_unique<ChromeBrowserMainPartsAndroid>(
++      is_integration_test, startup_data);
++#elif BUILDFLAG(IS_GTOS)
++  main_parts = std::make_unique<ChromeBrowserMainPartsGtos>(
+       is_integration_test, startup_data);
+ #elif BUILDFLAG(IS_POSIX)
+   main_parts = std::make_unique<ChromeBrowserMainPartsPosix>(

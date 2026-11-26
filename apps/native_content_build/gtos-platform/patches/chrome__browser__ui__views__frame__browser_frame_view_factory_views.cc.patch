@@ -1,0 +1,28 @@
+--- a/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc
+@@ -13,6 +13,9 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
++#endif
++
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_GTOS)
+ #include "chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h"
+ #endif
+ 
+@@ -122,6 +125,15 @@
+     BrowserView* browser_view) {
+ #if BUILDFLAG(IS_WIN)
+   return CreateBrowserFrameViewWin(widget, browser_view);
++#elif BUILDFLAG(IS_GTOS)
++  if (browser_view->browser()->GetType() ==
++      BrowserWindowInterface::Type::TYPE_PICTURE_IN_PICTURE) {
++    return std::make_unique<PictureInPictureBrowserFrameView>(widget, browser_view);
++  }
++  auto frame = std::make_unique<OpaqueBrowserFrameView>(
++      widget, browser_view, new OpaqueBrowserFrameViewLayout());
++  frame->InitViews();
++  return frame;
+ #else
+   return CreateBrowserFrameViewLinux(widget, browser_view);
+ #endif

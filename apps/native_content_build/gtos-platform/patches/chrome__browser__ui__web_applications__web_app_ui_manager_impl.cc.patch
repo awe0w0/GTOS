@@ -1,0 +1,19 @@
+--- a/chrome/browser/ui/web_applications/web_app_ui_manager_impl.cc
++++ b/chrome/browser/ui/web_applications/web_app_ui_manager_impl.cc
+@@ -881,6 +881,8 @@
+     BrowserWindowInterface* browser,
+     Profile* profile,
+     const std::string& app_id) {
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_CHROMEOS)
+   if (!apps::features::IsNavigationCapturingOnByDefault()) {
+     return;
+   }
+@@ -920,6 +922,7 @@
+       base::BindOnce(
+           &WebAppUiManagerImpl::ShowIPHPromoForAppsLaunchedViaLinkCapturing,
+           weak_ptr_factory_.GetWeakPtr(), app_browser, app_id));
++#endif
+ }
+ 
+ void WebAppUiManagerImpl::OnBrowserCreated(BrowserWindowInterface* browser) {

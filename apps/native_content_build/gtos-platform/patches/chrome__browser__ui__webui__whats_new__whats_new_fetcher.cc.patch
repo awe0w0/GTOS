@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/webui/whats_new/whats_new_fetcher.cc
++++ b/chrome/browser/ui/webui/whats_new/whats_new_fetcher.cc
+@@ -38,7 +38,6 @@
+ #include "url/gurl.h"
+ 
+ namespace whats_new {
+-const char kChromeWhatsNewURL[] = "https://www.google.com/chrome/whats-new/";
+ const char kChromeWhatsNewStagingURL[] =
+     "https://chrome-staging.corp.google.com/chrome/whats-new/";
+ 

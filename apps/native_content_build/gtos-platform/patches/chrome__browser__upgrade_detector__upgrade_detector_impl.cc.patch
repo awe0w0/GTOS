@@ -1,0 +1,30 @@
+--- a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
++++ b/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
+@@ -154,11 +154,7 @@
+ 
+ #if DCHECK_IS_ON()
+   // |stages_| must be sorted in decreasing order of time.
+-  for (std::array<base::TimeDelta, kNumStages>::iterator scan =
+-           stages_.begin() + 1;
+-       scan != stages_.end(); ++scan) {
+-    DCHECK_GE(*(scan - 1), *scan);
+-  }
++  DCHECK(std::ranges::is_sorted(stages_, std::ranges::greater()));
+ #endif  // DCHECK_IS_ON()
+ }
+ 
+@@ -328,10 +324,11 @@
+     // |stages_| must be sorted by decreasing TimeDelta.
+     std::array<base::TimeDelta, kNumStages>::iterator it =
+         std::ranges::lower_bound(stages_, time_passed, std::ranges::greater());
++    const size_t index = it - stages_.begin();
+     if (it != stages_.end())
+-      new_stage = StageIndexToAnnoyanceLevel(it - stages_.begin());
+-    if (it != stages_.begin())
+-      next_delay = *(it - 1) - time_passed;
++      new_stage = StageIndexToAnnoyanceLevel(index);
++    if (index != 0)
++      next_delay = stages_.at(index - 1) - time_passed;
+   }
+ 
+   set_upgrade_notification_stage(new_stage);

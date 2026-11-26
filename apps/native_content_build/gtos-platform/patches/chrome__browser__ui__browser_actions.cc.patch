@@ -1,0 +1,18 @@
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -3859,13 +3859,14 @@
+                 base::RecordAction(base::UserMetricsAction("CreateShortcut"));
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                 chrome::CreateDesktopShortcutForActiveWebContents(bwi);
+-#else
++#elif BUILDFLAG(IS_CHROMEOS)
+                 web_app::CreateWebAppFromCurrentWebContents(
+                     bwi, web_app::WebAppInstallFlow::kCreateShortcut);
+ #endif
+               },
+               bwi))
+           .SetActionId(kActionCreateShortcut)
++          .SetEnabled(!BUILDFLAG(IS_GTOS))
+           .SetText(BrowserActions::GetCleanTitleAndTooltipText(
+               l10n_util::GetStringUTF16(IDS_ADD_TO_OS_LAUNCH_SURFACE)))
+           .SetTooltipText(BrowserActions::GetCleanTitleAndTooltipText(

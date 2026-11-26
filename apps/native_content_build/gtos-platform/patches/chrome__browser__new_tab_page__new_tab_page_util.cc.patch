@@ -1,0 +1,17 @@
+--- a/chrome/browser/new_tab_page/new_tab_page_util.cc
++++ b/chrome/browser/new_tab_page/new_tab_page_util.cc
+@@ -296,9 +296,14 @@
+ // TODO(b/502297163): Implement for Android.
+ #if !BUILDFLAG(IS_ANDROID)
+ bool IsEnterpriseShortcutsEmpty(Profile* profile) {
++#if BUILDFLAG(IS_GTOS)
++  // The enterprise shortcuts preference store is unavailable on GTOS.
++  return true;
++#else
+   return profile->GetPrefs()
+       ->GetList(ntp_tiles::prefs::kEnterpriseShortcutsPolicyList)
+       .empty();
++#endif
+ }
+ #endif
+ 

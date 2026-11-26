@@ -1,0 +1,24 @@
+--- a/chrome/utility/BUILD.gn
++++ b/chrome/utility/BUILD.gn
+@@ -120,7 +120,7 @@
+         "importer/safari_importer.mm",
+       ]
+     }
+-    if (!is_mac && !is_chromeos) {
++    if (!is_mac && !is_chromeos && !is_gtos) {
+       # NSS decryptor is not needed on ChromeOS. Additionally, it depends on
+       # system NSS that is unavailable on MacOS/Fuchsia.
+       sources += [
+@@ -153,8 +153,10 @@
+       "//components/user_data_importer/content",
+       "//components/user_data_importer/utility:bookmarks",
+       "//services/proxy_resolver:lib",
+-      "//services/screen_ai",
+-    ]
++    ]
++    if (enable_screen_ai_service) {
++      deps += [ "//services/screen_ai" ]
++    }
+   }
+ 
+   if (enable_extensions) {

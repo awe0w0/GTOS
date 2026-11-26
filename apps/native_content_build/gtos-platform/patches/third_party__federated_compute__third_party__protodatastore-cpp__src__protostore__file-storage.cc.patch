@@ -1,0 +1,67 @@
+--- a/third_party/federated_compute/third_party/protodatastore-cpp/src/protostore/file-storage.cc
++++ b/third_party/federated_compute/third_party/protodatastore-cpp/src/protostore/file-storage.cc
+@@ -76,14 +76,14 @@
+ #endif
+     case ENOTCONN:    // The socket is not connected
+     case EPIPE:       // Broken pipe
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(ESHUTDOWN)
+     case ESHUTDOWN:   // Cannot send after transport endpoint shutdown
+ #endif
+     case ETXTBSY:     // Text file busy
+       return absl::FailedPreconditionError(message);
+       break;
+     case ENOSPC:   // No space left on device
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(EDQUOT)
+     case EDQUOT:   // Disk quota exceeded
+ #endif
+     case EMFILE:   // Too many open files
+@@ -93,7 +93,7 @@
+     case ENODATA:  // No message is available on the STREAM read queue
+     case ENOMEM:   // Not enough space
+     case ENOSR:    // No STREAM resources
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(EUSERS)
+     case EUSERS:   // Too many users
+ #endif
+       return absl::ResourceExhaustedError(message);
+@@ -106,11 +106,11 @@
+     case ENOSYS:           // Function not implemented
+     case ENOTSUP:          // Operation not supported
+     case EAFNOSUPPORT:     // Address family not supported
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(EPFNOSUPPORT)
+     case EPFNOSUPPORT:     // Protocol family not supported
+ #endif
+     case EPROTONOSUPPORT:  // Protocol not supported
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(ESOCKTNOSUPPORT)
+     case ESOCKTNOSUPPORT:  // Socket type not supported
+ #endif
+     case EXDEV:            // Improper link
+@@ -121,7 +121,7 @@
+     case ECONNABORTED:  // Connection aborted
+     case ECONNRESET:    // Connection reset
+     case EINTR:         // Interrupted function call
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(EHOSTDOWN)
+     case EHOSTDOWN:     // Host is down
+ #endif
+     case EHOSTUNREACH:  // Host is unreachable
+@@ -130,13 +130,13 @@
+     case ENETUNREACH:   // Network unreachable
+     case ENOLCK:        // No locks available
+     case ENOLINK:       // Link has been severed
+-#if !(defined(__APPLE__) || defined(__FreeBSD__) || defined(_WIN32))
++#if !(defined(__APPLE__) || defined(__FreeBSD__) || defined(_WIN32)) && defined(ENONET)
+     case ENONET:  // Machine is not on the network
+ #endif
+       return absl::UnavailableError(message);
+       break;
+     case EDEADLK:  // Resource deadlock avoided
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && defined(ESTALE)
+     case ESTALE:   // Stale file handle
+ #endif
+       return absl::AbortedError(message);

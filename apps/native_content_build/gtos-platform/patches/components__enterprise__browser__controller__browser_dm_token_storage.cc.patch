@@ -1,0 +1,37 @@
+--- a/components/enterprise/browser/controller/browser_dm_token_storage.cc
++++ b/components/enterprise/browser/controller/browser_dm_token_storage.cc
+@@ -20,6 +20,7 @@
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/syslog_logging.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "build/build_config.h"
+ #include "components/enterprise/browser/controller/chrome_browser_cloud_management_controller.h"
+ #include "components/policy/core/common/policy_logger.h"
+@@ -98,6 +99,13 @@
+                                          StoreCallback callback) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   DCHECK(!store_callback_);
++#if BUILDFLAG(IS_GTOS)
++  if (!delegate_) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(std::move(callback), false));
++    return;
++  }
++#endif
+   InitIfNeeded();
+ 
+   store_callback_ = std::move(callback);
+@@ -146,6 +154,12 @@
+ 
+ void BrowserDMTokenStorage::InitIfNeeded() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++#if BUILDFLAG(IS_GTOS)
++  if (!delegate_) {
++    should_display_error_message_on_failure_ = false;
++    return;
++  }
++#endif
+   DCHECK(delegate_) << "DM storage delegate has not been set. If this is a "
+                        "test, you may need to add an instance of "
+                        "FakeBrowserDMTokenStorage to the test fixture.";

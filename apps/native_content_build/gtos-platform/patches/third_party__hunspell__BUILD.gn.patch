@@ -1,0 +1,25 @@
+--- a/third_party/hunspell/BUILD.gn
++++ b/third_party/hunspell/BUILD.gn
+@@ -42,8 +42,6 @@
+     "src/hunspell/hunspell.cxx",
+     "src/hunspell/hunspell.h",
+     "src/hunspell/hunspell.hxx",
+-    "src/hunspell/hunzip.cxx",
+-    "src/hunspell/hunzip.hxx",
+     "src/hunspell/langnum.hxx",
+     "src/hunspell/phonet.cxx",
+     "src/hunspell/phonet.hxx",
+@@ -55,6 +53,13 @@
+     "src/parsers/textparser.cxx",
+     "src/parsers/textparser.hxx",
+   ]
++
++  if (!is_gtos) {
++    sources += [
++      "src/hunspell/hunzip.cxx",
++      "src/hunspell/hunzip.hxx",
++    ]
++  }
+ 
+   configs -= [ "//build/config/compiler:chromium_code" ]
+   configs += [

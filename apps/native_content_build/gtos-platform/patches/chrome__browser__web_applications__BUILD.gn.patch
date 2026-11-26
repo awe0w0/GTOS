@@ -1,0 +1,13 @@
+--- a/chrome/browser/web_applications/BUILD.gn
++++ b/chrome/browser/web_applications/BUILD.gn
+@@ -453,6 +453,10 @@
+     ]
+   }
+ 
++  if (is_gtos) {
++    sources += [ "os_integration/web_app_os_integration_gtos.cc" ]
++  }
++
+   if (is_linux) {
+     # Desktop linux, doesn't count ChromeOS.
+     sources += [

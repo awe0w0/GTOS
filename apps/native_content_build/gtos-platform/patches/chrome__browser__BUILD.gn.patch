@@ -1,6 +1,14 @@
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -189,6 +189,9 @@
+@@ -149,6 +149,7 @@
+   sources = [ "global_features.h" ]
+   deps = [
+     "//chrome/common:buildflags",
++    "//components/on_device_translation/buildflags",
+     "//net:buildflags",
+     "//ui/base/unowned_user_data",
+   ]
+@@ -189,6 +190,9 @@
  
  source_set("shell_integration") {
    sources = [ "shell_integration.h" ]
@@ -10,7 +18,7 @@
    if (is_win) {
      sources += [ "shell_integration_win.h" ]
    }
-@@ -531,21 +534,32 @@
+@@ -531,21 +535,32 @@
      deps = [ ":chrome_browser_main" ]
    }
  
@@ -57,7 +65,77 @@
    }
  }
  
-@@ -2611,7 +2625,6 @@
+@@ -812,6 +827,10 @@
+ } else {
+   source_set("fullscreen") {
+     public = [ "fullscreen.h" ]
++    if (is_gtos) {
++      sources = [ "fullscreen_linux.cc" ]
++      deps = [ "//ui/views" ]
++    }
+   }
+ }
+ 
+@@ -865,7 +884,6 @@
+     "net_benchmarking.cc",
+     "platform_util_internal.cc",
+     "process_resource_usage.cc",
+-    "process_singleton_internal.cc",
+     "renderer_preferences_util.cc",
+     "resources_util.cc",
+     "shell_integration.cc",
+@@ -1364,12 +1382,10 @@
+     deps += [
+       "//chrome/browser/captive_portal",
+       "//chrome/browser/enterprise/network_header_injection",
+-      "//chrome/browser/headless:headless_extra_parts",
+       "//chrome/browser/indigo/onboarding",
+       "//chrome/browser/media/router/discovery/access_code:access_code_sink_service",
+       "//chrome/browser/printing",
+       "//chrome/browser/record_replay:impl",
+-      "//chrome/browser/sensor",
+       "//chrome/browser/sharing_hub",
+       "//chrome/browser/ui/apps",
+       "//chrome/browser/ui/apps:impl",
+@@ -1389,6 +1405,13 @@
+       "//chrome/browser/ui/web_applications",
+       "//chrome/browser/ui/web_applications:impl",
+       "//chrome/browser/ui/webui/util",
++    ]
++  }
++
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
++    deps += [
++      "//chrome/browser/headless:headless_extra_parts",
++      "//chrome/browser/sensor",
+     ]
+   }
+ 
+@@ -1601,14 +1624,15 @@
+   }
+ 
+   if (!is_win && !is_android) {
+-    sources += [
+-      "certificate_viewer_stub.cc",
+-      "chrome_browser_main_posix.cc",
+-    ]
+-    deps += [
+-      ":certificate_viewer",
+-      ":chrome_browser_main_posix",
+-    ]
++    sources += [ "certificate_viewer_stub.cc" ]
++    deps += [ ":certificate_viewer" ]
++    if (!is_gtos) {
++      sources += [ "chrome_browser_main_posix.cc" ]
++      deps += [ ":chrome_browser_main_posix" ]
++    }
++  }
++  if (!is_gtos) {
++    sources += [ "process_singleton_internal.cc" ]
+   }
+ 
+   if (is_linux || is_chromeos) {
+@@ -2611,7 +2635,6 @@
        "//chrome/browser/profile_resetter:impl",
        "//chrome/browser/record_replay",
        "//chrome/browser/record_replay:impl",
@@ -65,7 +143,7 @@
        "//chrome/browser/sharing_hub",
        "//chrome/browser/sharing_hub:impl",
        "//chrome/browser/smart_card",
-@@ -2712,6 +2725,10 @@
+@@ -2712,6 +2735,10 @@
        "//ui/web_dialogs",
      ]
  
@@ -76,7 +154,7 @@
      if (is_win || is_chromeos) {
        deps += [ "//chrome/browser/ui/webui/signin:inline_login_impl" ]
      }
-@@ -2729,10 +2746,14 @@
+@@ -2729,10 +2756,14 @@
          # TODO(crbug.com/369883710): Remove this dependency when
          # profiles/profile_manager.h gets componentized.
          "//chrome/browser/ui/startup/default_browser_prompt:impl",
@@ -93,7 +171,7 @@
  
        if (is_win) {
          deps +=
-@@ -2740,7 +2761,9 @@
+@@ -2740,7 +2771,9 @@
        }
      }
  
@@ -104,3 +182,13 @@
        deps += [ ":process_singleton_posix" ]
      }
    }
+@@ -3154,7 +3187,8 @@
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos || is_desktop_android) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos ||
++      is_desktop_android) {
+     deps += [ "//chrome/browser/ui/webui/ai_overlay_dialog:impl" ]
+   }
+ 

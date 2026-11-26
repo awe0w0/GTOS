@@ -1,0 +1,12 @@
+--- a/chrome/browser/notifications/notification_display_service_impl.cc
++++ b/chrome/browser/notifications/notification_display_service_impl.cc
+@@ -33,8 +33,7 @@
+ #include "chrome/browser/extensions/api/notifications/extension_notification_handler.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || \
+-    BUILDFLAG(IS_WIN)
++#if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/sharing/sharing_notification_handler.h"
+ #endif
+ 

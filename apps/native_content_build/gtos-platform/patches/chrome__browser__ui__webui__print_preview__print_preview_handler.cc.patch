@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/webui/print_preview/print_preview_handler.cc
++++ b/chrome/browser/ui/webui/print_preview/print_preview_handler.cc
+@@ -1209,7 +1209,7 @@
+   ash::SettingsAppManager::Get()->Open(
+       CHECK_DEREF(user),
+       {.sub_page = chromeos::settings::mojom::kPrintingDetailsSubpagePath});
+-#else
++#elif !BUILDFLAG(IS_GTOS)
+   printing::PrinterManagerDialog::ShowPrinterManagerDialog();
+ #endif
+ }

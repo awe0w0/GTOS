@@ -1,0 +1,13 @@
+--- a/chrome/browser/resources/BUILD.gn
++++ b/chrome/browser/resources/BUILD.gn
+@@ -154,6 +154,10 @@
+     public_deps += [ "skills:resources" ]
+   }
+ 
++  if (is_gtos) {
++    public_deps += [ "signin/history_sync_optin:resources" ]
++  }
++
+   if (is_win || is_mac || is_linux) {
+     public_deps += [
+       "app_home:resources",

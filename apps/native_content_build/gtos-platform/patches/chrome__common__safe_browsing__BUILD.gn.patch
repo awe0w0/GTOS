@@ -1,0 +1,11 @@
+--- a/chrome/common/safe_browsing/BUILD.gn
++++ b/chrome/common/safe_browsing/BUILD.gn
+@@ -72,7 +72,7 @@
+     } else if (is_win) {
+       sources += [ "binary_feature_extractor_win.cc" ]
+     }
+-    if (is_posix) {
++    if (is_posix || is_gtos) {
+       sources += [ "binary_feature_extractor_posix.cc" ]
+     }
+ 

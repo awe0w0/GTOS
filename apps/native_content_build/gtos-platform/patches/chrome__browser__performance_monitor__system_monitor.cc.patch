@@ -1,0 +1,20 @@
+--- a/chrome/browser/performance_monitor/system_monitor.cc
++++ b/chrome/browser/performance_monitor/system_monitor.cc
+@@ -16,7 +16,7 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include "chrome/browser/performance_monitor/metric_evaluator_helper_win.h"
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ #include "chrome/browser/performance_monitor/metric_evaluator_helper_posix.h"
+ #endif
+ 
+@@ -242,7 +242,7 @@
+ SystemMonitor::CreateMetricEvaluatorsHelper() {
+ #if BUILDFLAG(IS_WIN)
+   return base::WrapUnique(new MetricEvaluatorsHelperWin());
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+   return std::make_unique<MetricEvaluatorsHelperPosix>();
+ #else
+ #error Unsupported platform

@@ -1,0 +1,11 @@
+--- a/components/autofill/core/browser/BUILD.gn
++++ b/components/autofill/core/browser/BUILD.gn
+@@ -1609,7 +1609,7 @@
+     deps += [ "//components/autofill/ios/common" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos || is_android) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_android || is_gtos) {
+     sources += [
+       "metrics/cross_tab_copy_paste_tracker.cc",
+       "metrics/cross_tab_copy_paste_tracker.h",

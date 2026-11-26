@@ -1,0 +1,78 @@
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//components/compose/features.gni")
+ import("//components/spellcheck/spellcheck_build_features.gni")
+ import("//extensions/buildflags/buildflags.gni")
+ import("//pdf/features.gni")
+@@ -121,7 +122,6 @@
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/platform_apps",
+       "//chrome/browser/autocomplete",
+-      "//chrome/browser/compose",
+       "//chrome/browser/context_hub",
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/devtools",
+@@ -222,9 +222,13 @@
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos || is_win) {
++  if (is_linux || is_chromeos || is_win || is_gtos) {
+     public += [ "spelling_options_submenu_observer.h" ]
+     sources += [ "spelling_options_submenu_observer.cc" ]
++  }
++
++  if (is_gtos) {
++    deps += [ "//components/webapps/isolated_web_apps:scheme" ]
+   }
+ 
+   if (enable_extensions_core) {
+@@ -233,6 +237,10 @@
+       "//extensions/browser",
+       "//extensions/common:mojom",
+     ]
++  }
++
++  if (enable_compose && !is_android) {
++    deps += [ "//chrome/browser/compose" ]
+   }
+ 
+   if (enable_extensions) {
+@@ -281,10 +289,10 @@
+       "render_view_context_menu_test_util.cc",
+     ]
+     public_deps += [ "//extensions/buildflags" ]
+-    deps += [
+-      "//chrome/browser/compose",
+-      "//chrome/browser/indigo",
+-    ]
++    deps += [ "//chrome/browser/indigo" ]
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose" ]
++    }
+   }
+ 
+   if (is_chromeos) {
+@@ -389,7 +397,6 @@
+       ":test_support",
+       "//base/test:test_support",
+       "//chrome/browser",
+-      "//chrome/browser/compose:test_support",
+       "//chrome/browser/context_hub",
+       "//chrome/browser/devtools",
+       "//chrome/browser/enterprise/data_controls:test_support",
+@@ -430,6 +437,10 @@
+       "//url",
+     ]
+ 
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose:test_support" ]
++    }
++
+     if (is_linux || is_chromeos || is_win) {
+       sources += [
+         # This test is for the spelling options submenu that's only for

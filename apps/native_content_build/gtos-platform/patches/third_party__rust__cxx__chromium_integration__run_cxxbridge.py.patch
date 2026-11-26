@@ -1,0 +1,19 @@
+--- a/third_party/rust/cxx/chromium_integration/run_cxxbridge.py
++++ b/third_party/rust/cxx/chromium_integration/run_cxxbridge.py
+@@ -58,9 +58,13 @@
+         cxxbridge_args.append(f"--cfg={flagname}=true")
+ 
+   with open(rustc_print_cfg_path, 'r') as file:
+-    for line in file:
+-      line = line.strip()
+-      cxxbridge_args.append(f"--cfg={line}")
++    target_cfg = file.read().splitlines()
++    for line in target_cfg:
++      cxxbridge_args.append(f"--cfg={line.strip()}")
++    if 'target_os="gtos"' in target_cfg and not any(
++        line.startswith('target_family=') for line in target_cfg):
++      # A custom GTOS target has no Unix or Windows family.
++      cxxbridge_args.append('--cfg=target_family="gtos"')
+ 
+   return cxxbridge_args
+ 

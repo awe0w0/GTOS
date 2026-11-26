@@ -1,0 +1,11 @@
+--- a/chrome/browser/download/BUILD.gn
++++ b/chrome/browser/download/BUILD.gn
+@@ -366,7 +366,7 @@
+     sources += [ "download_status_updater_linux.cc" ]
+   }
+ 
+-  if (is_posix) {
++  if (is_posix || is_gtos) {
+     sources += [ "trusted_sources_manager_posix.cc" ]
+   }
+ 

@@ -1,0 +1,21 @@
+--- a/printing/buildflags/buildflags.gni
++++ b/printing/buildflags/buildflags.gni
+@@ -31,7 +31,7 @@
+ 
+   # Enables the printing system dialog for platforms that support printing
+   # and have a system dialog.
+-  enable_basic_print_dialog = enable_printing && !is_chromeos
++  enable_basic_print_dialog = enable_printing && !is_chromeos && !is_gtos
+ 
+   if (use_fuzzing_engine && (is_linux || is_chromeos)) {
+     # For fuzzing, just restrict to chromeos and linux.
+@@ -45,7 +45,8 @@
+   # Enables out-of-process printing.  Do not have this definition just be
+   # based on `enable_print_preview`; this feature could still be appropriate
+   # for some build configurations which explicitly disable print preview.
+-  enable_oop_printing = enable_printing && !is_android
++  # GTOS supports the PDF path without a native print backend service.
++  enable_oop_printing = enable_printing && !is_android && !is_gtos
+ }
+ 
+ declare_args() {

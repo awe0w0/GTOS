@@ -1,0 +1,13 @@
+--- a/ui/accessibility/accessibility_features.h
++++ b/ui/accessibility/accessibility_features.h
+@@ -409,7 +409,9 @@
+ // files.
+ AX_BASE_EXPORT BASE_DECLARE_FEATURE(kWasmTtsEngineAutoInstallDisabled);
+ AX_BASE_EXPORT bool IsWasmTtsEngineAutoInstallDisabled();
+-#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#elif BUILDFLAG(IS_GTOS)
++AX_BASE_EXPORT bool IsWasmTtsEngineAutoInstallDisabled();
++#endif
+ 
+ }  // namespace features
+ 

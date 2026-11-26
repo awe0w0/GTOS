@@ -1,0 +1,127 @@
+--- a/third_party/sentencepiece/src/src/filesystem.cc
++++ b/third_party/sentencepiece/src/src/filesystem.cc
+@@ -18,6 +18,13 @@
+ #include <iostream>
+ #include <memory>
+ 
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_GTOS)
++#include "tools/gtos_native_sdk/file-input.hpp"
++#include "tools/gtos_native_sdk/file-output.hpp"
++#endif
++
+ #include "absl/status/status.h"
+ #include "absl/strings/string_view.h"
+ #include "util.h"
+@@ -34,17 +41,27 @@
+ class PosixReadableFile : public ReadableFile {
+  public:
+   explicit PosixReadableFile(absl::string_view filename,
+-                             bool is_binary = false) {
++                             [[maybe_unused]] bool is_binary = false) {
+     if (filename.empty()) {
+       is_ = &std::cin;
+     } else {
++#if BUILDFLAG(IS_GTOS)
++      if (filename.find('\0') != absl::string_view::npos) {
++        status_ = absl::InvalidArgumentError("File name contains a NUL byte");
++        return;
++      }
++      file_ = std::make_unique<gtos::native::FileInput>(
++          std::string(filename).c_str());
++      is_ = file_.get();
++#else
+       file_.open(WPATH(filename),
+                  is_binary ? std::ios::binary | std::ios::in : std::ios::in);
+       is_ = &file_;
++#endif
+     }
+     if (!*is_ || ((is_->peek() != 0) && is_->fail())) {
+       status_ = absl::StatusBuilder(absl::StatusCode::kNotFound)
+-                << "\"" << filename.data() << "\": " << util::StrError(errno);
++                << "\"" << filename << "\": " << util::StrError(errno);
+     }
+   }
+ 
+@@ -53,10 +70,13 @@
+   absl::Status status() const override { return status_; }
+ 
+   bool ReadLine(std::string* line) override {
+-    return static_cast<bool>(std::getline(*is_, *line));
++    return status_.ok() && static_cast<bool>(std::getline(*is_, *line));
+   }
+ 
+   bool ReadAll(std::string* line) override {
++    if (!status_.ok()) {
++      return false;
++    }
+     if (is_ == &std::cin) {
+       ABSL_LOG(ERROR) << "ReadAll is not supported for stdin.";
+       return false;
+@@ -68,24 +88,38 @@
+ 
+  private:
+   absl::Status status_;
++#if BUILDFLAG(IS_GTOS)
++  std::unique_ptr<gtos::native::FileInput> file_;
++#else
+   std::ifstream file_;
+-  std::istream* is_;
++#endif
++  std::istream* is_ = nullptr;
+ };
+ 
+ class PosixWritableFile : public WritableFile {
+  public:
+   explicit PosixWritableFile(absl::string_view filename,
+-                             bool is_binary = false) {
++                             [[maybe_unused]] bool is_binary = false) {
+     if (filename.empty()) {
+       os_ = &std::cout;
+     } else {
++#if BUILDFLAG(IS_GTOS)
++      if (filename.find('\0') != absl::string_view::npos) {
++        status_ = absl::InvalidArgumentError("File name contains a NUL byte");
++        return;
++      }
++      file_ = std::make_unique<gtos::native::FileOutput>(
++          std::string(filename).c_str());
++      os_ = file_.get();
++#else
+       file_.open(WPATH(filename),
+                  is_binary ? std::ios::binary | std::ios::out : std::ios::out);
+       os_ = &file_;
++#endif
+     }
+     if (!*os_) {
+       status_ = absl::StatusBuilder(absl::StatusCode::kPermissionDenied)
+-                << "\"" << filename.data() << "\": " << util::StrError(errno);
++                << "\"" << filename << "\": " << util::StrError(errno);
+     }
+   }
+ 
+@@ -94,6 +128,9 @@
+   absl::Status status() const override { return status_; }
+ 
+   bool Write(absl::string_view text) override {
++    if (!status_.ok()) {
++      return false;
++    }
+     os_->write(text.data(), text.size());
+     return os_->good();
+   }
+@@ -104,8 +141,12 @@
+ 
+  private:
+   absl::Status status_;
++#if BUILDFLAG(IS_GTOS)
++  std::unique_ptr<gtos::native::FileOutput> file_;
++#else
+   std::ofstream file_;
+-  std::ostream* os_;
++#endif
++  std::ostream* os_ = nullptr;
+ };
+ 
+ using DefaultReadableFile = PosixReadableFile;

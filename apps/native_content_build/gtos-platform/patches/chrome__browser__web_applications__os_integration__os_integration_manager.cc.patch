@@ -1,0 +1,23 @@
+--- a/chrome/browser/web_applications/os_integration/os_integration_manager.cc
++++ b/chrome/browser/web_applications/os_integration/os_integration_manager.cc
+@@ -197,16 +197,20 @@
+     protocol_handler_manager_->SetProvider(pass_key, provider);
+ 
+   sub_managers_.clear();
++#if !BUILDFLAG(IS_GTOS)
+   sub_managers_.push_back(
+       std::make_unique<ShortcutSubManager>(*profile_, provider));
++#endif
+   sub_managers_.push_back(
+       std::make_unique<FileHandlingSubManager>(profile_->GetPath(), provider));
+   sub_managers_.push_back(std::make_unique<ProtocolHandlingSubManager>(
+       profile_->GetPath(), provider));
+   sub_managers_.push_back(std::make_unique<ShortcutMenuHandlingSubManager>(
+       profile_->GetPath(), provider));
++#if !BUILDFLAG(IS_GTOS)
+   sub_managers_.push_back(
+       std::make_unique<RunOnOsLoginSubManager>(*profile_, provider));
++#endif
+   sub_managers_.push_back(
+       std::make_unique<UninstallationViaOsSettingsSubManager>(
+           profile_->GetPath(), provider));

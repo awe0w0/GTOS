@@ -1,6 +1,6 @@
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1055,6 +1055,36 @@ component("base") {
+@@ -1055,6 +1055,37 @@
      #"system/sys_info_openbsd.cc",
    ]
  
@@ -10,6 +10,7 @@
 +      "debug/stack_trace_gtos.cc",
 +      "files/file_enumerator_posix.cc",
 +      "files/file_gtos.cc",
++      "files/file_path_watcher_stub.cc",
 +      "files/file_util_gtos.cc",
 +      "files/memory_mapped_file_gtos.cc",
 +      "memory/platform_shared_memory_gtos.cc",
@@ -37,10 +38,11 @@
    if (is_apple || current_os == "freebsd" || current_os == "openbsd") {
      sources += [
        "posix/sysctl.cc",
-@@ -1156,6 +1186,14 @@ component("base") {
+@@ -1155,6 +1186,14 @@
+     "//build/config/compiler:compiler_buildflags",
      "//third_party/modp_b64",
    ]
- 
++
 +  if (is_gtos) {
 +    deps += [
 +      "//build/config/gtos/runtime:compiler_builtins",
@@ -48,11 +50,22 @@
 +      "//build/config/gtos/runtime:native_threads",
 +    ]
 +  }
-+
+ 
    # Used by metrics/crc32
    deps += [ "//third_party/zlib" ]
- 
-@@ -2675,6 +2713,10 @@ rust_static_library("file_path") {
+@@ -2457,6 +2496,11 @@
+     sources += [
+       "memory/platform_shared_memory_mapper_posix.cc",
+       "memory/platform_shared_memory_region_posix.cc",
++    ]
++  }
++
++  if ((is_posix && !is_android && !is_apple) || is_gtos) {
++    sources += [
+       "version_info/nix/version_extra_utils.cc",
+       "version_info/nix/version_extra_utils.h",
+     ]
+@@ -2675,6 +2719,10 @@
    crate_root = "files/file_path.rs"
    sources = [ "files/file_path.rs" ]
    allow_unsafe = true

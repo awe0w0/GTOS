@@ -1,0 +1,21 @@
+--- a/chrome/app/certificate_manager.grdp
++++ b/chrome/app/certificate_manager.grdp
+@@ -48,6 +48,18 @@
+       </message>
+     </if>
+ 
++    <if expr="os == 'gtos'">
++      <message name="IDS_SETTINGS_CERTIFICATE_MANAGER_V2_PLATFORM" desc="Label for the OS platform.">
++        GTOS
++      </message>
++      <message name="IDS_SETTINGS_CERTIFICATE_MANAGER_V2_PLATFORM_CERTS_TITLE" desc="Label for the platform certificates page.">
++        Platform certificates
++      </message>
++      <message name="IDS_SETTINGS_CERTIFICATE_MANAGER_V2_PLATFORM_CERTS_VIEW_LINK" desc="Label for a link to view platform certificates.">
++        View platform certificates
++      </message>
++    </if>
++
+     <if expr="is_macosx">
+       <message name="IDS_SETTINGS_CERTIFICATE_MANAGER_V2_PLATFORM" desc="Label for the OS platform.">
+         macOS

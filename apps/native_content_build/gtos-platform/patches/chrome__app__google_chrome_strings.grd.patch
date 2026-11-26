@@ -1,0 +1,29 @@
+--- a/chrome/app/google_chrome_strings.grd
++++ b/chrome/app/google_chrome_strings.grd
+@@ -306,7 +306,7 @@
+       <message name="IDS_APP_MENU_YOUR_CHROME_HEADER" desc="Header title for the Your Chrome section in the main App Menu">
+         Your Chrome
+       </message>
+-      <if expr="is_macosx or is_linux">
++      <if expr="is_macosx or is_linux or os == 'gtos'">
+         <message name="IDS_FIRST_RUN_DIALOG_WINDOW_TITLE" desc="Window title of First Run dialog on Mac and Linux, displayed in title bar">
+           Welcome to Google Chrome
+         </message>
+@@ -3295,7 +3295,7 @@
+           Show Gemini in Chrome in Mac menu bar
+         </message>
+       </if>
+-      <if expr="is_win or is_linux or is_chromeos">
++      <if expr="is_win or is_linux or is_chromeos or os == 'gtos'">
+         <message name="IDS_SETTINGS_GLIC_OS_WIDGET_TOGGLE" desc="Name of the toggle that controls whether the Gemini icon is shown in the system tray (on ChromeOS, Windows and Linux).">
+           Show Gemini in Chrome in system tray and turn on keyboard shortcut
+         </message>
+@@ -3347,7 +3347,7 @@
+           Show search with Chrome in Mac menu bar and turn on keyboard shortcut
+         </message>
+       </if>
+-      <if expr="is_win or is_linux or is_chromeos">
++      <if expr="is_win or is_linux or is_chromeos or os == 'gtos'">
+         <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chrome is shown in the system tray (on ChromeOS, Windows and Linux).">
+           Show search with Chrome in system tray and turn on keyboard shortcut
+         </message>

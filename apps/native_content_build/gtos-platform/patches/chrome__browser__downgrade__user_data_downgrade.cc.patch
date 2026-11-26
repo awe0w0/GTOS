@@ -1,0 +1,11 @@
+--- a/chrome/browser/downgrade/user_data_downgrade.cc
++++ b/chrome/browser/downgrade/user_data_downgrade.cc
+@@ -24,7 +24,7 @@
+   // On Windows, for Unicode-aware applications, native pathnames are wchar_t
+   // arrays encoded in UTF-16.
+   return base::Version(base::WideToUTF8(path.BaseName().value()));
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+   // On most platforms, native pathnames are char arrays, and the encoding
+   // may or may not be specified.  On Mac OS X, native pathnames are encoded
+   // in UTF-8.

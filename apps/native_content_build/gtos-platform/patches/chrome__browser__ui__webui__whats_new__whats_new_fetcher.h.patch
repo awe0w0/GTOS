@@ -1,0 +1,12 @@
+--- a/chrome/browser/ui/webui/whats_new/whats_new_fetcher.h
++++ b/chrome/browser/ui/webui/whats_new/whats_new_fetcher.h
+@@ -12,7 +12,8 @@
+ 
+ namespace whats_new {
+ 
+-extern const char kChromeWhatsNewURL[];
++inline constexpr char kChromeWhatsNewURL[] =
++    "https://www.google.com/chrome/whats-new/";
+ 
+ // These values are persisted to logs. Entries should not be renumbered and
+ // numeric values should never be reused.

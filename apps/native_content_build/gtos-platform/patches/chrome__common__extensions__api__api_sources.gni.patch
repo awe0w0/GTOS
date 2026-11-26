@@ -1,0 +1,11 @@
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -103,7 +103,7 @@
+     schema_sources_ += [ "web_authentication_proxy.webidl" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+     schema_sources_ += [ "contextual_tasks_private.webidl" ]
+   }
+ 

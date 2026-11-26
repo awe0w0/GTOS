@@ -1,0 +1,30 @@
+--- a/chrome/browser/ui/webui/settings/site_settings_handler.cc
++++ b/chrome/browser/ui/webui/settings/site_settings_handler.cc
+@@ -2148,9 +2148,9 @@
+                     *b.GetDict().FindString(site_settings::kDisplayName);
+                 return name_a < name_b;
+               });
++  }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS)
+-  }
+ 
+   content::HostZoomMap* host_zoom_map =
+       content::HostZoomMap::GetDefaultForBrowserContext(profile_);
+@@ -2612,6 +2612,7 @@
+   result.Set("isSubApp", false);
+   result.Set("hasSubApps", false);
+ 
++#if !BUILDFLAG(IS_GTOS)
+   auto* web_app_provider = web_app::WebAppProvider::GetForWebApps(profile_);
+   if (!web_app_provider) {
+     ResolveJavascriptCallback(callback_id, result);
+@@ -2649,6 +2650,8 @@
+       }
+     }
+   }
++
++#endif  // !BUILDFLAG(IS_GTOS)
+ 
+   ResolveJavascriptCallback(callback_id, result);
+ }

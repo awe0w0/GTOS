@@ -1,0 +1,14 @@
+--- a/chrome/browser/download/download_status_updater.cc
++++ b/chrome/browser/download/download_status_updater.cc
+@@ -178,9 +178,9 @@
+   }
+ }
+ 
+-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ void DownloadStatusUpdater::UpdateAppIconDownloadProgress(
+     download::DownloadItem* download) {
+-  // TODO(avi): Implement for Android?
++  // These platforms do not display download status on the application icon.
+ }
+ #endif

@@ -1,0 +1,57 @@
+--- a/chrome/browser/policy/chrome_browser_cloud_management_controller_desktop.cc
++++ b/chrome/browser/policy/chrome_browser_cloud_management_controller_desktop.cc
+@@ -35,6 +35,8 @@
+ #include "chrome/browser/policy/policy_util.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/chrome_paths.h"
++#include "components/enterprise/browser/reporting/browser_launch/browser_launch_event_controller.h"
++#include "components/enterprise/browser/reporting/saas_usage/saas_usage_reporting_delegate_factory.h"
+ #include "components/gcm_driver/gcm_driver.h"
+ #include "components/gcm_driver/instance_id/instance_id_driver.h"
+ #include "components/invalidation/invalidation_listener.h"
+@@ -76,7 +78,6 @@
+ #include "chrome/browser/enterprise/connectors/device_trust/key_management/browser/key_rotation_launcher.h"
+ #include "chrome/browser/enterprise/reporting/browser_launch/browser_launch_event_controller_factory_desktop.h"
+ #include "chrome/browser/enterprise/reporting/saas_usage/saas_usage_reporting_delegate_factory_impl.h"
+-#include "components/enterprise/browser/reporting/saas_usage/saas_usage_reporting_delegate_factory.h"
+ #include "components/enterprise/client_certificates/core/browser_cloud_management_delegate.h"
+ #include "components/enterprise/client_certificates/core/certificate_provisioning_service.h"
+ #include "components/enterprise/client_certificates/core/dm_server_client.h"
+@@ -113,6 +114,7 @@
+ 
+ void ChromeBrowserCloudManagementControllerDesktop::
+     SetDMTokenStorageDelegate() {
++#if !BUILDFLAG(IS_GTOS)
+   std::unique_ptr<BrowserDMTokenStorage::Delegate> storage_delegate;
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -126,6 +128,7 @@
+ #endif
+ 
+   BrowserDMTokenStorage::SetDelegate(std::move(storage_delegate));
++#endif
+ }
+ 
+ int ChromeBrowserCloudManagementControllerDesktop::GetUserDataDirKey() {
+@@ -265,7 +268,7 @@
+ std::unique_ptr<enterprise_reporting::SaasUsageReportingDelegateFactory>
+ ChromeBrowserCloudManagementControllerDesktop::
+     GetSaasUsageReportingDelegateFactory() {
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+   return nullptr;
+ #else
+   return enterprise_reporting::SaasUsageReportingDelegateFactoryImpl::
+@@ -276,8 +279,12 @@
+ std::unique_ptr<enterprise_reporting::BrowserLaunchEventController>
+ ChromeBrowserCloudManagementControllerDesktop::
+     CreateBrowserLaunchEventController() {
++#if BUILDFLAG(IS_GTOS)
++  return nullptr;
++#else
+   return enterprise_reporting::BrowserLaunchEventControllerFactoryDesktop::
+       CreateForBrowser();
++#endif
+ }
+ 
+ void ChromeBrowserCloudManagementControllerDesktop::SetGaiaURLLoaderFactory(

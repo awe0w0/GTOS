@@ -1,0 +1,18 @@
+--- a/chrome/browser/ui/views/user_education/browser_user_education_service.cc
++++ b/chrome/browser/ui/views/user_education/browser_user_education_service.cc
+@@ -1138,6 +1138,7 @@
+                        "Triggered when the PDF Viewer opens.")));
+ #endif  // BUILDFLAG(ENABLE_PDF_INK2)
+ 
++#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+   // kIPHPdfSearchifyFeature:
+   registry.RegisterFeature(std::move(
+       FeaturePromoSpecification::CreateForToastPromo(
+@@ -1172,6 +1173,7 @@
+                 }
+                 return nullptr;
+               }))));
++#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+ 
+   // kIPHLensOverlayFeature:
+   registry.RegisterFeature(std::move(

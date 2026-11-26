@@ -1,0 +1,21 @@
+--- a/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/utf8/path.rs
++++ b/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/utf8/path.rs
+@@ -1468,6 +1468,7 @@
+ 
+ #[cfg(any(
+     unix,
++    target_os = "gtos",
+     all(target_vendor = "fortanix", target_env = "sgx"),
+     target_os = "solid_asp3",
+     target_os = "hermit",
+@@ -1485,7 +1486,10 @@
+     #[cfg(target_os = "wasi")]
+     use std::os::wasi as os;
+ 
++    #[cfg(not(target_os = "gtos"))]
+     use os::ffi::OsStrExt;
++    #[cfg(target_os = "gtos")]
++    use std::os::gtos::OsStrExt;
+ 
+     use super::*;
+     use crate::common::TryAsRef;

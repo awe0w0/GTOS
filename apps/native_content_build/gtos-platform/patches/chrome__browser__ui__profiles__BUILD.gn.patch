@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/profiles/BUILD.gn
++++ b/chrome/browser/ui/profiles/BUILD.gn
+@@ -30,7 +30,7 @@
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || is_linux || is_gtos) {
+     sources += [
+       "profile_customization_synced_theme_waiter.h",
+       "profile_customization_util.h",
+@@ -87,7 +87,7 @@
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || is_linux || is_gtos) {
+     sources += [
+       "profile_customization_synced_theme_waiter.cc",
+       "profile_customization_util.cc",

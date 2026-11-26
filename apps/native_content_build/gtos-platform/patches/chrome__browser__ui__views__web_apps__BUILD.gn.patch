@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/views/web_apps/BUILD.gn
++++ b/chrome/browser/ui/views/web_apps/BUILD.gn
+@@ -62,7 +62,7 @@
+     "//url",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || is_linux || is_gtos) {
+     public += [
+       "deprecated_apps_dialog_view.h",
+       "force_installed_deprecated_apps_dialog_view.h",

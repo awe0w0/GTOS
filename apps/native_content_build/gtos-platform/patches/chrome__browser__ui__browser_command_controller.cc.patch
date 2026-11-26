@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -1139,7 +1139,7 @@
+       base::RecordAction(base::UserMetricsAction("CreateShortcut"));
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+       chrome::CreateDesktopShortcutForActiveWebContents(browser_);
+-#else
++#elif BUILDFLAG(IS_CHROMEOS)
+       web_app::CreateWebAppFromCurrentWebContents(
+           browser_, web_app::WebAppInstallFlow::kCreateShortcut);
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+@@ -2200,6 +2200,8 @@
+   command_updater_->UpdateCommandEnabled(
+       IDC_CREATE_SHORTCUT,
+       shortcuts::CanCreateDesktopShortcut(current_web_contents));
++#elif BUILDFLAG(IS_GTOS)
++  command_updater_->UpdateCommandEnabled(IDC_CREATE_SHORTCUT, false);
+ #else
+   command_updater_->UpdateCommandEnabled(IDC_CREATE_SHORTCUT,
+                                          can_create_web_app);

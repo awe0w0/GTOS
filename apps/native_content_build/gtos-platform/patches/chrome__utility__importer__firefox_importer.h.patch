@@ -1,0 +1,11 @@
+--- a/chrome/utility/importer/firefox_importer.h
++++ b/chrome/utility/importer/firefox_importer.h
+@@ -76,7 +76,7 @@
+   void ImportBookmarks();
+   void ImportRemainingItems();
+ 
+-#if !BUILDFLAG(IS_MAC)
++#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_GTOS)
+   void ImportPasswords();
+ #endif
+   void ImportHistory();

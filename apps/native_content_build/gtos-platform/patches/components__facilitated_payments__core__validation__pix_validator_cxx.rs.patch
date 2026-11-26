@@ -1,0 +1,11 @@
+--- a/components/facilitated_payments/core/validation/pix_validator_cxx.rs
++++ b/components/facilitated_payments/core/validation/pix_validator_cxx.rs
+@@ -1,6 +1,8 @@
+ // Copyright 2025 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
++
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
+ 
+ chromium::import! {
+     "//components/facilitated_payments/core/validation:pix_validator_rs";

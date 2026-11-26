@@ -1,0 +1,34 @@
+--- a/chrome/browser/policy/configuration_policy_handler_list_factory.cc
++++ b/chrome/browser/policy/configuration_policy_handler_list_factory.cc
+@@ -613,9 +613,11 @@
+   { key::kAutoOpenAllowedForURLs,
+     prefs::kDownloadAllowedURLsForOpenByPolicy,
+     base::Value::Type::LIST },
++#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
+   { key::kScreenCaptureWithoutGestureAllowedForOrigins,
+     prefs::kScreenCaptureWithoutGestureAllowedForOrigins,
+     base::Value::Type::LIST },
++#endif
+   { key::kFileOrDirectoryPickerWithoutGestureAllowedForOrigins,
+     prefs::kFileOrDirectoryPickerWithoutGestureAllowedForOrigins,
+     base::Value::Type::LIST },
+@@ -1985,7 +1987,7 @@
+     base::Value::Type::BOOLEAN },
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+ 
+-#if  !BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_POSIX)
+   { key::kNtlmV2Enabled,
+     prefs::kNtlmV2Enabled,
+     base::Value::Type::BOOLEAN },
+@@ -3484,8 +3486,10 @@
+       std::make_unique<extensions::NativeMessagingHostListPolicyHandler>(
+           key::kNativeMessagingBlocklist,
+           extensions::pref_names::kNativeMessagingBlocklist, true));
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   handlers->AddHandler(
+       std::make_unique<AutoLaunchProtocolsPolicyHandler>(chrome_schema));
++#endif
+ 
+   handlers->AddHandler(std::make_unique<SimpleSchemaValidatingPolicyHandler>(
+       key::kProfilePickerOnStartupAvailability,

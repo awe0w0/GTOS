@@ -1,0 +1,89 @@
+--- a/chrome/browser/enterprise/BUILD.gn
++++ b/chrome/browser/enterprise/BUILD.gn
+@@ -35,7 +35,6 @@
+     "data_protection/data_protection_features.h",
+     "data_protection/data_protection_utils.h",
+     "data_protection/view_source_navigation_throttle.h",
+-    "encryption/cache_encryption_provider_impl.h",
+     "identifiers/profile_id_delegate_impl.h",
+     "identifiers/profile_id_service_factory.h",
+     "net/enterprise_network_auth_service_factory.h",
+@@ -84,7 +83,6 @@
+     "//components/enterprise/core",
+     "//components/enterprise/data_controls/core/browser",
+     "//components/enterprise/data_protection",
+-    "//components/enterprise/encryption/cache",
+     "//components/enterprise/isolated_mode",
+     "//components/enterprise/net",
+     "//components/enterprise/watermarking",
+@@ -115,6 +113,11 @@
+     "//ui/base/idle",
+     "//url",
+   ]
++
++  if (enterprise_cache_encryption) {
++    public += [ "encryption/cache_encryption_provider_impl.h" ]
++    public_deps += [ "//components/enterprise/encryption/cache" ]
++  }
+ 
+   if (safe_browsing_mode != 0) {
+     public_deps += [
+@@ -436,7 +439,6 @@
+     "data_protection/data_protection_url_lookup_service_factory.cc",
+     "data_protection/data_protection_utils.cc",
+     "data_protection/view_source_navigation_throttle.cc",
+-    "encryption/cache_encryption_provider_impl.cc",
+     "identifiers/profile_id_delegate_impl.cc",
+     "identifiers/profile_id_service_factory.cc",
+     "net/enterprise_network_auth_service_factory.cc",
+@@ -529,7 +531,6 @@
+     "//components/enterprise/device_trust/core/attestation",
+     "//components/enterprise/device_trust/core/attestation:types",
+     "//components/enterprise/device_trust/core/signals",
+-    "//components/enterprise/encryption/cache",
+     "//components/enterprise/net",
+     "//components/guest_view/browser",
+     "//components/image_fetcher/core",
+@@ -550,6 +551,11 @@
+     "//ui/base/unowned_user_data",
+     "//ui/message_center/public/cpp",
+   ]
++
++  if (enterprise_cache_encryption) {
++    sources += [ "encryption/cache_encryption_provider_impl.cc" ]
++    deps += [ "//components/enterprise/encryption/cache" ]
++  }
+ 
+   if (is_android) {
+     sources += [
+@@ -757,7 +763,7 @@
+         [ "//chrome/browser/enterprise/connectors/analysis:sdk_manager" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos || is_android) {
++  if (is_linux || is_win || is_mac || is_chromeos || is_android || is_gtos) {
+     sources += [
+       "reporting/realtime_event_upload_helper.cc",
+       "reporting/saas_usage/navigation_handle_data_delegate.cc",
+@@ -772,7 +778,7 @@
+     deps += [ "//components/enterprise/device_trust/core:device_trust_service" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac) {
++  if (is_linux || is_win || is_mac || is_gtos) {
+     sources += [
+       "connectors/device_trust/browser/signing_key_policy_observer.cc",
+       "connectors/device_trust/signals/decorators/browser/browser_signals_decorator.cc",
+@@ -813,8 +819,10 @@
+       "//chrome/browser/ui:browser_window_header",
+       "//chrome/browser/ui:singleton_tabs",
+       "//chrome/browser/ui/browser_window:create_browser_window",
+-      "//chrome/services/system_signals/public/cpp/browser",
+-    ]
++    ]
++    if (!is_gtos) {
++      deps += [ "//chrome/services/system_signals/public/cpp/browser" ]
++    }
+   }
+ 
+   if (is_linux || is_chromeos) {

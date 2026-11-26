@@ -1,0 +1,29 @@
+--- a/chrome/browser/extensions/api/messaging/launch_context.cc
++++ b/chrome/browser/extensions/api/messaging/launch_context.cc
+@@ -371,4 +371,26 @@
+                            base::kInvalidPlatformFile, nullptr, nullptr);
+ }
+ 
++#if BUILDFLAG(IS_GTOS)
++base::FilePath LaunchContext::FindManifest(const std::string&,
++                                           bool,
++                                           std::string& error_message) {
++  error_message = "GTOS does not provide a native messaging host registry";
++  return {};
++}
++
++std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
++    const base::CommandLine&,
++    bool) {
++  // The GTOS content launcher supports the registered browser image. It does
++  // not attach standard I/O streams to an arbitrary host executable.
++  return std::nullopt;
++}
++
++void LaunchContext::ConnectPipes(base::ScopedPlatformFile,
++                                 base::ScopedPlatformFile) {
++  OnFailure(NativeProcessLauncher::RESULT_FAILED_TO_START);
++}
++#endif
++
+ }  // namespace extensions

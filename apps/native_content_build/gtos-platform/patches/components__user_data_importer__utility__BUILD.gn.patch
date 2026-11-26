@@ -1,0 +1,13 @@
+--- a/components/user_data_importer/utility/BUILD.gn
++++ b/components/user_data_importer/utility/BUILD.gn
+@@ -73,6 +73,10 @@
+     "parsing_ffi/zip_archive.rs",
+   ]
+   cxx_bindings = [ "parsing_ffi/lib.rs" ]
++  if (is_gtos) {
++    configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++    rustflags = [ "-Zallow-features=restricted_std" ]
++  }
+   visibility = [
+     ":safari_data_importer",
+     "//components/user_data_importer/content",

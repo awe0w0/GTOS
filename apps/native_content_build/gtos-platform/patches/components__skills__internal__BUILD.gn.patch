@@ -1,0 +1,13 @@
+--- a/components/skills/internal/BUILD.gn
++++ b/components/skills/internal/BUILD.gn
+@@ -58,6 +58,10 @@
+   crate_root = "skill_parser.rs"
+   sources = [ "skill_parser.rs" ]
+   cxx_bindings = [ "skill_parser.rs" ]
++  if (is_gtos) {
++    configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++    rustflags = [ "-Zallow-features=restricted_std" ]
++  }
+ 
+   # Required for cxx::bridge to generate C-ABI FFI bindings under the hood.
+   # The parser itself contains zero manual unsafe blocks.

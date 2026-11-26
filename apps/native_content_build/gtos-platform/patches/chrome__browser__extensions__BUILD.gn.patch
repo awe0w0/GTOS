@@ -1,0 +1,11 @@
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -1165,7 +1165,7 @@
+       ]
+     }
+ 
+-    if (is_linux) {
++    if (is_linux || is_gtos) {
+       sources +=
+           [ "api/image_writer_private/removable_storage_provider_linux.cc" ]
+     }

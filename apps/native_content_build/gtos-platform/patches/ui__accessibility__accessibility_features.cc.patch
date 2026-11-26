@@ -1,0 +1,15 @@
+--- a/ui/accessibility/accessibility_features.cc
++++ b/ui/accessibility/accessibility_features.cc
+@@ -505,6 +505,11 @@
+   return base::FeatureList::IsEnabled(
+       ::features::kWasmTtsEngineAutoInstallDisabled);
+ }
+-#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#elif BUILDFLAG(IS_GTOS)
++bool IsWasmTtsEngineAutoInstallDisabled() {
++  // The GTOS renderer runs without WebAssembly support.
++  return true;
++}
++#endif
+ 
+ }  // namespace features

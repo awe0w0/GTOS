@@ -45,84 +45,451 @@ BROWSER_PORTABILITY_INPUTS = {
         'cdee5caf5f25ea1480f05d5f97b643d84721d8e622f4fa5adbe359e7b2994e40',
     'chrome/common/url_constants.h':
         'b973ac413c32cf8c1dd8f1e7474c3b4d04c4105f898003d79bbacd055dc11c58',
-    'chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc':
-        'e5d04b6ac06b1ddd1a9337ebe11dd5616bbfbba855ef763b01fd23af841ae2bb',
-    'components/enterprise/net/content/enterprise_proxy_tab_helper.cc':
-        '9827f7772575a4eac8ae962f36a280a90d0e9aaf242d3afa564e02161262b564',
-    'chrome/browser/downgrade/downgrade_utils.cc':
-        '930d9e875e2a29f985997683343f121e600220685663872caf589e5ca158ee4c',
-    'chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc':
-        '111870c75e4476800a2e82c2a4321908c6eb391bd1e7956f10e0101e0338c993',
+    'chrome/browser/ttc/resources/BUILD.gn': '3358ce417a63310f9d93bfce89bb617866f818b6ed92433f51dfb3a8342b0c74',
+    'chrome/browser/enterprise/BUILD.gn': '359affd09031ccf8bf3e3e46ca18f07c8e2450d2012e17030a0edcd7f02a7e3a',
+    'chrome/browser/enterprise/signals/system_signals_service_host_factory.cc': 'fa9e6de5461c2a869f2b175a185514772c479eea83d125eb660371cc41fc7e99',
+    'chrome/browser/enterprise/signals/signals_aggregator_factory.cc': 'c658f4c8d4c2231f35864210142897be1a7cd94d469e18085261155038a8e587',
+    'chrome/browser/enterprise/connectors/device_trust/navigation_throttle.cc': '539b52d1f8c4585dd9265c55b373e586734d973937de1f16cb3962dc9fd4565c',
+    'chrome/browser/ui/login/http_auth_coordinator.cc': '471e5368d8adb4386833e1c0d32669cef0a0cc0f66e458ee625a10e8e97cc298',
+    'chrome/browser/ui/login/BUILD.gn': '46f96348d4dad4c846fd7b6c553ea04b7a30bc08a48152a9c2feed3b9bff25e7',
+    'chrome/browser/ui/webui/whats_new/whats_new_fetcher.h': 'bc78f899b88544d675f4d7b425fc7d40a3e460cf78fb07f2436319b226d7edd5',
+    'chrome/browser/ui/webui/whats_new/whats_new_fetcher.cc': '1080f4ac3103b62e1747273265ec088c354f15e853a8168910bebc63717cbfeb',
+    'chrome/browser/ui/webui/settings/system_handler.cc': 'a28579e912d98b5e24943103ff879d9bc8da8b67444c3ffe68894665e8da456b',
+    'chrome/browser/fullscreen_linux.cc': 'db30084ae4deb98c2c3ccb792a681699bc44115c284412a46cf0ed460340290f',
+    'chrome/browser/policy/BUILD.gn': '3b895ffa01162c81de96efcac01edd013a87545f6017821f24e9d4838eadb1fa',
+    'chrome/browser/policy/policy_path_parser_linux.cc': '02ddb8f458b5f68b4b9fc9476a92879f297b5f24759474f32c7e72459578ac71',
+    'chrome/browser/ui/extensions/BUILD.gn': '6035ef08437a84a20553e47da21d0a9e058c6d2be568e6ab2cfb8c51871e9d19',
+    'chrome/browser/ui/views/apps/BUILD.gn': '5cd0c165803d31416bb36959087ad1a1afb6836b161e4bb5e5d5d9712ec1d502',
+    'chrome/browser/ui/views/web_apps/BUILD.gn': '161ac143309f98fdc98e45601a9b54dea94291c15ab382c218d2d2e549c4e038',
+    'chrome/browser/renderer_context_menu/BUILD.gn': 'a3b3a9ccfcac5ad98a9ebdd6292a4179e2167ae6caa526adad5d10ac2ab4b8ae',
+    'chrome/browser/renderer_context_menu/render_view_context_menu.cc': 'b8366bc9cbd1b442d9fea41f21614bfc08c5406c4ee9b73d1b394db9104c9e7e',
+    'components/supervised_user/core/browser/supervised_user_utils.cc': 'c2026be269efad976669b471c6ed23c81f77056edafb6a20f6e842612426660f',
+    'chrome/browser/ui/webui/print_preview/print_preview_handler.cc':
+        '7bb031b88a851a46a990059b53d0d08522231af1af1742ed9a4c29298db3a7c6',
+    'chrome/browser/resources/print_preview/ui/destination_dialog.html.ts':
+        'c51e0d9c17b2d9e74f94fc2e593b0be376e654b8080d20e6daedbbced80bf8a9',
+    'chrome/browser/download/download_status_updater.cc':
+        '14d689125c5e9ab5ae0b7adb0f20919e35284b5bce82ab7b48f86b75b57e45c4',
+    'chrome/browser/icon_loader.cc':
+        'bc7f4f37b04f7cff1d59a5b42d8f497a7295086aced44c30907f700d4f11444e',
+    'components/storage_monitor/BUILD.gn':
+        '51636bd6206795ffe5dea916ecc0b0acd8a3b0c0c9793a21da8986c9ff25e04a',
+    'components/storage_monitor/storage_monitor_dummy.cc':
+        '88e22a37ab5a57035c0520896d60feafae8ab0448bb4bd1d0e00a3effe729248',
+    'chrome/browser/extensions/BUILD.gn':
+        '916f5e07c960ddce9b5217537ad85172b29b0886c36bca2384bf833b43ec9370',
+    'chrome/browser/memory_details.cc':
+        '5b606c33ee77e25196aa1151d5881ad68dbe79745d3f0c60c8e49531c75f17e2',
+    'third_party/pdfium/core/fxge/BUILD.gn':
+        '97405d7bd4600ac483edbdd13e612042e3a1c203d9d563a0fc622097f9685d92',
+    'third_party/pdfium/core/fxge/linux/fx_linux_impl.cpp':
+        '11e1d394f091c468cb10d7fc5d1a351970be71c37d465e2661ca9c5a9126faeb',
+    'chrome/browser/notifications/notification_platform_bridge.cc':
+        'ab2c9bd2595b0df00725a82554618138be925cfc84cd079bcb1a3ae48332aa97',
+    'chrome/browser/notifications/notification_platform_bridge_delegator.cc':
+        '5bce5f1e66103a187a8a5c5e7b15d85d12d741e2a228e4bdf6a82cc7f44cf3b3',
+    'chrome/browser/platform_util.cc':
+        '4764365d51780b5040c2229507e57e3326f36f6c696158d99a84c8e92e639b68',
+    'chrome/browser/status_icons/status_tray.cc':
+        '3506dd39f6d0f85ade01f803f4b6657b7096f6d6ab116a3447f58b2f76dbb26e',
+    'chrome/common/features.gni':
+        '22661d931506b49611b6844c0d01c21b7a2750a7062cc9f345cd51c8d84a8d84',
+    'content/public/common/features.gni':
+        'a2519bb334d90af62a7b67e297cb1922e2d2720f9389886984c09e5a803bd70c',
+    'chrome/browser/first_run/first_run_dialog.h':
+        'b28ddce10264a448a68e0c751403364791ddc1d90cd97f8e9d0293165ab5d04c',
+    'chrome/browser/safe_browsing/BUILD.gn':
+        '700c5656287a7bcef51ece7afd4406fe4099ef29dbe0688643920464644c5bf7',
+    'chrome/browser/ui/passwords/BUILD.gn':
+        '7fc589d7acae402aaade9f953d9c1b0c33b8b2ffcd0c4ebda9a265cb3e67c77e',
+    'chrome/browser/ui/views/profiles/first_run_flow_controller.cc':
+        'fbbf96761688bb70d29c62ab9d16b8fd1e423d2328bd05557f49b6906866b085',
+    'chrome/browser/ui/webui/help/BUILD.gn':
+        '34515ae3307aa138e17ce433b2eb1383ccd7d69617f81a99cce621cc69af278e',
+    'chrome/browser/ui/webui/settings/BUILD.gn':
+        '47d51926d9ee781fbfc2c7f2efc8149e594e4a0fdd265be239e18bca075a0c0b',
+    'chrome/common/safe_browsing/BUILD.gn':
+        'ef5c7d120e340b97d1398b12b1b31d8d24a10bc2de243ca6dc7c60aba726b3b9',
+    'components/autofill/core/browser/BUILD.gn':
+        '9e3e823e1eca815c8d2deed1e10a963f1aeb2b3467f9cd6c6131b260ef0583ba',
+    'chrome/browser/download/BUILD.gn': '098ff34cb4ce0aef250f639de8f2f7c0c3d9bc6c3276620d219c3b858711c6cc',
+    'chrome/browser/web_applications/icons/icon_masker.cc': '6d79c4bc8305c242555bb5c566826073eb9ea0a405a64ea84d6a9283a089129d',
+    'extensions/browser/api/system_cpu/cpu_info_provider.cc':
+        '51365aec6ab913524c5b0293a9aebbb9f40b593dc67b194b20b11c14f6c6de39',
+    'chrome/browser/extensions/api/messaging/launch_context.cc':
+        'ae99ac445e9811f0428fb8bab3c5f4df18ace0ecb5801b991e90005fce2c5076',
+    'components/payments/content/browser_binding/BUILD.gn':
+        '6ef8a80d5c21d36cabc8f2aca2d7e721f76c70bd6d2c145c132d609419a0d52e',
+    'chrome/browser/media/router/discovery/discovery_network_monitor.cc':
+        '927d163ba9048c2bac50ff2d95d0521e6dbb624e2a1634dc236b74eece91ddb0',
+    'chrome/browser/browser_process_impl.cc':
+        'e2e9f2234b2009f0aace7834aa40907bf0440cf61b6a13e148b8c7c16006a52e',
+    'chrome/browser/first_run/BUILD.gn':
+        'ef5bd8b1e41f828cdb3ac333d1f57fb4d18a31cd91f299e4d54d915add72baad',
+    'chrome/browser/ui/profiles/BUILD.gn':
+        '2365ce56205379f3c0632604c487ad6642290e16d916f59b6b7e2d32f23991a4',
+    'chrome/browser/ui/startup/BUILD.gn':
+        'f085a14fa07266d4ede0fa45be222a7a9d0ebcf5b9e7e1347d7808e5ce5736ed',
+    'ui/views/controls/webview/BUILD.gn':
+        '1279d80011d980ff1e724c8f1b2fa3e731cefa19e0071aa830cf7078cb5e269d',
+    'chrome/browser/ui/views/BUILD.gn':
+        'af0bfa13a93114893b05b9d840c423c4808df47895ab818e21809e704d41db5f',
+    'chrome/browser/ui/views/chrome_views_delegate_linux.cc':
+        '85c62502312119d295c94c4581ba0b7cc00401a55b378a4268d9ea0e8a6a01f9',
+    'chrome/browser/ui/views/frame/BUILD.gn':
+        '2f9ca55038455b360a198af6dd7ddb933aa4264168959f46323b112010d7b595',
+    'chrome/browser/ui/BUILD.gn':
+        '41ed3018c94636449151d0aa4935e8deb670a7321056906212ceeb925e26238b',
     'components/regional_capabilities/regional_capabilities_service.h':
         '6a4a7426af8984df8222b900215ca851563b332583f5394acd98b91e437b66f8',
     'components/regional_capabilities/regional_capabilities_service.cc':
         'af6b14506bc0d6459d1df2a0c70e8998571418b2e00151f3fc69b23ed1db0d6e',
+    'chrome/browser/ui/webui/signin/history_sync_optin/BUILD.gn':
+        '747435a44de1fc9d6f2dd52d58b666c9c4c06bb8391ebc28aee9e1393a0f633c',
+    'chrome/browser/resources/signin/history_sync_optin/BUILD.gn':
+        '100b3351b216f7ffe85c49c30354ed6cadeb4e13b958bda83b3a18cd1942b8ea',
+    'chrome/browser/resources/BUILD.gn':
+        '8e268766194c7444de01d13d76dee9e0dc4c0b6bce9205b3a8399cecbad3d023',
+    'chrome/chrome_paks.gni':
+        '7f0e9229c5d83a80e640387259b6b8942a9b8befe97b07308ff71439df838c93',
+    'chrome/browser/ui/signin/signin_view_controller_delegate.h':
+        '7dd6be23ce3ee0495b228947b1aabebe750b1d43a5d675ec8acc3d2136a53677',
+    'chrome/browser/ui/views/profiles/signin_view_controller_delegate_views.h':
+        '2507f4c05bc6306db2231d99c15fe6bec221b59330bd4dce42cb5571dd1ffa54',
+    'chrome/browser/ui/views/profiles/signin_view_controller_delegate_views.cc':
+        '7efc92a90184e5b65b29b1b969fbfafeedc2419204ec76f218d0409879a140f7',
+    'chrome/browser/ui/webui/signin/BUILD.gn':
+        '22b9a77372f684cbadb5203e8e07f05fdb245939ac1db6392fa1bea390a84c48',
+    'chrome/browser/ui/webui/chrome_web_ui_configs.cc':
+        'adb13c29f5a9136bfd93c0d550fc8ef39464ad329df649bfa3b684d09c059510',
     'chrome/browser/regional_capabilities/regional_capabilities_service_factory.cc':
         '6af2758f2361c0586e884b72fa34fe2811e220a51291c9a731e915c92f0c89f5',
     'chrome/browser/regional_capabilities/regional_capabilities_service_factory.h':
         '7c83ea3f4a56e9d10cbe9853c0c915d75642558915721e9dcc8e6402f92fe2ec',
+    'chrome/app/chromium_strings.grd':
+        'a8fb46cd865b6b7fbf829da098e98c6833b74bdcf2522c78183c30dde2cef942',
+    'chrome/app/google_chrome_strings.grd':
+        '30b96608c3aa4b3e4279f2ada46e6470fdc9278896fc621ba3c18d02e74eaf85',
+    'chrome/browser/about_flags.cc':
+        '91b24ffb09c07af45803750dafaf18e3997ce8f08e09fb1e7112a46eb3520d6c',
+    'chrome/browser/policy/chrome_browser_cloud_management_controller_desktop.cc':
+        'caefe26c0a5530be4c84168d6ae528cbb7c523031afd99ec01dfc0f212920b75',
+    'chrome/browser/ui/browser_actions.cc':
+        '0b98fe5ab5424a2545550300e2acc035331415e6a75f71b510d2aac9f1dc0c7e',
+    'chrome/browser/ui/hats/survey_config.cc':
+        '3b90754675d82620d533dd17d3925b0abe405aa658122bb9dbcddb1cd8e7f84f',
+    'chrome/browser/ui/web_applications/web_app_ui_manager_impl.cc':
+        'bca4fe68b3e257115afb9cf0011f0868f3b31aa25f3459b093bb6d39c1d28fb3',
+    'components/enterprise/browser/controller/browser_dm_token_storage.cc':
+        'c62a21dab73a9374dffbc2600152133af8f4a34767da64ada0c9d39d9f979cf0',
+    'components/enterprise/browser/controller/chrome_browser_cloud_management_controller.cc':
+        '5723d08916c45e2f8b5762b4cbe96a68e08b7fbe59673594ed303530898d33a1',
+    'chrome/browser/chrome_browser_main.cc':
+        '6386e69814d99b3ca0f3f5d778635f5225c8a4d0810b892f552170add01f0dc3',
+    'chrome/browser/chrome_content_browser_client.cc':
+        '4f2f0ef517ccbddbe7662d05f87d097c4fdb4122a5439886e63e622c346d6061',
+    'chrome/browser/downgrade/downgrade_utils.cc':
+        '930d9e875e2a29f985997683343f121e600220685663872caf589e5ca158ee4c',
+    'chrome/browser/downgrade/user_data_downgrade.cc':
+        '4a35b593831bad96fb917d3243af1866764b9d6d67258b3aed24f223203ed2c9',
+    'chrome/browser/global_features.h':
+        'f2d0bff96e2fa7f6762de32dfe0f0b1c6888e5f7d9f09eedde589aac40cd48c6',
+    'chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc':
+        '111870c75e4476800a2e82c2a4321908c6eb391bd1e7956f10e0101e0338c993',
+    'chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc':
+        'eb77c74507caf0a15202be1271a8a0657fb1141f9196b71d96c6500205b2a181',
+    'chrome/browser/upgrade_detector/upgrade_detector_impl.cc':
+        '41e13dc78268bde2d644ed7029d41243bb477034766b7626bfbf7af8dd7d49bf',
+    'chrome/browser/upgrade_detector/version_history_client.cc':
+        '7d015fbfc3695504eaa544dcccf617931b3d23f8b327aa5fa1bc39127ae6aaa3',
+    'chrome/browser/ui/tabs/tab_features.cc':
+        '294a0eae1399a427dfca68916cf3eab75fccb4ce7ef2460db9ee60a97bd6c6aa',
+    'chrome/browser/ui/tabs/public/tab_features.h':
+        '742762c72fd6556390e9adaf9641e214cd455831ae63ddbea331c707807d97e9',
+    'chrome/browser/ui/tabs/BUILD.gn':
+        '2569f280913c9781b42dd7de12b4fe96fbafdc4be33dee6484fd02e5d284946a',
+    'third_party/hunspell/src/parsers/textparser.cxx':
+        'eef31dda858d9ae0ddd160c377e7b8942186452e15fe72d77e69fa3c4098ef86',
+    'chrome/browser/policy/configuration_policy_handler_list_factory.cc':
+        '061861561acf10bf40c196dbbc93fa327cccb2594227fc4a416cf2ac5a1bf34f',
+    'chrome/app/glic_strings.grdp':
+        '3e2a69ea45e85126bce46629ec4dbcd884d13917128361bbf38c377516a0f692',
+    'printing/buildflags/buildflags.gni':
+        '54929acb35ed9533382e2dc31774af90bb9f564e140224e82e6fd39a257e58d4',
+    'chrome/browser/ui/views/user_education/browser_user_education_service.cc':
+        '6d7a34389a42df9e8c7a18ece1b5265226564bc85ca6fb2dc7b0543de7b0d66a',
     'chrome/browser/download/download_commands.h':
         '8a2c3cbd3c0ea4b3156e9c64a5c7d82790715c751adf38e45c9c5db4c3c563e0',
     'chrome/browser/download/download_commands.cc':
         'f8ea046b2cbb7a658946bfd89b3c9add7edc1da4af109c8f19af5237fd97c67d',
-    'chrome/browser/metrics/chrome_metrics_service_client.cc':
-        'd6d695cebd26c69419dfb0858d38ea3ea2a70d4c9d8dfc1ecc0513fe82c53965',
+    'chrome/browser/ui/webui/settings/site_settings_handler.cc':
+        '84ccd690ad267fde92bcbe3dabe676ed840d02e0bb06a9b2117e8afdddefe80a',
     'chrome/browser/ui/startup/google_chrome_scheme_util.cc':
         'b265e317bd954dcfa9e21897d96a2423054554589ce38f3c426e8127f7529095',
+    'chrome/browser/signin/signin_util.h':
+        'e9553441001dd0adaf50c81e902fedb7407caf74f67e36cb195884cb943e57b1',
+    'chrome/browser/signin/signin_util.cc':
+        'ce5b1efeec03e1fd4a83abb831417a46fbcb08e9fade0a45e03b77f233cd485c',
+    'chrome/browser/ui/signin/signin_view_controller.h':
+        '0098ff8bdf6645311af50795bb7a89eb1724539557a09bfbc49cbeb22d8999b4',
+    'chrome/browser/ui/signin/signin_view_controller.cc':
+        '705fcefc0e1ac30e4666138a03cf146885644a3ae1bae8df8346d30270133659',
     'components/supervised_user/core/common/features.h':
         'cce436380df7ea26b2a63270ac53cfe7eb32bcf714e87fb0bab1453f1ff9f5d0',
     'components/supervised_user/core/common/features.cc':
         'ec69321d038cdbd2831c283edb7295e7b322e993cafecef4a3e8be6361a19a36',
-    'components/browser_actuator/internal/transport/proto_stream_client/BUILD.gn':
-        '94687f3e44112a397c020894b48d09b21f1a0b8685a74938ebab31230912c94d',
-    'components/browser_actuator/internal/transport/proto_stream_client/rust/stream_body_parser.rs':
-        '4965979a64b6f37431057fe4643edaeb8423514afd12aa450769dd02c004c652',
+    'chrome/utility/BUILD.gn':
+        'd87297c3d6f9e2fe32e029cb01e97db9e5644277fb5a3ab611ad3be6515497f2',
+    'chrome/utility/importer/firefox_importer.cc':
+        'e649f020d8a66e12d5feb043e760a57f35cb3c46d5240d2437b9eba5a4c3c43c',
+    'chrome/utility/importer/firefox_importer.h':
+        '1b05674b079aa86938c0b808fdccd7d7ac9c64602ad7e21596df22ed2c0069e2',
+    'chrome/browser/importer/importer_list.cc':
+        '3bbc0f8a3c747fc24a85a4582fe5646e1f419717c51b887f06c9551be71f1abe',
+    'chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc':
+        'e5d04b6ac06b1ddd1a9337ebe11dd5616bbfbba855ef763b01fd23af841ae2bb',
+    'components/enterprise/net/content/enterprise_proxy_tab_helper.cc':
+        '9827f7772575a4eac8ae962f36a280a90d0e9aaf242d3afa564e02161262b564',
+    'chrome/browser/ui/browser_command_controller.cc':
+        '05d5c4d3d6fba59dd86e53e29de072bd87f172bcadedb45badcd912c74f20a7a',
     'components/browser_actuator/internal/transport/proto_stream_client/rust/stream_body_bridge.rs':
         '7473fdafa5f147b4f14fa1d885b5a6ed8ef0a608659e70060fa8d490c8b1a5e1',
-    'chrome/browser/supervised_user/BUILD.gn':
-        'a8b2dc2adb90d62cb8b60120b8b8bb4a131b5c53b8caef04adeb33998ed57d32',
-    'chrome/browser/supervised_user/classify_url_navigation_throttle.cc':
-        'ab2ad91857a6d4e47998d1749079989344b3d40dbdc70783fc75712d4823e333',
-    'chrome/browser/supervised_user/supervised_user_browser_utils.cc':
-        'b234063cbfff621aff9bd6cbf5c108f6526dfed80ba9230d5083a02913b7c953',
-    'chrome/browser/supervised_user/supervised_user_browser_utils.h':
-        '143acdf2a2f198b7c9cc97908ac5e781d6793ba44d987a2650feae5310d8a963',
-    'chrome/browser/supervised_user/supervised_user_google_auth_navigation_throttle.cc':
-        'a108c5f660d1763f73a3f47dc468980a4a685e53de68257c49343f164e1b790f',
-    'chrome/browser/supervised_user/supervised_user_navigation_observer.cc':
-        '3ea02bfa72e794764c186a6d466936a607e7562b4d1f17cdde7be4b16776234c',
-    'chrome/browser/importer/firefox_profile_lock_posix.cc':
-        'ad54b231e927950954387c85a1bfea72231f2fe4915c8d096c5e95842c407621',
-    'chrome/browser/lifetime/switch_utils.cc':
-        '304ed27bf406ed9cf6d7648c027fdd5654eadf8cde2bdd611e0c5f55dde9bdc2',
-    'chrome/browser/ui/webui/print_preview/pdf_printer_handler.cc':
-        '50b19d2189401e5ec20c5bba65499ba52e6f4684b0d45799d09a8edd62ea8078',
-    'chrome/browser/media/webrtc/webrtc_text_log_handler.cc':
-        'fcad2c2caf377812d127dc729c11680cac40a4f36da6166290381281fd6177f1',
-    'chrome/browser/extensions/external_pref_loader.cc':
-        '69a2017075fd5104912c0a5ac00aa346ad0de609278791cffe2837fc53b36e51',
+    'chrome/common/extensions/extension_constants.h':
+        '1e48043ddc3a1435198f7d9d66d71465a0905fe02c2113323697181da567cb4d',
+    'ui/accessibility/accessibility_features.h':
+        '9af87658ce231def82c0818eb8a53936a561a14f6e40883b52aeb2740cd2e616',
+    'ui/accessibility/accessibility_features.cc':
+        '0a0d7ea32a48a36dbd9baef2811de52c62e613ad17d75e5b29fcbe787b11c2bd',
+    'chrome/browser/new_tab_page/new_tab_page_util.cc':
+        'dbc6a7b1d7d350bd5fc8bf7220ecb7a86558ddd0e1f0515bf25501779b9048d6',
+    'device/fido/public/features.h':
+        '1aaf280b14a3021cd81287a85a280a6c0fd90e60d11d5293d7d3e3dc2dc32c92',
+    'device/fido/public/features.cc':
+        '909b06778836e392a2d91c881b687fb4b565177d546debe9f97b95bcd31a9cdc',
+    'chrome/browser/webauthn/password_credential_ui_controller.cc':
+        'dcf54556517d42a8cc1c1229aecc334d33d3f8a1668fd78c8069292be805295f',
+    'chrome/browser/metrics/chrome_metrics_service_client.cc':
+        'd6d695cebd26c69419dfb0858d38ea3ea2a70d4c9d8dfc1ecc0513fe82c53965',
+    'chrome/browser/enterprise/net/enterprise_network_auth_service_factory.cc':
+        '52442d2c8a6dfce90ba5286ecbd10e31800672bd9f561b5832b0782631570f8c',
+    'chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.cc':
+        '832a38bc695fca5b6234f9ee78cca6469519e2ec9131769a1c241264457dbd8b',
+    'chrome/browser/enterprise/net/enterprise_proxy_service_factory.cc':
+        'd916b174af25ab57a1defa0ae07413248081f4fda07b32df3fa785373d8a1172',
+    'chrome/browser/enterprise/net/proxy_error_utils.cc':
+        '0c64f5f1c11b8138f7a2a6a82674c4b0edd6fe0f4af57505c4cdfa8ca4176d6c',
+    'components/enterprise/buildflags/buildflags.gni':
+        '7e68ca21ed93cd845737bb05fc701d3fb7f78a7745ab2d1dbc3924a6ec4517ee',
+    'chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc':
+        '5b397f16bd03755efb62e9c9470dba6655a6e3871aaed8faa62090e2be463c3b',
+    'chrome/app/certificate_manager.grdp':
+        '90c880e178518e73d97987338457b26824967e1cd0ad4549d992287a98d66828',
     'tools/metrics/histograms/generate_expired_histograms_array.py':
         '4b6bd5cc2af6bf8d197fcea12ee42ba87944d638c3eff6afcdc07b136b1d8abe',
-    'third_party/pdfium/core/fxcrt/BUILD.gn':
-        '92692675c1dde6dcee2f04b84bcc263453ef5dfc0a5c8af2c5257f84188dfd3f',
+    'third_party/rust/zip/v8/BUILD.gn':
+        '1082e4af066fc171705cdddf0d21adbb4bb1b1d9fd448c57e95fb16686029b0d',
+    'third_party/rust/chromium_crates_io/vendor/zip-v8/src/lib.rs':
+        '7c9533ec65d8b49b2fd2cb5df70d879c6fd9a909f1421dcb23bf685336c02fe7',
     'third_party/pdfium/core/fxcrt/cfx_fileaccess_posix.h':
         '203ea3194bf252a4e818de055f7b5a7ef1a3bddbfce33d2e8c5f8506b9a5e4e3',
-    'third_party/pdfium/core/fxcrt/fx_random.cpp':
-        '166728413f57a4703e4048429e44d8bbcdd688f860ffd2d3b8456f5e216e8c3d',
-    'third_party/pdfium/core/fxcrt/fx_system.h':
-        '3a3deb8c623b39f735bf9547a2a84e9942cf67479f29d9e6b29c6736c4162d0d',
-    'third_party/pdfium/core/fxcrt/span_io.h':
-        '7a11d69ec517c8b21fca182ecf888e7d42d6f761fd698b85ddc029f2c13c13bb',
-    'third_party/pdfium/core/fxcrt/widestring.cpp':
-        'ea764e156dfc1741869272678b00f8250d01486b74dabf2bd9b68d474fb36fb0',
+    'chrome/renderer/accessibility/read_anything/read_anything_node_utils.cc':
+        'bddbe481e06866d2ba59a3c2b9a8838c874520669c57ec28203542bf69fec429',
+    'third_party/federated_compute/third_party/protodatastore-cpp/src/protostore/file-storage.cc':
+        '3f198c774100d4bef634fa9a623fff92b4a4c3de85432ccd7ebc6af86b8e3eba',
+    'third_party/federated_compute/third_party/tensorflow-federated/src/tensorflow_federated/cc/core/impl/aggregation/base/platform.cc':
+        '9ffc5141728f3e19e0ecfa1233c6430a09c6ec8e6bd9abbd7be815437c018276',
+    'third_party/federated_compute/third_party/tensorflow-federated/BUILD.gn':
+        'f817109025d402e14fc6b8e4768accb460fd978416b361529675124a7e54963f',
+    'third_party/federated_compute/src/fcp/client/opstats/pds_backed_opstats_db.cc':
+        'e75964bfa05b32fea1166f9c71113f4b05dc67bedce49a7e213fc227058052ac',
+    'third_party/federated_compute/src/fcp/client/fl_runner.cc':
+        '6ec889ac31194229e470255b9c7c47fe78aa3518a684f618c5d6de63e8254c81',
+    'third_party/federated_compute/src/fcp/client/federated_select.cc':
+        'e642778032a18ed2b13d16b0d6927d9f0f87c1cabd5f9ddbc2d4b830bbf2afb6',
+    'chrome/services/reading_mode_metrics/BUILD.gn':
+        'afa8e79d970d29ddfed132d760580f447694f556a2ee3bf769066ddd14657bc1',
+    'chrome/services/reading_mode_metrics/reading_mode_metrics.rs':
+        '626b6236006e6df645efaa051bab942fca1e0f488e10981ebbbdb453b05d4162',
+    'chrome/browser/ui/pdf/chrome_pdf_document_helper_client.cc':
+        '7dbabad1d4180e6738ddf9ae5432f125c7352de9dfff7652cc4507e21a1d34b7',
+    'chrome/browser/ui/pdf/chrome_pdf_document_helper_client.h':
+        '9a42d1d049d2a471fc956be429064fd5aa29d5033198f18d10a62e59c05a0c2f',
+    'chrome/browser/diagnostics/diagnostics_model.cc':
+        'befad0df30c10f6940ec8970a3f7dde90a27363fba5cb40b32c119927c10fea2',
+    'components/metrics/debug/metrics_internals_utils.cc':
+        '347750659172149f4c2cbc10bd1ef1fc48d9fe5c5ccc74f8017c355ae26b6da5',
+    'components/devtools/devtools_pipe/devtools_pipe.cc':
+        '3efbe1ed737bff29d04c6effac2f8e98cd4a79653df609773ea5176c52de47a0',
+    'chrome/common/extensions/api/api_sources.gni':
+        '282e2ef5867e6e989ae200936b9e149947a3ba850a5420b0a0453cb9a7d25e62',
+    'chrome/browser/ui/webui/cr_components/most_visited/most_visited_pref_observer.cc':
+        '9c56f76ab863995366440e70c9d34fa2443d6faa23202a60801a611b6a397e83',
+    'components/feature_engagement/public/event_constants.h':
+        '4a7e20ee88757f55df2cc76ee71306935f62146c302079b5375dbf5c9f0edb6f',
+    'components/feature_engagement/public/event_constants.cc':
+        'db614ec57ddc99244827e7f9cfc89522d93c19318ca362e1834a1fc266cc74f9',
+    'chrome/browser/ui/webui/user_education_internals/user_education_internals_ui.cc':
+        'ad9b266020e3cbbbcfdec1c3ccb0a27e4f10e4b06bf4fc5bbcac70911ea69be2',
+    'chrome/common/webui_url_constants.h':
+        'a15428153e6b2599a7893be98182ea0fd1428e6ad59446fa7207b1bed315e8e7',
+    'chrome/browser/ui/web_applications/web_app_dialogs.h':
+        'f29e13c6ad3c4b26bf78b42a6715507c7247b45942962dec02a15894e18742e0',
+    'chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h':
+        'c92b0d3b781484e02197f22f330a224719aea50c812353f9bc1ddc43242523c2',
+    'chrome/browser/notifications/notification_display_service_impl.cc':
+        'e98a1758a8e3438be8835fdb83a04c10617b60d2d3b10117dd3bb321d295fd18',
+    'chrome/browser/performance_monitor/metric_evaluator_helper_posix.cc':
+        '7916d3b8e42baf8c19f5c1430564848331e182e4d281472dc8c905238994500a',
+    'chrome/browser/performance_monitor/system_monitor.cc':
+        '5a4a839caa0de7b5500d6348d074a4c2a16ee14a8b634b302e54443db6960c01',
+    'chrome/browser/performance_monitor/BUILD.gn':
+        'def933d15cacf46206e8fc3b6c6477b35d77c1855023b75d0f31524c200590df',
     'chrome/browser/process_singleton.h':
         '54a171c9b1a46604ff2a98ae414b2e8db5932d7856a0da5af734ae06f830b89e',
     'chrome/browser/BUILD.gn':
         '42332ce00bcfae2c6f57eea25149cb873334a2f65238e96c2572949950c714d4',
+    'third_party/sentencepiece/src/src/filesystem.cc':
+        'c72a5b72425bda2994c14f1d666860e187f1e1a300fcd556cfaa2ab36c03b486',
+    'third_party/sentencepiece/BUILD.gn':
+        '9c000a85e9109dab8a13e2a98aee57bdb071740637856c2dc4b7f5d256605cec',
+    'third_party/hunspell/src/hunspell/csutil.cxx':
+        'f87ade9d3c228396e78e30567c3ce93ed386a1f0830c6061ad56409736e34181',
+    'third_party/hunspell/src/hunspell/csutil.hxx':
+        'a464907e232e3b00e393b6be3a27e9d5b58e885c7a5e1784e9857f28efc4001f',
+    'third_party/hunspell/src/hunspell/filemgr.hxx':
+        '01c89d94105d078dbb46b31758df3febbd7c4eb2c20329afe4d021997f6d44f4',
+    'third_party/hunspell/BUILD.gn':
+        '94a587572c0a5b41bd4b80ac75b97074d1d77dc1edf83efc2062a3184bddf86f',
+    'components/pdf/renderer/pdf_view_web_plugin_client.h':
+        'd170019033521bf336318d365331a5050776eca95712208ae21707e7c00d3973',
+    'third_party/pdfium/core/fxcrt/fx_system.h':
+        '3a3deb8c623b39f735bf9547a2a84e9942cf67479f29d9e6b29c6736c4162d0d',
+    'third_party/pdfium/core/fxcrt/widestring.cpp':
+        'ea764e156dfc1741869272678b00f8250d01486b74dabf2bd9b68d474fb36fb0',
+    'third_party/pdfium/core/fxcrt/span_io.h':
+        '7a11d69ec517c8b21fca182ecf888e7d42d6f761fd698b85ddc029f2c13c13bb',
+    'chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc':
+        'f611f6795abd3e112196e523abdb9db345c5b161752c39edcc6922b61549b034',
+    'chrome/browser/media/webrtc/webrtc_text_log_handler.cc':
+        'fcad2c2caf377812d127dc729c11680cac40a4f36da6166290381281fd6177f1',
+    'chrome/browser/extensions/external_pref_loader.cc':
+        '69a2017075fd5104912c0a5ac00aa346ad0de609278791cffe2837fc53b36e51',
+    'chrome/browser/importer/firefox_profile_lock_posix.cc':
+        'ad54b231e927950954387c85a1bfea72231f2fe4915c8d096c5e95842c407621',
+    'chrome/browser/lifetime/switch_utils.cc':
+        '304ed27bf406ed9cf6d7648c027fdd5654eadf8cde2bdd611e0c5f55dde9bdc2',
+    'components/signin/public/base/signin_switches.h':
+        '217c22b833131251d0105474d0c0cfe25395742eb31e92c6dedbe809376fb17f',
+    'components/signin/public/base/signin_switches.cc':
+        'aad8bb3eb88e65ff2fe972b6b8f7439ba3fb4f95768cf333bdb4f84ede563569',
+    'chrome/browser/ui/webui/print_preview/pdf_printer_handler.cc':
+        '50b19d2189401e5ec20c5bba65499ba52e6f4684b0d45799d09a8edd62ea8078',
+    'chrome/browser/supervised_user/BUILD.gn':
+        'a8b2dc2adb90d62cb8b60120b8b8bb4a131b5c53b8caef04adeb33998ed57d32',
+    'chrome/browser/supervised_user/supervised_user_google_auth_navigation_throttle.cc':
+        'a108c5f660d1763f73a3f47dc468980a4a685e53de68257c49343f164e1b790f',
+    'chrome/browser/supervised_user/supervised_user_navigation_observer.cc':
+        '3ea02bfa72e794764c186a6d466936a607e7562b4d1f17cdde7be4b16776234c',
+    'chrome/browser/supervised_user/supervised_user_browser_utils.cc':
+        'b234063cbfff621aff9bd6cbf5c108f6526dfed80ba9230d5083a02913b7c953',
+    'chrome/browser/supervised_user/supervised_user_browser_utils.h':
+        '143acdf2a2f198b7c9cc97908ac5e781d6793ba44d987a2650feae5310d8a963',
+    'chrome/browser/supervised_user/classify_url_navigation_throttle.cc':
+        'ab2ad91857a6d4e47998d1749079989344b3d40dbdc70783fc75712d4823e333',
+    'chrome/browser/net/proxy_service_factory.cc':
+        '271056159f2e2a744c4363e0f1a68e0632c0a2e6133151ca7534d1bb06118ccb',
+    'chrome/browser/web_applications/web_app.cc':
+        '16d6cfb8460aa6e55938f2f8931196c4af33489f461da35f5e39f0dff490f62d',
+    'components/browser_actuator/internal/transport/proto_stream_client/BUILD.gn':
+        '94687f3e44112a397c020894b48d09b21f1a0b8685a74938ebab31230912c94d',
+    'components/browser_actuator/internal/transport/proto_stream_client/rust/stream_body_parser.rs':
+        '4965979a64b6f37431057fe4643edaeb8423514afd12aa450769dd02c004c652',
+    'components/pdf_strings.grdp':
+        'fe39f3f8794cc024cb5846316806871a3942e3665120a8b0a8ca31d23e7141fa',
+    'third_party/pdfium/core/fpdfapi/parser/fpdf_parser_decode.cpp':
+        'f4cc7d5f244f21a26106d41f1a803d644267140e17045fef74968c6e2b669def',
+    'third_party/pdfium/core/fxcrt/BUILD.gn':
+        '92692675c1dde6dcee2f04b84bcc263453ef5dfc0a5c8af2c5257f84188dfd3f',
+    'third_party/pdfium/core/fxcrt/fx_random.cpp':
+        '166728413f57a4703e4048429e44d8bbcdd688f860ffd2d3b8456f5e216e8c3d',
+    'third_party/pdfium/third_party/BUILD.gn':
+        '21c4ae1ff05f4491cba43effddf97c794d537092078d8f285650db75db13bd19',
+    'chrome/browser/shortcuts/icon_badging.cc':
+        'e0a755d68ebd80e21517ef712f9f7b179126eb0dada54db98769fb2e01c56295',
+    'chrome/browser/web_applications/BUILD.gn':
+        'a3b0795feab5aae7d1e74d6639146015333bbe1d2e61937240f941c5700770c0',
+    'chrome/browser/web_applications/os_integration/os_integration_manager.cc':
+        'b492912393ce68c7c6e634f6d3613328ff3a8843108e8a700b44c24ced789e0b',
+    'chrome/browser/web_applications/os_integration/web_app_file_handler_registration.cc':
+        '360bfe61d073709e16fe47b81e493a4444d5ebba1b7d946bb4ffaf0fff1bbe6e',
+    'chrome/browser/web_applications/os_integration/web_app_shortcut.cc':
+        '811ef35274ed79332a70f08df77448a76caa2b13679690b766d9185d60aad51e',
+    'chrome/browser/web_applications/web_app_install_info.h':
+        'eb8286abf7f64a58442372475615ca63d71263a8e98afedefe1889aa12994cc6',
+    'components/skills/internal/BUILD.gn':
+        'e5d4d58c7ccd107f95f293c8db519e32bb510509356a6c2f9dd3c05fdb9fd539',
+    'components/skills/internal/skill_parser.rs':
+        '239ac96320dbf63cb74e0d4ff6d26c5c0e095e7f4604c4a3fd763965d8aa26f8',
+    'third_party/rust/anyhow/v1/BUILD.gn':
+        '0608a32f20b7df186a8949a36bb7b5692bfbe2233865bd5df7905ced28b32078',
+    'third_party/rust/chromium_crates_io/vendor/anyhow-v1/src/lib.rs':
+        'ea7f436f6bf4b356ff30ec922b50b40ead0ade28b123341a8de7f310311fd44c',
+    'third_party/rust/chromium_crates_io/vendor/qr_code-v2/src/lib.rs':
+        '13d5ff8ddba2b99a2ec72bb31d05a4c027a56c1f44632349e15f977bc7a45529',
+    'third_party/rust/qr_code/v2/BUILD.gn':
+        'a83c9afd3eabd512a8fa2a6922592b404775fb330c45bd0621ab763cfecfef7d',
+    'ui/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc':
+        'fc8ebc734301b8732299c8bceba9e81785691f6d68820cc410a3e5a5ed463279',
+    'ui/base/ui_features.gni':
+        'c6a1f25a09e16fd76b7caf5f50978dacdc4309fd4f6ab0bcd9fb072f9f22b295',
+    'chrome/browser/intranet_redirect_detector.h':
+        '16033c3206a1684434e4e534b85305e92c7b9c8358b0b6a775dbe0be620df586',
+    'components/password_manager/core/browser/password_manager_client.h':
+        '7399cf53b0f54a68fdc566431dd43fffaccbcae9dbbe038ea014e8e3ba7c52d3',
+    'components/password_manager/core/browser/stub_password_manager_client.cc':
+        'eb2c0085cce63bf19743ef9c6a1c258ebb082722f23efe0d91d7a62d9d0fc80e',
+    'components/password_manager/core/browser/stub_password_manager_client.h':
+        '8f761fbd3a04d8fec9122ed9df2dbbe6bbbeb33bdca30c1b54f06368b8ff573f',
+    'components/user_data_importer/utility/BUILD.gn':
+        '8f6f231c10a7e5ea0dc1d59377f698a46810b065377d13f0f66dc359dfd8cfec',
+    'components/user_data_importer/utility/parsing_ffi/lib.rs':
+        '216cb97d5b8d7afbd0567a099cccd7cf2068ab303e4597ddc222af7154b5d07c',
+    'third_party/rust/chromium_crates_io/vendor/indexmap-v2/src/lib.rs':
+        'c8e2f1c0e488ab63d832392a83e34fa82293854bfb5ff3def8eeca9545ab2bdd',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/non_utf8/path.rs':
+        '4635e57d9fe2001d519cfbb198c61d6c8357f494f000ae12a00f777a7c4bfd58',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/non_utf8/pathbuf.rs':
+        '0be9c638bbf437aac5bf4a3bee710a727680648df3a9e21b2f0505e0a820897f',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/utf8/path.rs':
+        'd874afe6bbbac3f1d6ffa4e29a0f0ea82492201572ec4672bdc99a56d135f220',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/common/utf8/pathbuf.rs':
+        '96d328b13605f0f51410184edb100d24e92c7300868b4183f834d176508aff6c',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/lib.rs':
+        '03a85639c4dd7ffa8f4b83aacc88bd5b83ffe8b947ad5cf2791a5a4b1db00472',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/native.rs':
+        '2a258f179527c5b09091e61bb903c823b5eb8a8415c262b99fcd93aedb31f8d6',
+    'third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/typed/non_utf8/pathbuf.rs':
+        '1dd5484737dcf43f1672882ddb25cb8f00c6799c9e219646d9a307853d3dd94e',
+    'third_party/rust/cxx/chromium_integration/run_cxxbridge.py':
+        '6107da948ff2f435c8d5ca0415e0eff818f78b723aac62195cb88193b8550f69',
+    'third_party/rust/indexmap/v2/BUILD.gn':
+        '7ab716547495d4c1eccf4018640717f04d5cc5f298a6bb49273db32994e968ab',
+    'third_party/rust/typed_path/v0_12/BUILD.gn':
+        'ec96823c032030b63ae84902b721c9acf4101f7457eb554181a400ea9ae20090',
     'chrome/common/crash_keys.cc':
         '8b0bbeaeaef1f6de3cd1ec954068055764e1f8f275d22f6ab8f3c37d6447950c',
+    'components/facilitated_payments/core/validation/BUILD.gn':
+        'f7ddc660b5ddf28d56fc201b626bcda62abfb39747b51b4f726856f00b2a2749',
+    'components/facilitated_payments/core/validation/pix_validator.rs':
+        '739f3c9a83f8da37a852c3fb405814910fc04230896d3ca4bd243f02cf166658',
+    'components/facilitated_payments/core/validation/pix_validator_cxx.rs':
+        '6effeac3b29958bbd46b16d0da870043314ae8bc29fff1cd367c0ef2eb4ea0fe',
     'components/omnibox/browser/on_device_head_model.cc':
         'f5cd890dc47f047f386664b3330df4bbf288a2fdc76945d4cd791e05520e44cc',
+    'components/private_verification_tokens/common/athm_ffi/BUILD.gn':
+        '8a132867c87ba7ed0ae8a33c8d03cd848169597fdbb303ca134b84b4c7a59539',
+    'components/private_verification_tokens/common/athm_ffi/athm_ffi.rs':
+        'af5e5aa87ad5c1db1c92da6cab7a88df668924100cbae6f214d2bb8109141a29',
     'chrome/browser/net/profile_network_context_service.cc':
         '4ea0e2949e8b9578f6f07bd625814092b61b41d7e356156289392443e1dca12c',
     'chrome/browser/resources/certificate_manager/certificate_manager.html.ts':
@@ -968,9 +1335,10 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'chrome/browser/first_run/first_run_internal_gtos.cc': 'chrome/first_run_internal_gtos.cc',
+    'chrome/browser/ui/views/frame/browser_desktop_window_tree_host_gtos.cc': 'chrome/browser_desktop_window_tree_host_gtos.cc',
     'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',
-    'build/config/gtos/runtime/wide_string_gtos.cc': 'runtime/wide_string_gtos.cc',
-    'third_party/pdfium/core/fxcrt/pdf_wide_stdio_gtos.cc': 'runtime/pdf_wide_stdio_gtos.cc',
+    'chrome/browser/web_applications/os_integration/web_app_os_integration_gtos.cc': 'chrome/web_app_os_integration_gtos.cc',
     'chrome/browser/shell_integration_gtos.cc': 'browser/shell_integration_gtos.cc',
     'chrome/common/chrome_paths_gtos.cc': 'browser/chrome_paths_gtos.cc',
     'content/shell/browser/shell_platform_delegate_gtos.cc': 'browser/shell_platform_delegate_gtos.cc',
@@ -983,6 +1351,8 @@ ADDITIONS = {
     'content/renderer/renderer_main_platform_delegate_gtos.cc': 'content/renderer_main_platform_delegate_gtos.cc',
     'build/config/gtos/include/gtos/diagnostic.h': 'sdk/diagnostic.h',
     'build/config/gtos/runtime/perror_gtos.cc': 'runtime/perror_gtos.cc',
+    'build/config/gtos/runtime/wide_string_gtos.cc': 'runtime/wide_string_gtos.cc',
+    'third_party/pdfium/core/fxcrt/pdf_wide_stdio_gtos.cc': 'runtime/pdf_wide_stdio_gtos.cc',
     'net/base/platform_mime_util_gtos.cc': 'net/platform_mime_util_gtos.cc',
     'net/dns/address_sorter_gtos.cc': 'net/address_sorter_gtos.cc',
     'net/dns/dns_config_service_gtos.cc': 'net/dns_config_service_gtos.cc',
@@ -1202,7 +1572,6 @@ ADDITIONS = {
 
 # Patch private copies of the qualified platform sources.
 PATCHED_ADDITIONS = {
-    'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',
     'third_party/libc++abi/src/src/gtos/cxa_guard_impl.h',
     'build/config/gtos/runtime/platform_file.cpp',
     'third_party/boringssl/src/crypto/thread_gtos.cc',

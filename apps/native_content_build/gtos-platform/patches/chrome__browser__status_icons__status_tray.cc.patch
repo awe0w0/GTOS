@@ -1,0 +1,18 @@
+--- a/chrome/browser/status_icons/status_tray.cc
++++ b/chrome/browser/status_icons/status_tray.cc
+@@ -8,7 +8,15 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/status_icons/status_icon.h"
++
++#if BUILDFLAG(IS_GTOS)
++// GTOS has no desktop status-icon host. Browser windows remain active.
++std::unique_ptr<StatusTray> StatusTray::Create() {
++  return nullptr;
++}
++#endif
+ 
+ StatusTray::~StatusTray() = default;
+ 

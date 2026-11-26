@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/views/apps/BUILD.gn
++++ b/chrome/browser/ui/views/apps/BUILD.gn
+@@ -120,12 +120,12 @@
+     ]
+   }
+ 
+-  if (is_linux) {
++  if (is_linux || is_gtos) {
+     sources += [ "chrome_app_window_client_views_aura.cc" ]
+-    deps += [
+-      "//chrome/browser:shell_integration_linux",
+-      "//chrome/browser/ui/apps",
+-    ]
++    deps += [ "//chrome/browser/ui/apps" ]
++    if (is_linux) {
++      deps += [ "//chrome/browser:shell_integration_linux" ]
++    }
+   }
+ 
+   if (is_win) {

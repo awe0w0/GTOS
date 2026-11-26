@@ -1,0 +1,26 @@
+--- a/chrome/browser/enterprise/net/enterprise_network_auth_service_factory.cc
++++ b/chrome/browser/enterprise/net/enterprise_network_auth_service_factory.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/profiles/profile_selections.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
+ #include "components/enterprise/net/core/enterprise_network_auth_service.h"
++#include "components/enterprise/buildflags/buildflags.h"
+ #include "components/enterprise/net/core/features.h"
+ 
+ // static
+@@ -55,6 +56,7 @@
+ std::unique_ptr<KeyedService>
+ EnterpriseNetworkAuthServiceFactory::BuildServiceInstanceForBrowserContext(
+     content::BrowserContext* context) const {
++#if BUILDFLAG(ENTERPRISE_PROXY)
+   if (!enterprise_net::IsDynamicRouteFetchingEnabled()) {
+     return nullptr;
+   }
+@@ -72,4 +74,7 @@
+       IdentityManagerFactory::GetForProfile(original_profile),
+       profile->GetPrefs(),
+       enterprise::ProfileIdServiceFactory::GetForProfile(profile));
++#else
++  return nullptr;
++#endif
+ }

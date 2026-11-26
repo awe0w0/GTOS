@@ -1,0 +1,29 @@
+--- a/chrome/browser/diagnostics/diagnostics_model.cc
++++ b/chrome/browser/diagnostics/diagnostics_model.cc
+@@ -27,7 +27,7 @@
+ const int DiagnosticsModel::kDiagnosticsTestCount = 17;
+ #elif BUILDFLAG(IS_MAC)
+ const int DiagnosticsModel::kDiagnosticsTestCount = 14;
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ #if BUILDFLAG(IS_CHROMEOS)
+ const int DiagnosticsModel::kDiagnosticsTestCount = 18;
+ #else
+@@ -178,7 +178,7 @@
+   DiagnosticsModelMac& operator=(const DiagnosticsModelMac&) = delete;
+ };
+ 
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+ class DiagnosticsModelPosix : public DiagnosticsModelImpl {
+  public:
+   DiagnosticsModelPosix() {
+@@ -221,7 +221,7 @@
+   return new DiagnosticsModelWin();
+ #elif BUILDFLAG(IS_MAC)
+   return new DiagnosticsModelMac();
+-#elif BUILDFLAG(IS_POSIX)
++#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)
+   return new DiagnosticsModelPosix();
+ #endif
+ }

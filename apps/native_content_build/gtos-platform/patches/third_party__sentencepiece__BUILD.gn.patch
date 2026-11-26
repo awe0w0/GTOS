@@ -1,0 +1,16 @@
+--- a/third_party/sentencepiece/BUILD.gn
++++ b/third_party/sentencepiece/BUILD.gn
+@@ -77,6 +77,13 @@
+     "//third_party/protobuf:protobuf_lite",
+   ]
+ 
++  if (is_gtos) {
++    deps += [
++      "//build/config/gtos/runtime:native_file_input",
++      "//build/config/gtos/runtime:native_file_output",
++    ]
++  }
++
+   configs -= [ "//build/config/compiler:chromium_code" ]
+   configs += [ "//build/config/compiler:no_chromium_code" ]
+ 

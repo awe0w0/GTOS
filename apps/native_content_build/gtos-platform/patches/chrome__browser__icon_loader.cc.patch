@@ -1,0 +1,32 @@
+--- a/chrome/browser/icon_loader.cc
++++ b/chrome/browser/icon_loader.cc
+@@ -42,19 +42,27 @@
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
+ void IconLoader::Start() {
++#if BUILDFLAG(IS_GTOS)
++  // GTOS has no file icon service. Let the caller use its default icon.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(std::move(callback_), gfx::Image(),
++                                file_path_.FinalExtension()));
++  delete this;
++#else
+   target_task_runner_ = base::SingleThreadTaskRunner::GetCurrentDefault();
+ 
+   base::ThreadPool::PostTask(
+       FROM_HERE, traits(),
+       base::BindOnce(&IconLoader::ReadGroup, base::Unretained(this)));
++#endif
+ }
+ 
+-#if !BUILDFLAG(IS_WIN)
++#if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_GTOS)
+ void IconLoader::ReadGroup() {
+   group_ = GroupForFilepath(file_path_);
+ 
+   GetReadIconTaskRunner()->PostTask(
+       FROM_HERE, base::BindOnce(&IconLoader::ReadIcon, base::Unretained(this)));
+ }
+-#endif  // !BUILDFLAG(IS_WIN)
++#endif  // !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_GTOS)
+ #endif  // !BUILDFLAG(IS_CHROMEOS)

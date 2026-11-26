@@ -1,0 +1,15 @@
+--- a/chrome/browser/enterprise/connectors/device_trust/navigation_throttle.cc
++++ b/chrome/browser/enterprise/connectors/device_trust/navigation_throttle.cc
+@@ -135,10 +135,10 @@
+     : content::NavigationThrottle(registry),
+       device_trust_service_(device_trust_service),
+       user_permission_service_(user_permission_service) {
+-#if !BUILDFLAG(IS_ANDROID)
++#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_GTOS)
+   consent_requester_ = ConsentRequester::CreateConsentRequester(
+       GetProfile(registry.GetNavigationHandle()));
+-#endif  // !BUILDFLAG(IS_ANDROID)
++#endif
+ }
+ 
+ DeviceTrustNavigationThrottle::~DeviceTrustNavigationThrottle() = default;

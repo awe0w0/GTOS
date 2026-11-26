@@ -1,0 +1,23 @@
+--- a/chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc
++++ b/chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc
+@@ -77,15 +77,16 @@
+       media_stream_capture_indicator_(new MediaStreamCaptureIndicator()) {
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
+ 
++#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
+ #if BUILDFLAG(IS_ANDROID)
+   if (base::FeatureList::IsEnabled(kAndroidMediaPicker)) {
+     media_access_handlers_.push_back(
+         std::make_unique<DisplayMediaAccessHandler>());
+   }
+-#elif !BUILDFLAG(IS_ANDROID)
+-  media_access_handlers_.push_back(
+-      std::make_unique<DisplayMediaAccessHandler>());
+-#endif
++#else
++  media_access_handlers_.push_back(std::make_unique<DisplayMediaAccessHandler>());
++#endif  // BUILDFLAG(IS_ANDROID)
++#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+ #if BUILDFLAG(IS_CHROMEOS)

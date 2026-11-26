@@ -1,0 +1,11 @@
+--- a/chrome/browser/safe_browsing/BUILD.gn
++++ b/chrome/browser/safe_browsing/BUILD.gn
+@@ -159,7 +159,7 @@
+     allow_circular_includes_from += [ "//chrome/browser/ash/file_manager" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+     public += [ "security_settings_bundle_toast_helper.h" ]
+     sources += [ "security_settings_bundle_toast_helper.cc" ]
+     deps += [

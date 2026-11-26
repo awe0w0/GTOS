@@ -1,0 +1,8 @@
+--- a/third_party/rust/chromium_crates_io/vendor/indexmap-v2/src/lib.rs
++++ b/third_party/rust/chromium_crates_io/vendor/indexmap-v2/src/lib.rs
+@@ -1,4 +1,5 @@
+ #![no_std]
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
+ 
+ //! [`IndexMap`] is a hash table where the iteration order of the key-value
+ //! pairs is independent of the hash values of the keys.

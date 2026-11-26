@@ -1,0 +1,19 @@
+--- a/chrome/browser/resources/print_preview/ui/destination_dialog.html.ts
++++ b/chrome/browser/resources/print_preview/ui/destination_dialog.html.ts
+@@ -23,10 +23,12 @@
+     </print-preview-destination-list>
+   </div>
+   <div slot="button-container">
+-    <cr-button @click="${this.onManageButtonClick_}">
+-      $i18n{manage}
+-      <cr-icon icon="cr:open-in-new" id="manageIcon"></cr-icon>
+-    </cr-button>
++    <if expr="os != 'gtos'">
++      <cr-button @click="${this.onManageButtonClick_}">
++        $i18n{manage}
++        <cr-icon icon="cr:open-in-new" id="manageIcon"></cr-icon>
++      </cr-button>
++    </if>
+     <cr-button class="cancel-button" @click="${this.onCancelButtonClick_}">
+       $i18n{cancel}
+     </cr-button>

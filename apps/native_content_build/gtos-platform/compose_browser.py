@@ -205,16 +205,25 @@ if platform:
     inputs = {name: digest for name, digest in port.INPUTS.items()
               if name.startswith('chrome/') or name == 'cc/trees/layer_tree_host_impl.cc'}
     desktop_replacements = (
+        'base/BUILD.gn',
+        'base/process/kill.cc',
+        'components/feature_engagement/public/feature_constants.cc',
+        'components/feature_engagement/public/feature_constants.h',
         'components/policy/tools/generate_policy_source.py',
         'components/policy/tools/generate_policy_source_test.py',
         'components/policy/tools/generate_policy_source_test_data.py',
+        'content/app/initialize_mojo_core.cc',
+        'components/sync_device_info/local_device_info_util.cc',
+        'content/browser/BUILD.gn',
         'content/renderer/renderer_main.cc',
         'content/browser/loader/file_url_loader_factory.cc',
-        'content/app/initialize_mojo_core.cc',
+        'third_party/federated_compute/BUILD.gn',
     )
     if browser_core:
-        # Refresh these patches even when the inherited Content view is older.
-        inputs.update((name, port.INPUTS[name]) for name in desktop_replacements)
+        # These files already have platform edits in the inherited Content
+        # view. Start from the pinned upstream bytes for the combined patch.
+        inputs.update((name, port.INPUTS[name]) for name in desktop_replacements
+                      if name in port.INPUTS)
         inputs.update(port.BROWSER_CRASHPAD_INPUTS)
         inputs.update(port.BROWSER_PORTABILITY_INPUTS)
         if browser_sdk:
@@ -290,7 +299,10 @@ if platform:
         print('BROWSER_SDK_INPUT', rel, port.ADDITION_SHA256[rel], flush=True)
         for rel in (
                 'build/config/gtos/runtime/wide_string_gtos.cc',
+                'chrome/browser/first_run/first_run_internal_gtos.cc',
                 'chrome/browser/process_singleton_gtos.cc',
+                'chrome/browser/ui/views/frame/browser_desktop_window_tree_host_gtos.cc',
+                'chrome/browser/web_applications/os_integration/web_app_os_integration_gtos.cc',
                 'third_party/pdfium/core/fxcrt/pdf_wide_stdio_gtos.cc'):
             destination = port.private_target(view.resolve(), rel)
             source = port.addition_source(view, rel, port.ADDITIONS[rel])
@@ -302,12 +314,6 @@ if platform:
             destination.chmod(0o444)
             assert source.read_bytes() == destination.read_bytes() == data, rel
             print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
-        # Compose the platform-independent clipboard policy engine.
-        replace('components/enterprise/buildflags/buildflags.gni',
-                '7e68ca21ed93cd845737bb05fc701d3fb7f78a7745ab2d1dbc3924a6ec4517ee', [
-                    (b'  enterprise_data_controls =\n      is_win || is_mac || is_linux || is_chromeos || is_android || is_ios\n',
-                     b'  enterprise_data_controls =\n      is_win || is_mac || is_linux || is_chromeos || is_android || is_ios || is_gtos\n'),
-                ])
         # These targets use shared desktop Views implementations.
         for rel, expected in (
             ('chrome/browser/ui/send_tab_to_self/BUILD.gn',
@@ -365,11 +371,6 @@ if platform:
                 (b'#elif BUILDFLAG(IS_POSIX)\nint ChromeMain(',
                  b'#elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_GTOS)\nint ChromeMain('),
             ])
-        replace('chrome/utility/BUILD.gn',
-                'd87297c3d6f9e2fe32e029cb01e97db9e5644277fb5a3ab611ad3be6515497f2', [
-            (b'      "//services/proxy_resolver:lib",\n      "//services/screen_ai",\n    ]',
-             b'      "//services/proxy_resolver:lib",\n    ]\n    if (enable_screen_ai_service) {\n      deps += [ "//services/screen_ai" ]\n    }'),
-        ])
         replace('chrome/utility/services.cc',
                 'b2a5353549137293c1a0b6143e544cadd15e647a3a7d75af637fa2aa15e22a10', [
             (b'#include "services/screen_ai/public/mojom/screen_ai_factory.mojom.h"  // nogncheck\n#include "services/screen_ai/screen_ai_service_impl.h"  // nogncheck',
@@ -433,13 +434,6 @@ if platform:
              b'  source_set("profile_menu_coordinator")'),
             (b'if (is_win || is_mac || is_linux) {\n  source_set("profile_menu_view")',
              b'if (is_win || is_mac || is_linux || is_gtos) {\n  source_set("profile_menu_view")'),
-        ])
-        replace('chrome/browser/ui/views/BUILD.gn',
-                'af0bfa13a93114893b05b9d840c423c4808df47895ab818e21809e704d41db5f', [
-            (b'if (is_win || is_mac || is_linux || is_chromeos) {\n'
-             b'  source_set("close_bubble_on_tab_activation_helper")',
-             b'if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {\n'
-             b'  source_set("close_bubble_on_tab_activation_helper")'),
         ])
         replace('chrome/browser/pdf/BUILD.gn',
                 'a75c3b90143e3d553a9e230f9b407556d13032fa6ac35b351054937be6706028', [
@@ -690,25 +684,6 @@ if platform:
              b'#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n  if (features::IsMainNodeAnnotationsEnabled()) {\n'
              b'    screen_ai::AXMainNodeAnnotatorControllerFactory::GetForProfile(this);\n  }\n#endif'),
         ])
-        replace('chrome/browser/enterprise/BUILD.gn',
-                '359affd09031ccf8bf3e3e46ca18f07c8e2450d2012e17030a0edcd7f02a7e3a', [
-            (b'    "encryption/cache_encryption_provider_impl.h",\n', b''),
-            (b'    "//components/enterprise/data_protection",\n    "//components/enterprise/encryption/cache",\n',
-             b'    "//components/enterprise/data_protection",\n'),
-            (b'  if (safe_browsing_mode != 0) {\n    public_deps += [',
-             b'  if (enterprise_cache_encryption) {\n'
-             b'    public += [ "encryption/cache_encryption_provider_impl.h" ]\n'
-             b'    public_deps += [ "//components/enterprise/encryption/cache" ]\n  }\n'
-             b'\n  if (safe_browsing_mode != 0) {\n    public_deps += ['),
-            (b'    "encryption/cache_encryption_provider_impl.cc",\n', b''),
-            (b'    "//components/enterprise/device_trust/core/signals",\n    "//components/enterprise/encryption/cache",\n',
-             b'    "//components/enterprise/device_trust/core/signals",\n'),
-            (b'  if (is_android) {\n    sources += [\n      "connectors/device_trust/signals/android/signals_service_factory_android.cc",',
-             b'  if (enterprise_cache_encryption) {\n'
-             b'    sources += [ "encryption/cache_encryption_provider_impl.cc" ]\n'
-             b'    deps += [ "//components/enterprise/encryption/cache" ]\n  }\n'
-             b'\n  if (is_android) {\n    sources += [\n      "connectors/device_trust/signals/android/signals_service_factory_android.cc",'),
-        ])
         replace('chrome/browser/ui/webui/BUILD.gn',
                 '797a4eca56816ef660d5c6d771721750763e77f47bebe98762cc64e530cf52cb', [
             (b'if (is_win || is_mac || is_linux) {\n  source_set("profile_helper")',
@@ -717,13 +692,6 @@ if platform:
              b'      deps += [ "//chrome/browser/ui/webui/default_browser:default_browser_modal" ]\n      if (!is_gtos) {\n        deps += [ "//chrome/browser/ui/webui/app_home" ]\n      }'),
             (b'  if (!is_chromeos && !is_android) {\n    deps += [ "//chrome/browser/ui/webui/app_home" ]',
              b'  if (!is_chromeos && !is_android && !is_gtos) {\n    deps += [ "//chrome/browser/ui/webui/app_home" ]'),
-        ])
-        replace('chrome/browser/ui/webui/chrome_web_ui_configs.cc',
-                'adb13c29f5a9136bfd93c0d550fc8ef39464ad329df649bfa3b684d09c059510', [
-            (b'#if !BUILDFLAG(IS_CHROMEOS)\n#include "chrome/browser/ui/webui/app_home/app_home_ui.h"\n#endif  // !BUILDFLAG(IS_CHROMEOS)',
-             b'#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_GTOS)\n#include "chrome/browser/ui/webui/app_home/app_home_ui.h"\n#endif'),
-            (b'#if !BUILDFLAG(IS_CHROMEOS)\n  map.AddWebUIConfig(std::make_unique<AppHomeUIConfig>());\n#endif  // !BUILDFLAG(IS_CHROMEOS)',
-             b'#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_GTOS)\n  map.AddWebUIConfig(std::make_unique<AppHomeUIConfig>());\n#endif'),
         ])
         replace('chrome/browser/ui/startup/default_browser_prompt/BUILD.gn',
                 '3e23e6aa4d5cc4e026e85dfa9cb0810bdca0f7563437fe7b7e24ca43193987f8', [
@@ -780,8 +748,6 @@ if platform:
              '179dc476b4948f7a06fe4375b12ea4cbac44f6055ed4dcd1d94fb33266862100'),
             ('chrome/browser/ui/file_system_access/BUILD.gn',
              '84af7e80461f46c90a1fccdf7c80aea6ecefc0d301d3c6444188c6b2f4d17f6f'),
-            ('chrome/browser/ui/tabs/BUILD.gn',
-             '2569f280913c9781b42dd7de12b4fe96fbafdc4be33dee6484fd02e5d284946a'),
             ('chrome/browser/search/BUILD.gn',
              'c1fbabfeb9ea92919572193602750763f29372fb01b42eb06e861c15890b15ea'),
             ('chrome/browser/ui/javascript_dialogs/BUILD.gn',
@@ -808,8 +774,6 @@ if platform:
              'cfb02d172a20c11f8f240bac3539fa0a70fb38debd4aa4e7af38cf7da76baf01'),
             ('chrome/browser/ui/page_action/BUILD.gn',
              'dc757a20595bb8bc2384ed7b43caa231f26dc68fe2e1744d9d4a01eea05029b7'),
-            ('chrome/browser/ui/login/BUILD.gn',
-             '46f96348d4dad4c846fd7b6c553ea04b7a30bc08a48152a9c2feed3b9bff25e7'),
             ('chrome/browser/ui/exclusive_access/BUILD.gn',
              '20807ab7f8b98b1cae1c02d397221787eb7ed07ad2d790f28fc2a88763aa9a15'),
         ):
@@ -868,25 +832,6 @@ if platform:
              b'#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE) && !BUILDFLAG(IS_CHROMEOS)\n'
              b'  ManageScreenAIComponentRegistration(cus, g_browser_process->local_state());\n#endif'),
         ])
-        replace('chrome/browser/renderer_context_menu/BUILD.gn',
-                'a3b3a9ccfcac5ad98a9ebdd6292a4179e2167ae6caa526adad5d10ac2ab4b8ae', [
-            (b'import("//components/spellcheck/spellcheck_build_features.gni")',
-             b'import("//components/compose/features.gni")\n'
-             b'import("//components/spellcheck/spellcheck_build_features.gni")'),
-            (b'      "//chrome/browser/autocomplete",\n      "//chrome/browser/compose",\n',
-             b'      "//chrome/browser/autocomplete",\n'),
-            (b'  if (enable_extensions) {\n    sources += [\n      "context_menu_content_type_app_mode.cc",',
-             b'  if (enable_compose && !is_android) {\n'
-             b'    deps += [ "//chrome/browser/compose" ]\n  }\n\n'
-             b'  if (enable_extensions) {\n    sources += [\n      "context_menu_content_type_app_mode.cc",'),
-            (b'    deps += [\n      "//chrome/browser/compose",\n      "//chrome/browser/indigo",\n    ]',
-             b'    deps += [ "//chrome/browser/indigo" ]\n'
-             b'    if (enable_compose) {\n      deps += [ "//chrome/browser/compose" ]\n    }'),
-            (b'      "//chrome/browser/compose:test_support",\n', b''),
-            (b'    if (is_linux || is_chromeos || is_win) {\n      sources += [',
-             b'    if (enable_compose) {\n      deps += [ "//chrome/browser/compose:test_support" ]\n    }\n\n'
-             b'    if (is_linux || is_chromeos || is_win) {\n      sources += ['),
-        ])
         replace('chrome/browser/net/BUILD.gn',
                 '60a1b60d198ab2bf8c8ac443d5244f32d075495cea5f36c64ebf1476942e0d3a', [
             (b'import("//components/offline_pages/buildflags/features.gni")',
@@ -909,36 +854,6 @@ if platform:
                 'de494c5b56b845a3262396beb8c8ee6d65c1b626d0118677352f94465a54ad5b', [
             (b'#include "chrome/browser/enterprise/encryption/cache_encryption_provider_impl.h"\n', b''),
             (b'#include "components/enterprise/encryption/cache/utils.h"\n', b''),
-        ])
-        replace('chrome/browser/ui/webui/settings/BUILD.gn',
-                '47d51926d9ee781fbfc2c7f2efc8149e594e4a0fdd265be239e18bca075a0c0b', [
-            (b'assert(is_win || is_mac || is_linux || is_chromeos)',
-             b'assert(is_win || is_mac || is_linux || is_chromeos || is_gtos)'),
-            (b'import("//components/signin/features.gni")',
-             b'import("//components/compose/features.gni")\n'
-             b'import("//components/signin/features.gni")\n'
-             b'import("//services/screen_ai/buildflags/features.gni")'),
-            (b'    "//chrome/browser/screen_ai:screen_ai_install_state",\n    "//chrome/browser/themes",',
-             b'    "//services/screen_ai/buildflags",\n    "//chrome/browser/themes",'),
-            (b'    "//chrome/browser/compose",\n    "//chrome/browser/content_settings",',
-             b'    "//components/compose:buildflags",\n'
-             b'    "//components/compose/core/browser:features",\n'
-             b'    "//chrome/browser/content_settings",'),
-            (b'  if (is_chrome_branded) {\n    sources += [ "on_device_ai_settings_handler.cc" ]',
-             b'  if (enable_compose) {\n    deps += [ "//chrome/browser/compose" ]\n  }\n\n'
-             b'  if (is_chrome_branded) {\n    sources += [ "on_device_ai_settings_handler.cc" ]'),
-            (b'  allow_circular_includes_from = [ "//chrome/browser/ui/safety_hub" ]',
-             b'  if (enable_screen_ai_service) {\n'
-             b'    public_deps += [ "//chrome/browser/screen_ai:screen_ai_install_state" ]\n  }\n\n'
-             b'  allow_circular_includes_from = [ "//chrome/browser/ui/safety_hub" ]'),
-            (b'        "accessibility_main_handler_unittest.cc",\n        "settings_manage_profile_handler_unittest.cc",',
-             b'        "settings_manage_profile_handler_unittest.cc",'),
-            (b'        "//chrome/browser/profiles",\n        "//chrome/browser/screen_ai:screen_ai_install_state",\n'
-             b'        "//ui/accessibility",\n      ]\n    }',
-             b'        "//chrome/browser/profiles",\n        "//ui/accessibility",\n      ]\n'
-             b'      if (enable_screen_ai_service) {\n'
-             b'        sources += [ "accessibility_main_handler_unittest.cc" ]\n'
-             b'        deps += [ "//chrome/browser/screen_ai:screen_ai_install_state" ]\n      }\n    }'),
         ])
         replace('chrome/browser/ui/webui/settings/settings_ui.cc',
                 'f868d2945f5c00a49d4fc80d33a2c9f32b9eb216ec04d9de0712d38dce046430', [
@@ -1001,28 +916,10 @@ if platform:
              b'#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n\n'
              b'void AccessibilityMainHandler::HandleGetScreenReaderState('),
         ])
-        replace('chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc',
-                'eb77c74507caf0a15202be1271a8a0657fb1141f9196b71d96c6500205b2a181', [
-            (b'#include "build/build_config.h"\n',
-             b'#include "build/build_config.h"\n#include "services/screen_ai/buildflags/buildflags.h"\n'),
-            (b'      "mainNodeAnnotationsEnabled",\n'
-             b'      base::FeatureList::IsEnabled(features::kMainNodeAnnotations));',
-             b'      "mainNodeAnnotationsEnabled",\n'
-             b'      BUILDFLAG(ENABLE_SCREEN_AI_SERVICE) &&\n'
-             b'          base::FeatureList::IsEnabled(features::kMainNodeAnnotations));'),
-        ])
         replace('chrome/browser/importer/BUILD.gn',
                 '562e975ab7b4a4e5e3be159dbfb6c1fb93938d9ae2b9ef16548a8821e894b0f4', [
             (b'assert(is_win || is_mac || is_linux || is_chromeos)',
              b'assert(is_win || is_mac || is_linux || is_chromeos || is_gtos)'),
-        ])
-        replace('chrome/browser/importer/importer_list.cc',
-                '3bbc0f8a3c747fc24a85a4582fe5646e1f419717c51b887f06c9551be71f1abe', [
-            (b'void DetectFirefoxProfiles(', b'#if !BUILDFLAG(IS_GTOS)\nvoid DetectFirefoxProfiles('),
-            (b'std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(',
-             b'#endif  // !BUILDFLAG(IS_GTOS)\n\nstd::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker('),
-            (b'#else\n  DetectFirefoxProfiles(locale, &profiles);\n#endif',
-             b'#elif !BUILDFLAG(IS_GTOS)\n  DetectFirefoxProfiles(locale, &profiles);\n#endif'),
         ])
         for rel, expected in (
             ('chrome/browser/importer/firefox_profile_lock.h',
@@ -1063,21 +960,6 @@ if platform:
              b'if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {\n    sources += [\n      "chrome_web_contents_menu_helper.h",'),
             (b'if (is_win || is_mac || is_linux || is_chromeos) {\n    sources += [\n      "chrome_web_contents_menu_helper.cc",',
              b'if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {\n    sources += [\n      "chrome_web_contents_menu_helper.cc",'),
-        ])
-        replace('chrome/browser/ui/BUILD.gn',
-                '41ed3018c94636449151d0aa4935e8deb670a7321056906212ceeb925e26238b', [
-            (b'      "//chrome/browser/safe_browsing",\n'
-             b'      "//chrome/browser/screen_ai:screen_ai_service_router_factory",\n'
-             b'      "//chrome/browser/smart_card",',
-             b'      "//chrome/browser/safe_browsing",\n      "//chrome/browser/smart_card",'),
-            (b'    if (is_win || is_chromeos) {\n      deps += [\n'
-             b'        "//chrome/browser/ui/webui/signin:inline_login",',
-             b'    if (enable_screen_ai_service) {\n'
-             b'      deps += [ "//chrome/browser/screen_ai:screen_ai_service_router_factory" ]\n    }\n\n'
-             b'    if (is_win || is_chromeos) {\n      deps += [\n'
-             b'        "//chrome/browser/ui/webui/signin:inline_login",'),
-            (b'  if (is_win || is_mac || is_linux || is_chromeos) {\n    deps += [\n      "//chrome/browser/lifetime:termination_notification",',
-             b'  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {\n    deps += [\n      "//chrome/browser/lifetime:termination_notification",'),
         ])
         for rel, expected in (
             ('chrome/browser/ui/frame/BUILD.gn',
@@ -1123,22 +1005,6 @@ if platform:
              b'    "//pdf:features",\n    "//services/screen_ai/buildflags",\n  ]\n'
              b'  if (enable_screen_ai_service) {\n'
              b'    deps += [ "//chrome/browser/screen_ai:screen_ai_install_state" ]\n  }\n}'),
-        ])
-        replace('chrome/browser/ui/pdf/chrome_pdf_document_helper_client.cc',
-                '7dbabad1d4180e6738ddf9ae5432f125c7352de9dfff7652cc4507e21a1d34b7', [
-            (b'#include "chrome/browser/screen_ai/screen_ai_install_state.h"\n', b''),
-            (b'namespace {\n', b'#include "services/screen_ai/buildflags/buildflags.h"\n\n'
-             b'#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n'
-             b'#include "chrome/browser/screen_ai/screen_ai_install_state.h"\n'
-             b'#endif\n\nnamespace {\n'),
-            (b'void MaybeHideSearchifyFeaturePromo(',
-             b'#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\nvoid MaybeHideSearchifyFeaturePromo('),
-            (b'void LogGlicSummarizeMetrics(', b'#endif\n\nvoid LogGlicSummarizeMetrics('),
-            (b'  // Show the promo only when ScreenAI component is available',
-             b'#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n'
-             b'  // Show the promo only when ScreenAI component is available'),
-            (b'      base::BindRepeating(&MaybeHideSearchifyFeaturePromo)));\n}',
-             b'      base::BindRepeating(&MaybeHideSearchifyFeaturePromo)));\n#endif\n}'),
         ])
         replace('chrome/browser/ui/safety_hub/BUILD.gn',
                 'adfbfbacd1ecdd128c494d3e1b8d89125225fe7b49e8f525f7b0a929d500f5a8', [
@@ -1259,6 +1125,8 @@ if platform:
                         'base/process/process_metrics_gtos.cc',
                         'base/files/file_gtos.cc',
                         'base/files/file_util_gtos.cc',
+                        'base/threading/platform_thread_gtos.cc',
+                        'build/config/gtos/include/process/thread_abi.h',
                         'build/config/gtos/include/process/file_abi.h',
                         'build/config/gtos/runtime/BUILD.gn',
                         'build/config/gtos/runtime/posix_file.cpp',

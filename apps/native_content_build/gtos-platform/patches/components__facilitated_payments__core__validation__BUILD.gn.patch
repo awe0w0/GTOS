@@ -1,0 +1,13 @@
+--- a/components/facilitated_payments/core/validation/BUILD.gn
++++ b/components/facilitated_payments/core/validation/BUILD.gn
+@@ -25,6 +25,10 @@
+   cxx_bindings = [ "pix_validator_cxx.rs" ]
+ 
+   deps = [ ":pix_validator_rs" ]
++  if (is_gtos) {
++    configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++    rustflags = [ "-Zallow-features=restricted_std" ]
++  }
+ }
+ 
+ static_library("validation") {

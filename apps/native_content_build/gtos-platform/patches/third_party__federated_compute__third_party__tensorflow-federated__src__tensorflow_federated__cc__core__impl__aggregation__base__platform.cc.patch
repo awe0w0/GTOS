@@ -1,0 +1,85 @@
+--- a/third_party/federated_compute/third_party/tensorflow-federated/src/tensorflow_federated/cc/core/impl/aggregation/base/platform.cc
++++ b/third_party/federated_compute/third_party/tensorflow-federated/src/tensorflow_federated/cc/core/impl/aggregation/base/platform.cc
+@@ -20,6 +20,11 @@
+ #include <sys/stat.h>
+ 
+ #include <fstream>
++
++#if defined(__GTOS__)
++#include "tools/gtos_native_sdk/file-input.hpp"
++#include "tools/gtos_native_sdk/file-output.hpp"
++#endif
+ #include <sstream>
+ #include <string>
+ 
+@@ -62,7 +67,11 @@
+ template <typename T>
+ absl::StatusOr<T> ReadFile(absl::string_view file_name) {
+   auto file_name_str = std::string(file_name);
++#if defined(__GTOS__)
++  gtos::native::FileInput is(file_name_str.c_str());
++#else
+   std::ifstream is(file_name_str);
++#endif
+   if (!is) {
+     // TODO: b/74013147 - provide a mapping from C++ to canonical error space.
+     return absl::InternalError(
+@@ -90,7 +99,11 @@
+ absl::Status WriteStringToFile(absl::string_view file_name,
+                                absl::string_view content) {
+   auto file_name_str = std::string(file_name);
++#if defined(__GTOS__)
++  gtos::native::FileOutput os(file_name_str.c_str());
++#else
+   std::ofstream os(file_name_str);
++#endif
+   if (!os) {
+     return absl::InternalError(
+         absl::StrCat("cannot create file ", file_name_str));
+@@ -100,13 +113,22 @@
+     return absl::InternalError(
+         absl::StrCat("error writing to file ", file_name_str));
+   }
++  os.close();
++  if (!os) {
++    return absl::InternalError(
++        absl::StrCat("error closing file ", file_name_str));
++  }
+   return absl::OkStatus();
+ }
+ 
+ absl::Status WriteCordToFile(absl::string_view file_name,
+                              const absl::Cord& content) {
+   auto file_name_str = std::string(file_name);
++#if defined(__GTOS__)
++  gtos::native::FileOutput os(file_name_str.c_str());
++#else
+   std::ofstream os(file_name_str);
++#endif
+   if (!os) {
+     return absl::InternalError(
+         absl::StrCat("cannot create file ", file_name_str));
+@@ -118,6 +140,11 @@
+           absl::StrCat("error writing to file ", file_name_str));
+     }
+   }
++  os.close();
++  if (!os) {
++    return absl::InternalError(
++        absl::StrCat("error closing file ", file_name_str));
++  }
+   return absl::OkStatus();
+ }
+ 
+@@ -125,7 +152,11 @@
+                                google::protobuf::Message* message) {
+   TFF_CHECK(message != nullptr);
+   auto file_name_str = std::string(file_name);
++#if defined(__GTOS__)
++  gtos::native::FileInput is(file_name_str.c_str());
++#else
+   std::ifstream is(file_name_str);
++#endif
+   if (!is) {
+     return absl::NotFoundError(
+         absl::StrCat("cannot read file ", file_name_str));

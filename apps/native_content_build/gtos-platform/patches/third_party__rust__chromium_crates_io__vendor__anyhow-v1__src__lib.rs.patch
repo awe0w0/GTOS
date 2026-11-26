@@ -1,0 +1,10 @@
+--- a/third_party/rust/chromium_crates_io/vendor/anyhow-v1/src/lib.rs
++++ b/third_party/rust/chromium_crates_io/vendor/anyhow-v1/src/lib.rs
+@@ -209,6 +209,7 @@
+ #![doc(html_root_url = "https://docs.rs/anyhow/1.0.104")]
+ #![cfg_attr(error_generic_member_access, feature(error_generic_member_access))]
+ #![no_std]
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
+ #![deny(dead_code, unsafe_op_in_unsafe_fn, unused_imports, unused_mut)]
+ #![allow(
+     clippy::doc_markdown,

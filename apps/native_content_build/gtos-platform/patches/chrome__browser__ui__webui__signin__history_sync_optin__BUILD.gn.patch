@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/webui/signin/history_sync_optin/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/history_sync_optin/BUILD.gn
+@@ -4,7 +4,7 @@
+ 
+ import("//mojo/public/tools/bindings/mojom.gni")
+ 
+-assert(is_win || is_mac || is_linux)
++assert(is_win || is_mac || is_linux || is_gtos)
+ 
+ mojom("mojo_bindings") {
+   sources = [ "history_sync_optin.mojom" ]

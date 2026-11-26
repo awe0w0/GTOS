@@ -1,0 +1,12 @@
+--- a/components/devtools/devtools_pipe/devtools_pipe.cc
++++ b/components/devtools/devtools_pipe/devtools_pipe.cc
+@@ -64,6 +64,9 @@
+              content::DevToolsAgentHost::kReadFD)) != INVALID_HANDLE_VALUE &&
+          reinterpret_cast<HANDLE>(_get_osfhandle(
+              content::DevToolsAgentHost::kWriteFD)) != INVALID_HANDLE_VALUE;
++#elif BUILDFLAG(IS_GTOS)
++  // Native ELF launches do not inherit descriptors 3 and 4.
++  return false;
+ #else
+   return fcntl(content::DevToolsAgentHost::kReadFD, F_GETFL) != -1 &&
+          fcntl(content::DevToolsAgentHost::kWriteFD, F_GETFL) != -1;

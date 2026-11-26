@@ -1,0 +1,38 @@
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -2,7 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
+-assert(is_win || is_mac || is_linux || is_chromeos || is_android)
++assert(is_win || is_mac || is_linux || is_chromeos || is_android || is_gtos)
+ 
+ import("//chrome/common/features.gni")
+ import("//components/captive_portal/core/features.gni")
+@@ -452,7 +452,7 @@
+       "vertical_tab_strip_state_controller_impl.h",
+     ]
+ 
+-    if (is_win || is_mac || is_linux || is_chromeos) {
++    if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+       sources += [ "inactive_window_mouse_event_controller.h" ]
+     }
+ 
+@@ -526,7 +526,7 @@
+       "vertical_tab_strip_state_controller_impl.cc",
+     ]
+ 
+-    if (is_win || is_mac || is_linux || is_chromeos) {
++    if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+       sources += [ "inactive_window_mouse_event_controller.cc" ]
+     }
+ 
+@@ -788,6 +788,8 @@
+         "//chrome/browser/compose",
+         "//components/autofill/content/browser",
+       ]
++    } else if (is_gtos) {
++      deps += [ "//components/autofill/content/browser" ]
+     }
+ 
+     if (enable_extensions_core) {

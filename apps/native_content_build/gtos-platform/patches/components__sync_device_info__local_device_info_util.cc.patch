@@ -1,6 +1,6 @@
 --- a/components/sync_device_info/local_device_info_util.cc
 +++ b/components/sync_device_info/local_device_info_util.cc
-@@ -126,6 +126,8 @@ DeviceInfo::OsType GetLocalDeviceOSType() {
+@@ -126,6 +126,8 @@
    return DeviceInfo::OsType::kWindows;
  #elif BUILDFLAG(IS_FUCHSIA)
    return DeviceInfo::OsType::kFuchsia;
@@ -9,3 +9,16 @@
  #else
  #error Please handle your new device OS here.
  #endif
+@@ -157,7 +159,12 @@
+ std::string GetPersonalizableDeviceNameBlocking() {
+   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
+                                                 base::BlockingType::MAY_BLOCK);
++#if BUILDFLAG(IS_GTOS)
++  // Use the shared OS-name fallback until GTOS exposes a configurable hostname.
++  std::string device_name;
++#else
+   std::string device_name = GetPersonalizableDeviceNameInternal();
++#endif
+ 
+   if (device_name == "Unknown" || device_name.empty()) {
+     device_name = base::SysInfo::OperatingSystemName();

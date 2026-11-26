@@ -1,0 +1,11 @@
+--- a/components/storage_monitor/BUILD.gn
++++ b/components/storage_monitor/BUILD.gn
+@@ -76,6 +76,8 @@
+     } else {
+       sources += [ "storage_monitor_dummy.cc" ]
+     }
++  } else if (is_gtos) {
++    sources += [ "storage_monitor_dummy.cc" ]
+   }
+ 
+   if (use_udev) {

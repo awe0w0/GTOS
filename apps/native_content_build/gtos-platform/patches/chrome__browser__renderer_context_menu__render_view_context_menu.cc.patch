@@ -1,0 +1,33 @@
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -299,10 +299,10 @@
+ #include "url/url_constants.h"
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_CHROMEOS)
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ #include "components/webapps/isolated_web_apps/scheme.h"
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+-        // BUILDFLAG(IS_CHROMEOS)
++        // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ 
+ #if BUILDFLAG(USE_RENDERER_SPELLCHECKER)
+ #include "chrome/browser/renderer_context_menu/spelling_options_submenu_observer.h"
+@@ -6264,7 +6264,7 @@
+ }
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_CHROMEOS)
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ bool RenderViewContextMenu::IsLinkToIsolatedWebApp() const {
+   // Using `unfiltered_link_url`, because `link_url` is being replaced with
+   // about:blank#blocked if the source is a normal site.
+@@ -6272,7 +6272,7 @@
+          params_.unfiltered_link_url.scheme() == webapps::kIsolatedAppScheme;
+ }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+-        // BUILDFLAG(IS_CHROMEOS)
++        // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ 
+ std::optional<RenderViewContextMenu::IndigoReplacementInfo>
+ RenderViewContextMenu::GetIndigoReplacementInfo() const {

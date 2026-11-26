@@ -1,0 +1,18 @@
+--- a/extensions/browser/api/system_cpu/cpu_info_provider.cc
++++ b/extensions/browser/api/system_cpu/cpu_info_provider.cc
+@@ -60,6 +60,15 @@
+   return true;
+ }
+ 
++#if BUILDFLAG(IS_GTOS)
++bool CpuInfoProvider::QueryCpuTimePerProcessor(
++    std::vector<api::system_cpu::ProcessorInfo>*) {
++  // GTOS exposes processor count and per-process time. The usage array
++  // requires separate user, system and idle time for every processor.
++  return false;
++}
++#endif
++
+ std::vector<std::string> CpuInfoProvider::GetFeatures() const {
+   std::vector<std::string> features;
+ #if defined(ARCH_CPU_X86_FAMILY)

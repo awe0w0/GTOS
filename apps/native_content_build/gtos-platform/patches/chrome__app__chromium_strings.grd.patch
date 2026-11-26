@@ -1,0 +1,29 @@
+--- a/chrome/app/chromium_strings.grd
++++ b/chrome/app/chromium_strings.grd
+@@ -318,7 +318,7 @@
+           Welcome to Chromium; new browser window opened
+         </message>
+       </if>
+-      <if expr="is_macosx or is_linux">
++      <if expr="is_macosx or is_linux or os == 'gtos'">
+         <message name="IDS_FIRST_RUN_DIALOG_WINDOW_TITLE" desc="Window title of First Run dialog on Mac and Linux, displayed in title bar">
+           Welcome to Chromium
+         </message>
+@@ -3250,7 +3250,7 @@
+           Show Gemini in Chromium in Mac menu bar
+         </message>
+       </if>
+-      <if expr="is_win or is_linux or is_chromeos">
++      <if expr="is_win or is_linux or is_chromeos or os == 'gtos'">
+         <message name="IDS_SETTINGS_GLIC_OS_WIDGET_TOGGLE" desc="Name of the toggle that controls whether the Gemini icon is shown in the system tray (on ChromeOS, Windows and Linux).">
+           Show Gemini in Chromium in system tray and turn on keyboard shortcut
+         </message>
+@@ -3302,7 +3302,7 @@
+           Show search with Chromium in Mac menu bar and turn on keyboard shortcut
+         </message>
+       </if>
+-      <if expr="is_win or is_linux or is_chromeos">
++      <if expr="is_win or is_linux or is_chromeos or os == 'gtos'">
+         <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chromium is shown in the system tray (on ChromeOS, Windows and Linux).">
+           Show search with Chromium in system tray and turn on keyboard shortcut
+         </message>

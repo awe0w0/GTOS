@@ -1,0 +1,11 @@
+--- a/components/metrics/debug/metrics_internals_utils.cc
++++ b/components/metrics/debug/metrics_internals_utils.cc
+@@ -59,6 +59,8 @@
+       return "WebView";
+     case variations::Study::PLATFORM_FUCHSIA:
+       return "Fuchsia";
++    case variations::Study::PLATFORM_GTOS:
++      return "GTOS";
+   }
+   NOTREACHED();
+ }

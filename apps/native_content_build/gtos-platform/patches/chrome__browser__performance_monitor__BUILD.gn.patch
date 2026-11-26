@@ -1,0 +1,11 @@
+--- a/chrome/browser/performance_monitor/BUILD.gn
++++ b/chrome/browser/performance_monitor/BUILD.gn
+@@ -16,7 +16,7 @@
+       "metric_evaluator_helper_win.cc",
+       "metric_evaluator_helper_win.h",
+     ]
+-  } else if (is_posix) {
++  } else if (is_posix || is_gtos) {
+     sources += [
+       "metric_evaluator_helper_posix.cc",
+       "metric_evaluator_helper_posix.h",

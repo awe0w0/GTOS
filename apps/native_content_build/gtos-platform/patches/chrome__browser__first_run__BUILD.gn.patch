@@ -1,0 +1,19 @@
+--- a/chrome/browser/first_run/BUILD.gn
++++ b/chrome/browser/first_run/BUILD.gn
+@@ -123,7 +123,15 @@
+       deps += [ "//chrome/browser/ui/views:eula_dialog_linux" ]
+     }
+ 
+-    if (is_linux || is_mac) {
++    if (is_gtos) {
++      sources += [ "first_run_internal_gtos.cc" ]
++      deps += [
++        "//base",
++        "//chrome/installer/util:with_no_strings",
++      ]
++    }
++
++    if (is_linux || is_mac || is_gtos) {
+       sources += [ "first_run_internal_posix.cc" ]
+     }
+   }

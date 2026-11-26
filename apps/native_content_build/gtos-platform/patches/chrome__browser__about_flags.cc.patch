@@ -1,0 +1,137 @@
+--- a/chrome/browser/about_flags.cc
++++ b/chrome/browser/about_flags.cc
+@@ -7410,19 +7410,25 @@
+      flag_descriptions::kTabFaviconChipsToCoinsDescription, kOsDesktop,
+      FEATURE_VALUE_TYPE(omnibox::kTabFaviconChipsToCoins)},
+ 
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-composebox", flag_descriptions::kNtpComposeboxName,
+      flag_descriptions::kNtpComposeboxDescription, kOsDesktop | kOsAndroid,
+      FEATURE_VALUE_TYPE(ntp_composebox::kNtpComposebox)},
+-
++#endif
++
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-realbox-next", flag_descriptions::kNtpRealboxNextName,
+      flag_descriptions::kNtpRealboxNextDescription, kOsDesktop | kOsAndroid,
+      FEATURE_VALUE_TYPE(ntp_realbox::kNtpRealboxNext)},
+-
++#endif
++
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-realbox-cycling-placeholders",
+      flag_descriptions::kNtpRealboxCyclingPlaceholdersName,
+      flag_descriptions::kNtpRealboxCyclingPlaceholdersDescription,
+      kOsDesktop | kOsAndroid,
+      FEATURE_VALUE_TYPE(ntp_realbox::kNtpRealboxCyclingPlaceholders)},
++#endif
+ 
+     {"enable-realbox-virtual-focus",
+      flag_descriptions::kRealboxVirtualFocusNavigationName,
+@@ -7447,11 +7453,13 @@
+      kOsDesktop,
+      FEATURE_VALUE_TYPE(features::kWebuiBrowserVirtualFocusNavigation)},
+ 
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-next-features", flag_descriptions::kNtpNextFeaturesName,
+      flag_descriptions::kNtpNextFeaturesDescription, kOsDesktop | kOsAndroid,
+      FEATURE_WITH_PARAMS_VALUE_TYPE(ntp_features::kNtpNextFeatures,
+                                     kNtpNextVariations,
+                                     "NtpNextFeatures")},
++#endif
+ 
+     {"ntp-enable-instant-api-android",
+      flag_descriptions::kNtpEnableInstantApiAndroidName,
+@@ -7521,6 +7529,7 @@
+      FEATURE_VALUE_TYPE(ntp_features::kNtpDummyModules)},
+ #endif
+ 
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-feature-optimization-module-removal",
+      flag_descriptions::kNtpFeatureOptimizationModuleRemovalName,
+      flag_descriptions::kNtpFeatureOptimizationModuleRemovalDescription,
+@@ -7529,7 +7538,9 @@
+          ntp_features::kNtpFeatureOptimizationModuleRemoval,
+          kNtpFeatureOptimizationModuleRemovalVariations,
+          "NtpFeatureOptimizationModuleRemoval")},
+-
++#endif
++
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-feature-optimization-shortcuts-removal",
+      flag_descriptions::kNtpFeatureOptimizationShortcutsRemovalName,
+      flag_descriptions::kNtpFeatureOptimizationShortcutsRemovalDescription,
+@@ -7538,6 +7549,7 @@
+          ntp_features::kNtpFeatureOptimizationShortcutsRemoval,
+          kNtpFeatureOptimizationShortcutsRemovalVariations,
+          "NtpFeatureOptimizationShortcutsRemoval")},
++#endif
+ 
+     {"ntp-simplification-bookmark-bar",
+      flag_descriptions::kNtpSimplificationBookmarkBarName,
+@@ -8485,10 +8497,12 @@
+ #endif
+ 
+ #if !BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
+     {"element-capture-cross-tab",
+      flag_descriptions::kCrossTabElementCaptureName,
+      flag_descriptions::kCrossTabElementCaptureDescription, kOsDesktop,
+      FEATURE_VALUE_TYPE(features::kElementCaptureOfOtherTabs)},
++#endif
+ #endif
+ 
+     {"declarative-performance-observer",
+@@ -9213,9 +9227,11 @@
+ #endif  // ENABLE_EXTENSIONS
+ 
+ #if !BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
+     {"region-capture-cross-tab", flag_descriptions::kCrossTabRegionCaptureName,
+      flag_descriptions::kCrossTabRegionCaptureDescription, kOsDesktop,
+      FEATURE_VALUE_TYPE(features::kRegionCaptureOfOtherTabs)},
++#endif
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+     {"skia-graphite", flag_descriptions::kSkiaGraphiteName,
+@@ -9666,10 +9682,12 @@
+                                     kWebUIOmniboxDynamicAiModeButtonVariations,
+                                     "WebUIOmniboxDynamicAiModeButton")},
+ 
++#if !BUILDFLAG(IS_GTOS)
+     {"ntp-realbox-dynamic-ai-mode-button",
+      flag_descriptions::kNtpRealboxDynamicAiModeButtonName,
+      flag_descriptions::kNtpRealboxDynamicAiModeButtonDescription, kOsDesktop,
+      FEATURE_VALUE_TYPE(ntp_realbox::kNtpRealboxDynamicAiModeButton)},
++#endif
+ 
+     {"omnibox-ai-mode-space-does-not-activate",
+      flag_descriptions::kOmniboxAiModeSpaceDoesNotActivateName,
+@@ -10828,21 +10846,27 @@
+      flag_descriptions::kPasswordFormGroupedAffiliationsDescription, kOsAll,
+      FEATURE_VALUE_TYPE(
+          password_manager::features::kPasswordFormGroupedAffiliations)},
++#if !BUILDFLAG(IS_GTOS)
+     {"contextual-cueing", flag_descriptions::kContextualCueingName,
+      flag_descriptions::kContextualCueingDescription, kOsDesktop | kOsAndroid,
+      FEATURE_WITH_PARAMS_VALUE_TYPE(glic::kContextualCueing,
+                                     kContextualCueingEnabledOptions,
+                                     "ContextualCueingEnabledOptions")},
++#endif
++#if !BUILDFLAG(IS_GTOS)
+     {"glic-zero-state-suggestions",
+      flag_descriptions::kGlicZeroStateSuggestionsName,
+      flag_descriptions::kGlicZeroStateSuggestionsDescription,
+      kOsDesktop | kOsAndroid,
+      FEATURE_VALUE_TYPE(glic::kGlicZeroStateSuggestions)},
++#endif
++#if !BUILDFLAG(IS_GTOS)
+     {"contextual-cueing-v2", flag_descriptions::kContextualCueingV2Name,
+      flag_descriptions::kContextualCueingV2Description, kOsDesktop | kOsAndroid,
+      FEATURE_WITH_PARAMS_VALUE_TYPE(contextual_cueing::kContextualCueingV2,
+                                     kContextualCueingV2Options,
+                                     "ContextualCueingV2Options")},
++#endif
+     {"contextual-cueing-v2-multi-source",
+      flag_descriptions::kContextualCueingV2MultiSourceName,
+      flag_descriptions::kContextualCueingV2MultiSourceDescription,

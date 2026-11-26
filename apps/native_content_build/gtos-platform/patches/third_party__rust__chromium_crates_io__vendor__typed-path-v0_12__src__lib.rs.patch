@@ -1,0 +1,33 @@
+--- a/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/lib.rs
++++ b/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/lib.rs
+@@ -1,5 +1,6 @@
+ #![cfg_attr(feature = "std", doc = include_str!("../README.md"))]
+ #![cfg_attr(not(feature = "std"), no_std)]
++#![cfg_attr(target_os = "gtos", feature(restricted_std, gtos_ext))]
+ #![cfg_attr(all(target_os = "wasi", target_env = "p2"), feature(wasip2))]
+ 
+ #[doc = include_str!("../README.md")]
+@@ -20,9 +21,9 @@
+ 
+ #[macro_use]
+ mod common;
+-#[cfg(all(not(target_family = "wasm"), any(windows, unix)))]
++#[cfg(all(not(target_family = "wasm"), any(windows, unix, target_os = "gtos")))]
+ mod native;
+-#[cfg(all(not(target_family = "wasm"), any(windows, unix)))]
++#[cfg(all(not(target_family = "wasm"), any(windows, unix, target_os = "gtos")))]
+ mod platform;
+ mod typed;
+ mod unix;
+@@ -36,9 +37,9 @@
+ }
+ 
+ pub use common::*;
+-#[cfg(all(not(target_family = "wasm"), any(windows, unix)))]
++#[cfg(all(not(target_family = "wasm"), any(windows, unix, target_os = "gtos")))]
+ pub use native::*;
+-#[cfg(all(not(target_family = "wasm"), any(windows, unix)))]
++#[cfg(all(not(target_family = "wasm"), any(windows, unix, target_os = "gtos")))]
+ pub use platform::*;
+ pub use typed::*;
+ pub use unix::*;

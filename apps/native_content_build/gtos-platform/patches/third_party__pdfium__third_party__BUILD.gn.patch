@@ -1,0 +1,13 @@
+--- a/third_party/pdfium/third_party/BUILD.gn
++++ b/third_party/pdfium/third_party/BUILD.gn
+@@ -313,6 +313,10 @@
+     "lcms/src/cmsxform.c",
+   ]
+   deps = [ "../core/fxcrt" ]
++  if (is_gtos) {
++    include_dirs = [ "//build/config/gtos/runtime/ffmpeg" ]
++    deps += [ "//build/config/gtos/runtime:native_pthread" ]
++  }
+ }
+ 
+ if (!build_with_chromium) {

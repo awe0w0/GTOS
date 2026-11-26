@@ -1,0 +1,12 @@
+--- a/ui/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
++++ b/ui/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
+@@ -68,8 +68,8 @@
+         new GlobalAcceleratorListenerLinux(nullptr, GetSessionName());
+     return linux_instance;
+   }
++#endif
+   return nullptr;
+-#endif
+ }
+ 
+ // static

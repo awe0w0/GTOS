@@ -1,0 +1,20 @@
+--- a/chrome/browser/policy/BUILD.gn
++++ b/chrome/browser/policy/BUILD.gn
+@@ -16,7 +16,7 @@
+ source_set("path_parser") {
+   public = [ "policy_path_parser.h" ]
+ 
+-  if (is_chromeos || is_linux) {
++  if (is_chromeos || is_linux || is_gtos) {
+     sources = [ "policy_path_parser_linux.cc" ]
+   } else if (is_mac) {
+     sources = [ "policy_path_parser_mac.mm" ]
+@@ -1544,7 +1544,7 @@
+     }
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if (is_linux || is_win || is_mac || is_chromeos || is_gtos) {
+     sources += [ "battery_saver_policy_handler.cc" ]
+   }
+ 

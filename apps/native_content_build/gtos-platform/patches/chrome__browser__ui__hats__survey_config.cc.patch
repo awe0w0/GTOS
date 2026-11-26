@@ -1,0 +1,17 @@
+--- a/chrome/browser/ui/hats/survey_config.cc
++++ b/chrome/browser/ui/hats/survey_config.cc
+@@ -326,12 +326,14 @@
+       /*presupplied_trigger_id=*/std::nullopt, std::vector<std::string>{},
+       std::vector<std::string>{"Filling assistance"});
+ 
++#if !BUILDFLAG(IS_GTOS)
+   survey_configs.emplace_back(&features::kAutofillAddressSurvey,
+                               kHatsSurveyTriggerAutofillAddress);
+   survey_configs.emplace_back(&features::kAutofillCardSurvey,
+                               kHatsSurveyTriggerAutofillCard);
+   survey_configs.emplace_back(&features::kAutofillPasswordSurvey,
+                               kHatsSurveyTriggerAutofillPassword);
++#endif
+ 
+   std::vector<std::string> data_management_psd_bits_fields{
+       "Visit from Your saved info"};

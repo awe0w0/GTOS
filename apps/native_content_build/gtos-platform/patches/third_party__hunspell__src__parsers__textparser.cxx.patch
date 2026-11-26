@@ -1,0 +1,11 @@
+--- a/third_party/hunspell/src/parsers/textparser.cxx
++++ b/third_party/hunspell/src/parsers/textparser.cxx
+@@ -40,7 +40,7 @@
+ #include <cstdio>
+ #include <ctype.h>
+ 
+-#include "../hunspell/csutil.hxx"
++#include "third_party/hunspell/src/hunspell/csutil.hxx"
+ #include "textparser.hxx"
+ 
+ #include <algorithm>

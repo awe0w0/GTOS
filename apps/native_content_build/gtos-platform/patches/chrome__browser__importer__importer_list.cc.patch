@@ -1,0 +1,37 @@
+--- a/chrome/browser/importer/importer_list.cc
++++ b/chrome/browser/importer/importer_list.cc
+@@ -93,6 +93,7 @@
+ // |locale|: The application locale used for lookups in Firefox's
+ // locale-specific search engines feature (see firefox_importer.cc for
+ // details).
++#if !BUILDFLAG(IS_GTOS)
+ void DetectFirefoxProfiles(
+     const std::string locale,
+     std::vector<user_data_importer::SourceProfile>* profiles) {
+@@ -146,7 +147,7 @@
+     firefox.services_supported = user_data_importer::HISTORY |
+                                  user_data_importer::FAVORITES |
+                                  user_data_importer::AUTOFILL_FORM_DATA;
+-#if !BUILDFLAG(IS_MAC)
++#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_GTOS)
+     // Passwords are imported by loading the NSS DLLs into the Chromium process.
+     // Restrictive code signing prevents that from ever working again in modern
+     // macOSes, so don't promise an import service that can't be delivered.
+@@ -157,6 +158,8 @@
+   }
+ }
+ 
++#endif  // !BUILDFLAG(IS_GTOS)
++
+ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
+     const std::string& locale,
+     bool include_interactive_profiles) {
+@@ -183,7 +186,7 @@
+     DetectSafariProfiles(&profiles);
+     DetectFirefoxProfiles(locale, &profiles);
+   }
+-#else
++#elif !BUILDFLAG(IS_GTOS)
+   DetectFirefoxProfiles(locale, &profiles);
+ #endif
+   if (include_interactive_profiles) {

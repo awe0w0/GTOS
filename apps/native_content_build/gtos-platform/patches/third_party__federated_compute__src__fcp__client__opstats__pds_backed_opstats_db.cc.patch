@@ -1,0 +1,88 @@
+--- a/third_party/federated_compute/src/fcp/client/opstats/pds_backed_opstats_db.cc
++++ b/third_party/federated_compute/src/fcp/client/opstats/pds_backed_opstats_db.cc
+@@ -16,7 +16,14 @@
+ #include "fcp/client/opstats/pds_backed_opstats_db.h"
+ 
+ #include <fcntl.h>
++#if defined(__GTOS__)
++#include <gtos_file_lock.h>
++#include <unistd.h>
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#else
+ #include <sys/file.h>
++#endif
+ 
+ #include <algorithm>
+ #include <cstdint>
+@@ -82,14 +89,21 @@
+   }
+   // Create a new file descriptor.
+   // Create the file if it doesn't exist, set permission to 0644.
++#if defined(__GTOS__)
++  // The data store can replace the database while publishing a write.
++  // Keep the native lock on a separate file with the same canonical parent.
++  int fd = gtos_open_locked((db_path + ".lock").c_str());
++#else
+   int fd = open(db_path.c_str(), O_CREAT | O_RDWR,
+                 S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
++#endif
+   if (fd < 0) {
+     files_in_use->erase(db_path);
+     log_manager.LogDiag(ProdDiagCode::OPSTATS_FAILED_TO_OPEN_FILE);
+     return absl::InternalError(absl::StrCat("Failed to open file: ", db_path));
+   }
+   // Acquire exclusive lock on the file in a non-blocking mode.
++#if !defined(__GTOS__)
+   // flock(2) applies lock on the file object in the open file table, so it can
+   // apply lock across different processes.  Within a process, flock doesn't
+   // necessarily guarantee synchronization across multiple threads.
+@@ -101,6 +115,7 @@
+     return absl::InternalError(
+         "Failed to acquire file lock on the underlying database file.");
+   }
++#endif
+   return fd;
+ }
+ 
+@@ -240,13 +255,27 @@
+ absl::StatusOr<std::unique_ptr<OpStatsDb>> PdsBackedOpStatsDb::Create(
+     const std::string& base_dir, absl::Duration ttl, LogManager& log_manager,
+     int64_t max_size_bytes) {
++#if defined(__GTOS__)
++  base::FilePath path(base_dir);
++  if (!path.IsAbsolute()) {
++#else
+   std::filesystem::path path(base_dir);
+   if (!path.is_absolute()) {
++#endif
+     log_manager.LogDiag(ProdDiagCode::OPSTATS_INVALID_FILE_PATH);
+     return absl::InvalidArgumentError(
+         absl::StrCat("The provided path: ", base_dir,
+                      " is invalid. The path must start with \"/\""));
+   }
++#if defined(__GTOS__)
++  path = path.AppendASCII(kParentDir);
++  if (!base::CreateDirectory(path)) {
++    log_manager.LogDiag(ProdDiagCode::OPSTATS_PARENT_DIR_CREATION_FAILED);
++    return absl::InternalError(
++        absl::StrCat("Failed to create directory ", path.value()));
++  }
++  std::string db_path = path.AppendASCII(kDbFileName).value();
++#else
+   path /= kParentDir;
+   std::error_code error;
+   std::filesystem::create_directories(path, error);
+@@ -256,10 +285,11 @@
+         absl::StrCat("Failed to create directory ", path.generic_string()));
+   }
+   path /= kDbFileName;
++  std::string db_path = path.generic_string();
++#endif
+   std::function<void()> lock_releaser;
+   auto file_storage = std::make_unique<protostore::FileStorage>();
+   std::unique_ptr<protostore::ProtoDataStore<OpStatsSequence>> pds;
+-  std::string db_path = path.generic_string();
+   ABSL_ASSIGN_OR_RETURN(int fd, AcquireFileLock(db_path, log_manager));
+   lock_releaser = [db_path, fd]() { ReleaseFileLock(db_path, fd); };
+   pds = std::make_unique<protostore::ProtoDataStore<OpStatsSequence>>(

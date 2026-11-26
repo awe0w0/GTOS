@@ -1,0 +1,11 @@
+--- a/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/typed/non_utf8/pathbuf.rs
++++ b/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/typed/non_utf8/pathbuf.rs
+@@ -1098,7 +1098,7 @@
+ 
+     fn try_from(path: TypedPathBuf) -> Result<Self, Self::Error> {
+         match path {
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "gtos"))]
+             TypedPathBuf::Unix(path) => PathBuf::try_from(path).map_err(TypedPathBuf::Unix),
+             #[cfg(windows)]
+             TypedPathBuf::Windows(path) => PathBuf::try_from(path).map_err(TypedPathBuf::Windows),

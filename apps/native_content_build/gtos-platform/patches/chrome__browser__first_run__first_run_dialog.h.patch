@@ -1,0 +1,19 @@
+--- a/chrome/browser/first_run/first_run_dialog.h
++++ b/chrome/browser/first_run/first_run_dialog.h
+@@ -9,7 +9,7 @@
+ #include "build/build_config.h"
+ 
+ // Hide this function on platforms where the dialog does not exist.
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_GTOS)
+ 
+ namespace first_run {
+ 
+@@ -24,6 +24,6 @@
+ 
+ }  // namespace first_run
+ 
+-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_GTOS)
+ 
+ #endif  // CHROME_BROWSER_FIRST_RUN_FIRST_RUN_DIALOG_H_

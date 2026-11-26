@@ -1,0 +1,26 @@
+--- a/chrome/browser/notifications/notification_platform_bridge.cc
++++ b/chrome/browser/notifications/notification_platform_bridge.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/check.h"
+ #include "base/files/file_path.h"
++#include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
+ 
+ // static
+@@ -25,3 +26,15 @@
+     const std::string& profile_id) {
+   return base::FilePath::FromUTF8Unsafe(profile_id);
+ }
++
++#if BUILDFLAG(IS_GTOS)
++// GTOS uses Chrome's in-process MessageCenter for notifications.
++std::unique_ptr<NotificationPlatformBridge>
++NotificationPlatformBridge::Create() {
++  return nullptr;
++}
++
++bool NotificationPlatformBridge::CanHandleType(NotificationHandler::Type) {
++  return false;
++}
++#endif

@@ -1,0 +1,62 @@
+--- a/third_party/federated_compute/src/fcp/client/federated_select.cc
++++ b/third_party/federated_compute/src/fcp/client/federated_select.cc
+@@ -20,6 +20,12 @@
+ #include <deque>
+ #include <filesystem>  // NOLINT(build/c++17)
+ #include <fstream>
++
++#if defined(__GTOS__)
++#include <unistd.h>
++
++#include "tools/gtos_native_sdk/file-output.hpp"
++#endif
+ #include <functional>
+ #include <ios>
+ #include <memory>
+@@ -269,7 +275,11 @@
+ 
+   if (slices_.empty()) {
+     // Eagerly delete the scratch file, since we won't need it anymore.
++#if defined(__GTOS__)
++    unlink(scratch_filename_.c_str());
++#else
+     std::filesystem::remove(scratch_filename_);
++#endif
+     return absl::OutOfRangeError("end of iterator reached");
+   }
+ 
+@@ -277,8 +287,12 @@
+ 
+   // Write the checkpoint data to the file (truncating any data previously
+   // written to the file).
++#if defined(__GTOS__)
++  gtos::native::FileOutput checkpoint_stream(scratch_filename_.c_str());
++#else
+   std::fstream checkpoint_stream(scratch_filename_,
+                                  std::ios_base::out | std::ios_base::trunc);
++#endif
+   if (checkpoint_stream.fail()) {
+     return absl::InternalError("Failed to write slice to file");
+   }
+@@ -288,6 +302,9 @@
+     }
+   }
+   checkpoint_stream.close();
++  if (checkpoint_stream.fail()) {
++    return absl::InternalError("Failed to close the slice file");
++  }
+ 
+   // Remove the slice from the deque, releasing its data from memory.
+   slices_.pop_front();
+@@ -307,7 +324,11 @@
+   absl::MutexLock lock(mutex_);
+   // Remove the scratch filename, if it hadn't been removed yet.
+   slices_.clear();
++#if defined(__GTOS__)
++  unlink(scratch_filename_.c_str());
++#else
+   std::filesystem::remove(scratch_filename_);
++#endif
+ }
+ 
+ }  // namespace client

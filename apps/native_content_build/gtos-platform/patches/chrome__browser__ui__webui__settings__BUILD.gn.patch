@@ -1,0 +1,85 @@
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -4,9 +4,11 @@
+ 
+ import("//build/config/ozone.gni")
+ import("//build/config/ui.gni")
++import("//components/compose/features.gni")
+ import("//components/signin/features.gni")
+-
+-assert(is_win || is_mac || is_linux || is_chromeos)
++import("//services/screen_ai/buildflags/features.gni")
++
++assert(is_win || is_mac || is_linux || is_chromeos || is_gtos)
+ 
+ source_set("settings") {
+   sources = [
+@@ -62,7 +64,7 @@
+     "//chrome/browser/permissions/system",
+     "//chrome/browser/profile_resetter",
+     "//chrome/browser/profiles:profile",
+-    "//chrome/browser/screen_ai:screen_ai_install_state",
++    "//services/screen_ai/buildflags",
+     "//chrome/browser/themes",
+     "//chrome/browser/ui/safety_hub",
+     "//chrome/browser/ui/search_engines",
+@@ -129,6 +131,10 @@
+       "//chrome/browser/ash/accessibility",
+       "//chrome/browser/ash/tpm",
+     ]
++  }
++
++  if (enable_screen_ai_service) {
++    public_deps += [ "//chrome/browser/screen_ai:screen_ai_install_state" ]
+   }
+ 
+   allow_circular_includes_from = [ "//chrome/browser/ui/safety_hub" ]
+@@ -201,7 +207,8 @@
+     "//chrome/browser/bluetooth",
+     "//chrome/browser/browsing_data",
+     "//chrome/browser/browsing_data:constants",
+-    "//chrome/browser/compose",
++    "//components/compose:buildflags",
++    "//components/compose/core/browser:features",
+     "//chrome/browser/content_settings",
+     "//chrome/browser/content_settings:content_settings_util",
+     "//chrome/browser/contextual_tasks",
+@@ -335,7 +342,7 @@
+     "//v8:v8_version",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || is_linux || is_gtos) {
+     sources += [
+       "settings_default_browser_handler.cc",
+       "settings_manage_profile_handler.cc",
+@@ -347,6 +354,10 @@
+       "//chrome/browser/ui/startup/default_browser_prompt",
+       "//chrome/browser/ui/webui:profile_helper",
+     ]
++  }
++
++  if (enable_compose) {
++    deps += [ "//chrome/browser/compose" ]
+   }
+ 
+   if (is_chrome_branded) {
+@@ -677,14 +688,16 @@
+ 
+     if (is_win || is_mac || is_linux) {
+       sources += [
+-        "accessibility_main_handler_unittest.cc",
+         "settings_manage_profile_handler_unittest.cc",
+       ]
+       deps += [
+         "//chrome/browser/profiles",
+-        "//chrome/browser/screen_ai:screen_ai_install_state",
+         "//ui/accessibility",
+       ]
++      if (enable_screen_ai_service) {
++        sources += [ "accessibility_main_handler_unittest.cc" ]
++        deps += [ "//chrome/browser/screen_ai:screen_ai_install_state" ]
++      }
+     }
+ 
+     if (is_chrome_branded) {

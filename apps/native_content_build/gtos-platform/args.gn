@@ -5,6 +5,12 @@ enable_rust = true
 use_custom_libcxx = false
 use_llvm_libatomic = false
 is_component_build = false
+# Keep deployment optimization explicit when this profile regenerates a graph.
+# Callers may override is_debug for diagnosis; deployment keeps DCHECKs enabled.
+is_debug = false
+dcheck_always_on = true
+optimize_for_size = true
+symbol_level = 0
 gtos_v8_bringup = true
 gtos_content_link_via_clang = true
 concurrent_links = 3

@@ -1,0 +1,46 @@
+--- a/chrome/browser/ui/views/BUILD.gn
++++ b/chrome/browser/ui/views/BUILD.gn
+@@ -493,7 +493,7 @@
+   }
+ }
+ 
+-if (is_win || is_mac || is_linux || is_chromeos) {
++if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+   source_set("close_bubble_on_tab_activation_helper") {
+     public = [ "close_bubble_on_tab_activation_helper.h" ]
+     sources = [ "close_bubble_on_tab_activation_helper.cc" ]
+@@ -861,7 +861,7 @@
+ }
+ 
+ source_set("first_run_dialog") {
+-  if (is_linux || is_mac) {
++  if (is_linux || is_mac || is_gtos) {
+     public = [ "first_run_dialog.h" ]
+     sources = [ "first_run_dialog.cc" ]
+     public_deps = [
+@@ -1238,17 +1238,21 @@
+     "//ui/display",
+     "//ui/gfx/geometry",
+   ]
++  if (is_linux || is_gtos) {
++    sources += [ "chrome_views_delegate_linux.cc" ]
++    deps += [
++      "//chrome/browser/ui/views:native_widget_factory",
++      "//ui/base:features",
++      "//ui/ozone",
++    ]
++  }
+   if (is_linux) {
+-    sources += [ "chrome_views_delegate_linux.cc" ]
+     deps += [
+       "//build:branding_buildflags",
+       "//chrome/app/theme:chrome_unscaled_resources",
+-      "//chrome/browser/ui/views:native_widget_factory",
+       "//chrome/common:channel_info",
+       "//ui/base",
+-      "//ui/base:features",
+       "//ui/linux:linux_ui",
+-      "//ui/ozone",
+     ]
+   }
+   if (is_mac) {

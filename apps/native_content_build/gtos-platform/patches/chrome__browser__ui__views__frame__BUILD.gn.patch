@@ -1,0 +1,46 @@
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1601,15 +1601,6 @@
+     ]
+   }
+ 
+-  source_set("browser_native_widget_factory_aura") {
+-    sources = [ "browser_native_widget_factory_aura.cc" ]
+-    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+-    deps = [
+-      ":browser_native_widget_aura",
+-      ":browser_native_widget_factory",
+-    ]
+-  }
+-
+   source_set("browser_window_property_manager_win") {
+     public = [ "browser_window_property_manager_win.h" ]
+     sources = [ "browser_window_property_manager_win.cc" ]
+@@ -2605,6 +2596,17 @@
+   }
+ }
+ 
++if (is_win || is_gtos) {
++  source_set("browser_native_widget_factory_aura") {
++    sources = [ "browser_native_widget_factory_aura.cc" ]
++    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
++    deps = [
++      ":browser_native_widget_aura",
++      ":browser_native_widget_factory",
++    ]
++  }
++}
++
+ if (use_aura && !is_chromeos) {
+   source_set("browser_native_widget_aura") {
+     public = [ "browser_native_widget_aura.h" ]
+@@ -2619,6 +2621,9 @@
+ 
+   source_set("browser_native_widget_aura_impl") {
+     sources = [ "browser_native_widget_aura.cc" ]
++    if (is_gtos) {
++      sources += [ "browser_desktop_window_tree_host_gtos.cc" ]
++    }
+     public_deps = [
+       ":browser_native_widget_aura",
+       "//chrome/browser:browser_public_dependencies",

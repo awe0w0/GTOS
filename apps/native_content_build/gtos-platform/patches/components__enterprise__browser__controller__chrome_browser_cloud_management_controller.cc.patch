@@ -1,0 +1,13 @@
+--- a/components/enterprise/browser/controller/chrome_browser_cloud_management_controller.cc
++++ b/components/enterprise/browser/controller/chrome_browser_cloud_management_controller.cc
+@@ -100,7 +100,9 @@
+ 
+ // static
+ bool ChromeBrowserCloudManagementController::IsEnabled() {
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
++#if BUILDFLAG(IS_GTOS)
++  return false;
++#elif BUILDFLAG(GOOGLE_CHROME_BRANDING)
+   return true;
+ #else
+   return base::CommandLine::ForCurrentProcess()->HasSwitch(

@@ -1,0 +1,11 @@
+--- a/chrome/browser/web_applications/os_integration/web_app_file_handler_registration.cc
++++ b/chrome/browser/web_applications/os_integration/web_app_file_handler_registration.cc
+@@ -13,7 +13,7 @@
+ // This block defines stub implementations of OS specific methods for
+ // FileHandling. Currently, Windows, MacOSX and Desktop Linux (but not Chrome
+ // OS) have their own implementations.
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_GTOS)
+ bool ShouldRegisterFileHandlersWithOs() {
+   return false;
+ }

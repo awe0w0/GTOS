@@ -1,0 +1,39 @@
+--- a/chrome/renderer/accessibility/read_anything/read_anything_node_utils.cc
++++ b/chrome/renderer/accessibility/read_anything/read_anything_node_utils.cc
+@@ -13,6 +13,7 @@
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/accessibility/ax_enum_util.h"
+ #include "ui/accessibility/ax_role_properties.h"
++#include "services/screen_ai/buildflags/buildflags.h"
+ #include "ui/base/l10n/l10n_util.h"
+ 
+ namespace a11y {
+@@ -66,6 +67,7 @@
+     // The text content of the aforementioned `kBanner` or `kContentInfo` node
+     // is the same as the text content of its child static text node.
+     const ui::AXNode* const parent = ax_node->GetParent();
++#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+     if (const std::string_view text = ax_node->GetTextContentUTF8();
+         text == l10n_util::GetStringUTF8(IDS_PDF_OCR_RESULT_BEGIN)) {
+       if (role == ax::mojom::Role::kBanner ||
+@@ -76,6 +78,7 @@
+                parent && parent->GetRole() == ax::mojom::Role::kContentInfo) {
+       return true;
+     }
++#endif
+     if (features::IsPdfAccessibilityHeuristicEnhancementsEnabled()) {
+       if (IsHeaderFooterRole(role) ||
+           (parent && IsHeaderFooterRole(parent->GetRole()))) {
+@@ -152,10 +155,12 @@
+     // Add a line break after each page of an inaccessible PDF for readability
+     // since there is no other formatting included in the OCR output.
+     case ax::mojom::Role::kContentInfo:
++#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+       if (ax_node->GetTextContentUTF8() ==
+           l10n_util::GetStringUTF8(IDS_PDF_OCR_RESULT_END)) {
+         return "br";
+       }
++#endif
+       [[fallthrough]];
+     default:
+       return html_tag.empty() ? "span" : html_tag;

@@ -1,0 +1,50 @@
+--- a/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/native.rs
++++ b/third_party/rust/chromium_crates_io/vendor/typed-path-v0_12/src/native.rs
+@@ -3,19 +3,19 @@
+ 
+ mod non_utf8 {
+     /// [`Encoding`](crate::Encoding) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type NativeEncoding = crate::unix::UnixEncoding;
+ 
+     /// [`Path`](crate::Path) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type NativePath = crate::unix::UnixPath;
+ 
+     /// [`PathBuf`](crate::PathBuf) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type NativePathBuf = crate::unix::UnixPathBuf;
+ 
+     /// [`Component`](crate::Component) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type NativeComponent<'a> = crate::unix::UnixComponent<'a>;
+ 
+     /// [`Encoding`](crate::Encoding) that is native to the platform during compilation
+@@ -48,19 +48,19 @@
+ 
+ mod utf8 {
+     /// [`Utf8Path`](crate::Utf8Encoding) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type Utf8NativeEncoding = crate::unix::Utf8UnixEncoding;
+ 
+     /// [`Utf8Path`](crate::Utf8Path) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type Utf8NativePath = crate::unix::Utf8UnixPath;
+ 
+     /// [`Utf8PathBuf`](crate::Utf8PathBuf) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type Utf8NativePathBuf = crate::unix::Utf8UnixPathBuf;
+ 
+     /// [`Utf8Component`](crate::Utf8Component) that is native to the platform during compilation
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "gtos"))]
+     pub type Utf8NativeComponent<'a> = crate::unix::Utf8UnixComponent<'a>;
+ 
+     /// [`Utf8Path`](crate::Utf8Encoding) that is native to the platform during compilation

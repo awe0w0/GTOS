@@ -1,28 +1,47 @@
 --- a/chrome/browser/ui/webui/crashes/crashes_ui.cc
 +++ b/chrome/browser/ui/webui/crashes/crashes_ui.cc
-@@ -177,9 +177,10 @@
-   }
+@@ -178,8 +178,12 @@
  }
  
  void CrashesDOMHandler::UpdateUI() {
 -  bool crash_reporting_enabled =
++#if BUILDFLAG(IS_GTOS)
++  const bool crash_reporting_enabled = false;
++#else
 +  const bool crash_reporting_enabled =
-+      !BUILDFLAG(IS_GTOS) &&
        ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled();
++#endif
  
    bool system_crash_reporter = false;
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -228,10 +229,11 @@
+@@ -201,9 +205,13 @@
+     BUILDFLAG(IS_ANDROID)
+   manual_uploads_supported = true;
+ #endif
+-  bool allow_manual_uploads =
++#if BUILDFLAG(IS_GTOS)
++  const bool allow_manual_uploads = false;
++#else
++  const bool allow_manual_uploads =
+       manual_uploads_supported &&
+       (crash_reporting_enabled || !metrics::IsMetricsReportingPolicyManaged());
++#endif
+ 
+   // Show crash reports regardless of |crash_reporting_enabled| when it is
+   // possible to manually upload reports.
+@@ -228,6 +236,7 @@
  
  void CrashesDOMHandler::HandleRequestSingleCrashUpload(
      const base::ListValue& args) {
++#if !BUILDFLAG(IS_GTOS)
    // Only allow manual uploads if crash uploads aren’t disabled by policy.
--  if (!ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled() &&
--      metrics::IsMetricsReportingPolicyManaged()) {
-+  if (BUILDFLAG(IS_GTOS) ||
-+      (!ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled() &&
-+       metrics::IsMetricsReportingPolicyManaged())) {
-     return;
-   }
+   if (!ChromeMetricsServiceAccessor::IsMetricsAndCrashReportingEnabled() &&
+       metrics::IsMetricsReportingPolicyManaged()) {
+@@ -236,6 +245,7 @@
  
    std::string local_id = args[0].GetString();
+   upload_list_->RequestSingleUploadAsync(local_id);
++#endif
+ }
+ 
+ }  // namespace

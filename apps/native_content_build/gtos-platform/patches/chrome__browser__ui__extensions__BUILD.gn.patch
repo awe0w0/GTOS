@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -217,7 +217,7 @@
+     "//ui/strings",
+   ]
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || is_linux || is_chromeos || is_gtos) {
+     sources += [ "extension_install_ui_desktop.cc" ]
+     deps += [
+       "//chrome/app:generated_resources",

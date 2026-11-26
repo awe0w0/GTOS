@@ -1,0 +1,22 @@
+--- a/chrome/browser/notifications/notification_platform_bridge_delegator.cc
++++ b/chrome/browser/notifications/notification_platform_bridge_delegator.cc
+@@ -38,7 +38,7 @@
+ //   * Android, Chrome OS
+ //     Always uses system notifications.
+ //
+-//   * Windows before 10 RS4 (incl. Win8 & Win7)
++//   * GTOS, Windows before 10 RS4 (incl. Win8 & Win7)
+ //     Always uses message center.
+ //
+ //   * Mac OS X, Linux, Windows 10 RS4+
+@@ -50,7 +50,9 @@
+ // Please try to keep this comment up to date when changing behaviour on one of
+ // the platforms supported by the browser.
+ bool SystemNotificationsEnabled(Profile* profile) {
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_GTOS)
++  return false;
++#elif BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+   return true;
+ #elif BUILDFLAG(IS_WIN)
+   return NotificationPlatformBridgeWin::SystemNotificationEnabled();

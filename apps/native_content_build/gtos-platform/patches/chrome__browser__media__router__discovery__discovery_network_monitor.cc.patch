@@ -1,0 +1,39 @@
+--- a/chrome/browser/media/router/discovery/discovery_network_monitor.cc
++++ b/chrome/browser/media/router/discovery/discovery_network_monitor.cc
+@@ -17,6 +17,7 @@
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/default_tick_clock.h"
++#include "build/build_config.h"
+ #include "chrome/browser/media/router/discovery/discovery_network_list.h"
+ #include "content/public/browser/network_service_instance.h"
+ #include "crypto/hash.h"
+@@ -90,10 +91,15 @@
+ }
+ 
+ DiscoveryNetworkMonitor::DiscoveryNetworkMonitor()
++#if BUILDFLAG(IS_GTOS)
++    // GTOS does not expose discovery network IDs for local cast interfaces.
++    : DiscoveryNetworkMonitor(nullptr) {}
++#else
+     : DiscoveryNetworkMonitor(&GetDiscoveryNetworkInfoList) {}
++#endif
+ 
+ DiscoveryNetworkMonitor::DiscoveryNetworkMonitor(NetworkInfoFunction strategy)
+-    : network_id_(kNetworkIdDisconnected),
++    : network_id_(strategy ? kNetworkIdDisconnected : kNetworkIdUnknown),
+       observers_(new base::ObserverListThreadSafe<Observer>(
+           base::ObserverListPolicy::EXISTING_ONLY)),
+       task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
+@@ -148,8 +154,9 @@
+ std::string DiscoveryNetworkMonitor::UpdateNetworkInfo() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+-  auto network_info_list = network_info_function_();
+-  auto network_id = ComputeNetworkId(network_info_list);
++  auto network_id = network_info_function_
++                        ? ComputeNetworkId(network_info_function_())
++                        : kNetworkIdUnknown;
+ 
+   // Although we are called with CONTINUE_ON_SHUTDOWN, none of these fields will
+   // disappear out from under us since |g_discovery_monitor| is declared with

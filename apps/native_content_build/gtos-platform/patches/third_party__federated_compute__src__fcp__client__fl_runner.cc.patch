@@ -1,0 +1,32 @@
+--- a/third_party/federated_compute/src/fcp/client/fl_runner.cc
++++ b/third_party/federated_compute/src/fcp/client/fl_runner.cc
+@@ -19,6 +19,10 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <fstream>
++
++#if defined(__GTOS__)
++#include "tools/gtos_native_sdk/file-output.hpp"
++#endif
+ #include <functional>
+ #include <ios>
+ #include <memory>
+@@ -581,11 +585,18 @@
+   ABSL_ASSIGN_OR_RETURN(absl::StatusOr<std::string> filename,
+                         files->CreateTempFile("init", ".ckp"));
+   // Write the checkpoint data to the file.
++#if defined(__GTOS__)
++  gtos::native::FileOutput checkpoint_stream(filename->c_str());
++#else
+   std::fstream checkpoint_stream(*filename, std::ios_base::out);
++#endif
+   if (!(checkpoint_stream << checkpoint).good()) {
+     return absl::InvalidArgumentError("Failed to write to file");
+   }
+   checkpoint_stream.close();
++  if (checkpoint_stream.fail()) {
++    return absl::InternalError("Failed to close the checkpoint file");
++  }
+   return filename;
+ }
+ 

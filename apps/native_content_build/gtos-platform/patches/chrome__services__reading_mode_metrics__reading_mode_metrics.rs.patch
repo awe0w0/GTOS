@@ -1,0 +1,26 @@
+--- a/chrome/services/reading_mode_metrics/reading_mode_metrics.rs
++++ b/chrome/services/reading_mode_metrics/reading_mode_metrics.rs
+@@ -1,6 +1,8 @@
+ // Copyright 2026 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
++
++#![cfg_attr(target_os = "gtos", feature(restricted_std))]
+ 
+ #[cxx::bridge(namespace = "reading_mode")]
+ mod ffi {
+@@ -63,10 +65,10 @@
+             if a_words[i - 1] == b_words[j - 1] {
+                 curr_row[j] = prev_row[j - 1] + 1;
+             } else {
+-                curr_row[j] = std::cmp::max(prev_row[j], curr_row[j - 1]);
+-            }
+-        }
+-        std::mem::swap(&mut prev_row, &mut curr_row);
++                curr_row[j] = core::cmp::max(prev_row[j], curr_row[j - 1]);
++            }
++        }
++        core::mem::swap(&mut prev_row, &mut curr_row);
+     }
+     prev_row[n]
+ }

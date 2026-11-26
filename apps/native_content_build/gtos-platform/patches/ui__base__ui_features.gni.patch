@@ -1,0 +1,11 @@
+--- a/ui/base/ui_features.gni
++++ b/ui/base/ui_features.gni
+@@ -28,7 +28,7 @@
+ 
+   # Whether the message center should be included for displaying notifications.
+   enable_message_center =
+-      is_win || is_mac || is_linux || is_chromeos || is_fuchsia
++      is_win || is_mac || is_linux || is_chromeos || is_fuchsia || is_gtos
+ 
+   enable_hidpi = true
+ }

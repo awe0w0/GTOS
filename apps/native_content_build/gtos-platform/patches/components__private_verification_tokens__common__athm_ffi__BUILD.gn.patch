@@ -1,0 +1,13 @@
+--- a/components/private_verification_tokens/common/athm_ffi/BUILD.gn
++++ b/components/private_verification_tokens/common/athm_ffi/BUILD.gn
+@@ -20,6 +20,10 @@
+     cpp_namespace = "private_verification_tokens"
+   }
+   deps = [ "//third_party/anonymous_tokens:athm" ]
++  if (is_gtos) {
++    configs -= [ "//build/config/compiler:disallow_unstable_features" ]
++    rustflags = [ "-Zallow-features=restricted_std" ]
++  }
+   visibility = [
+     ":*",
+     "//components/private_verification_tokens/common:*",

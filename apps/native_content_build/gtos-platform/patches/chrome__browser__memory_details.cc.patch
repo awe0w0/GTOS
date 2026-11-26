@@ -1,0 +1,76 @@
+--- a/chrome/browser/memory_details.cc
++++ b/chrome/browser/memory_details.cc
+@@ -16,6 +16,7 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/thread_pool.h"
++#include "base/version_info/version_info.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/strings/grit/components_strings.h"
+@@ -221,6 +222,39 @@
+        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+       base::BindOnce(&MemoryDetails::CollectProcessData, this, child_info));
+ }
++
++
++#if BUILDFLAG(IS_GTOS)
++MemoryDetails::MemoryDetails() = default;
++
++ProcessData* MemoryDetails::ChromeBrowser() {
++  return &process_data_.front();
++}
++
++void MemoryDetails::CollectProcessData(
++    const std::vector<ProcessMemoryInformation>& child_info) {
++  // GTOS does not expose a system process directory. Use the list already
++  // collected from Chromium's child process hosts.
++  process_data_.clear();
++  auto& browser = process_data_.emplace_back();
++  browser.name = base::ASCIIToUTF16(version_info::GetProductName());
++  browser.process_name = u"chrome";
++  auto& current = browser.processes.emplace_back();
++  current.pid = base::GetCurrentProcId();
++  current.num_processes = 1;
++  current.process_type = content::PROCESS_TYPE_BROWSER;
++  std::set<base::ProcessId> seen = {current.pid};
++  for (const auto& child : child_info) {
++    if (child.pid && seen.insert(child.pid).second) {
++      browser.processes.push_back(child);
++      browser.processes.back().num_processes = 1;
++    }
++  }
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE,
++      base::BindOnce(&MemoryDetails::CollectChildInfoOnUIThread, this));
++}
++#endif  // BUILDFLAG(IS_GTOS)
+ 
+ MemoryDetails::~MemoryDetails() = default;
+ 
+@@ -266,6 +300,25 @@
+   DCHECK(BrowserThread::CurrentlyOn(BrowserThread::UI));
+   ProcessData* const chrome_browser = ChromeBrowser();
+ 
++#if BUILDFLAG(IS_GTOS)
++  std::set<base::ProcessId> seen;
++  for (const auto& process : chrome_browser->processes) {
++    seen.insert(process.pid);
++  }
++  for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
++       it.Advance()) {
++    auto* host = it.GetCurrentValue();
++    const auto& process = host->GetProcess();
++    if (host->IsReady() && process.IsValid() && process.Pid() &&
++        seen.insert(process.Pid()).second) {
++      auto& info = chrome_browser->processes.emplace_back();
++      info.pid = process.Pid();
++      info.num_processes = 1;
++      info.process_type = content::PROCESS_TYPE_RENDERER;
++    }
++  }
++#endif
++
+   // First pass, collate the widgets by process ID.
+   std::map<base::ProcessId, std::vector<RenderWidgetHost*>> widgets_by_pid;
+   std::unique_ptr<content::RenderWidgetHostIterator> widget_it(

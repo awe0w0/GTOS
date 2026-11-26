@@ -1,0 +1,18 @@
+--- a/chrome/browser/net/proxy_service_factory.cc
++++ b/chrome/browser/net/proxy_service_factory.cc
+@@ -58,10 +58,14 @@
+ #if BUILDFLAG(IS_CHROMEOS)
+   return std::make_unique<ash::ProxyConfigServiceImpl>(
+       profile_prefs, local_state_prefs, nullptr);
++#elif BUILDFLAG(ENTERPRISE_PROXY)
++  return std::make_unique<PrefProxyConfigTrackerImpl>(
++      profile_prefs, /*proxy_config_service_task_runner=*/nullptr,
++      policy_service, enterprise_proxy_service);
+ #else
+   return std::make_unique<PrefProxyConfigTrackerImpl>(
+       profile_prefs, /*proxy_config_service_task_runner=*/nullptr,
+-      policy_service, enterprise_proxy_service);
++      policy_service);
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -66,7 +66,7 @@
+     }
+   }
+ 
+-  if (is_linux) {
++  if (is_linux || is_gtos) {
+     sources = [ "version_updater_basic.cc" ]
+   }
+ }

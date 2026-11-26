@@ -1,0 +1,56 @@
+--- a/chrome/browser/ui/views/chrome_views_delegate_linux.cc
++++ b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
+@@ -4,22 +4,27 @@
+ 
+ #include "chrome/browser/ui/views/chrome_views_delegate.h"
+ 
++#include "base/feature_list.h"
++#include "build/build_config.h"
++#include "chrome/browser/ui/views/native_widget_factory.h"
++#include "ui/base/ui_base_features.h"
++#include "ui/ozone/public/ozone_platform.h"
++#include "ui/views/widget/widget_delegate.h"
++
++#if BUILDFLAG(IS_LINUX)
+ #include "base/environment.h"
+-#include "base/feature_list.h"
+ #include "base/nix/xdg_util.h"
+ #include "build/branding_buildflags.h"
+-#include "chrome/browser/ui/views/native_widget_factory.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/grit/chrome_unscaled_resources.h"
+ #include "components/version_info/channel.h"
+ #include "ui/base/resource/resource_bundle.h"
+-#include "ui/base/ui_base_features.h"
+ #include "ui/linux/linux_ui.h"
+-#include "ui/ozone/public/ozone_platform.h"
+-#include "ui/views/widget/widget_delegate.h"
++#endif
+ 
+ namespace {
+ 
++#if BUILDFLAG(IS_LINUX)
+ // Returns true if the window manager forcefully draws a title bar over
+ // maximized windows, in which case Chrome must not draw its own caption
+ // buttons.
+@@ -44,7 +49,6 @@
+   return desktop_env == base::nix::DESKTOP_ENVIRONMENT_UNITY;
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
+ int GetWindowIconResourceId() {
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+   switch (chrome::GetChannel()) {
+@@ -109,6 +113,7 @@
+ }
+ #endif  // BUILDFLAG(IS_LINUX)
+ 
++#if BUILDFLAG(IS_LINUX)
+ bool ChromeViewsDelegate::WindowManagerProvidesTitleBar(bool maximized) {
+   // On Ubuntu Unity, the system always provides a title bar for
+   // maximized windows.
+@@ -123,3 +128,4 @@
+       WindowManagerDrawsTitleBarOverMaximizedWindows();
+   return window_manager_draws_title_bar;
+ }
++#endif  // BUILDFLAG(IS_LINUX)

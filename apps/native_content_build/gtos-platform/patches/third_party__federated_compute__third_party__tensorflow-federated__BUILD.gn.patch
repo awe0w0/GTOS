@@ -1,0 +1,15 @@
+--- a/third_party/federated_compute/third_party/tensorflow-federated/BUILD.gn
++++ b/third_party/federated_compute/third_party/tensorflow-federated/BUILD.gn
+@@ -40,6 +40,12 @@
+     "//third_party/abseil-cpp:absl",
+     "//third_party/protobuf:protobuf_lite",
+   ]
++  if (is_gtos) {
++    deps += [
++      "//build/config/gtos/runtime:native_file_input",
++      "//build/config/gtos/runtime:native_file_output",
++    ]
++  }
+ }
+ 
+ source_set("tensorflow_federated") {
