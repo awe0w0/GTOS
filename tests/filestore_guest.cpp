@@ -293,6 +293,42 @@ namespace {
         Require(f>0&&(uint32_t)f>stale&&files.Close(11,stale)==LFS_ERR_BADF,"remount does not resurrect previous handle");
         Require(files.Close(11,f)==0&&files.Unmount()==0,"remount close");
     }
+    void CheckBrowserHandleTable(ObservedDisk& disk) {
+        constexpr uint32_t capacity=FileStore::BrowserMaximumHandles;
+        constexpr uint32_t cacheBytes=FileStore::BlockCacheBytes(FileStore::BlockSize,capacity);
+        static FileStore::BrowserHandles handles;
+        static FileStore files(&handles);
+        static uint8_t cache[cacheBytes+1];
+        cache[cacheBytes]=0xE3;
+        FileStore::BlockCaches supplied={FileStore::BlockSize,cache,cacheBytes-1};
+        Require(files.Mount(&disk,8,2048,true,nullptr,&supplied)==LFS_ERR_INVAL,
+                "reject a cache shorter than the expanded table requires");
+        supplied.length=cacheBytes;
+        Require(files.Mount(&disk,8,2048,true,nullptr,&supplied)==0,"mount expanded browser table");
+        int32_t first=0;
+        for (uint32_t i=1;i<capacity;i++) {
+            int32_t handle=files.Open(55,"/browser/session.bin",FileStore::Read);
+            Require(handle>0,"open through the expanded resource table");
+            if (i==1) first=handle;
+        }
+        const int32_t peer=files.Open(66,"/browser/session.bin",FileStore::Read);
+        Require(peer>0&&files.OpenCount()==capacity,"expanded table fills with two owners");
+        Require(files.ReadFile(66,peer,copy,4)==4&&Equal(data,copy,4),
+                "last resource owns a working cache");
+        Require(files.Close(55,peer)==LFS_ERR_BADF&&files.Duplicate(66,peer)==FileStore::TooManyHandles
+                &&files.OpenDirectory(55,"/browser")==FileStore::TooManyHandles,
+                "enforce ownership and the shared capacity");
+        Require(files.Close(55,first)==0,"release a slot to reuse");
+        const int32_t directory=files.OpenDirectory(55,"/browser");
+        Require(directory>first&&files.Close(55,first)==LFS_ERR_BADF&&files.OpenCount()==capacity,
+                "a reused slot never revives its old handle");
+        const auto reclaimed=files.Reclaim(55);
+        Require(reclaimed.released==capacity-1&&!reclaimed.error&&files.OpenCount()==1,
+                "reclaim every expanded handle belonging to the departing owner");
+        Require(files.ReadFile(66,peer,copy,4)==4&&Equal(data+4,copy,4)
+                &&files.Close(66,peer)==0&&files.Unmount()==0&&cache[cacheBytes]==0xE3,
+                "peer survives reclaim and external cache stays bounded");
+    }
     void ReadOnlyFixture(FileStore& files,ObservedDisk& disk) {
         Require(files.Mount(&disk,8,2048,true)==0,"read only mount");
         uint32_t before=disk.writes;
@@ -376,7 +412,10 @@ extern "C" void NativeProcessSmoke(void* info,uint32_t magic) {
         while (*p&&!(p[0]=='c'&&p[1]=='u'&&p[2]=='t'&&p[3]=='=')) p++;
         uint32_t count=0;if (*p) { p+=4;while (*p>='0'&&*p<='9') count=count*10+(*p++-'0'); }
         CutFixture(files,disk,count);
-    } else if (writer) WriteFixture(files,disk);
+    } else if (writer) {
+        WriteFixture(files,disk);
+        CheckBrowserHandleTable(disk);
+    }
     else {
         ReadOnlyFixture(files,disk);
         FailureFixture(files,disk);

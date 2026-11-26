@@ -1,13 +1,17 @@
 {
-  "lock_sha256": "23df71c001b5907284a0e35ecb072aa10ff21e343125ba6ce21f4965fe8cd342",
   "files": {
-    "include/storage/filestore.h": "29cd417f3205ce4b6ca20be8f62a0cf81b018d30d920228ede3223a4e535d818",
-    "src/storage/filestore.cpp": "ec1a7d7bb750404cac16b2681b376612b5d5d264ea5d0f48518f53e4d0a61300",
-    "tests/filestore_guest.cpp": "476a8db18e09643c88330ea4676159498eec5c631333e7ac1f5cbe780c356b32",
-    "tools/build-filestore-probe.py": "6f8eeddd597508ec349e1d25215627d6568bfc1dd47ec8416b2320a60dd8974d",
-    "Makefile": "afbf866aebd5e58dabf100f89edf8c789c3fbf10f892a81917c1066597b6f7e2",
-    "include/hardwarecommunication/port.h": "024c651b7b87423b2add17ee7624596727d6ade3ee2cd4aa40088b15504c25ea",
-    "src/drivers/ata.cpp": "d817a5d4d3243a0b9c3b60186f707ced80dacca35f6a3c35381fe051623df3be",
-    "src/hardwarecommunication/port.cpp": "324c267b29382aca2999500ddac1ba24e019282157dc312811a56c85ba921980"
-  }
+    "Makefile": "c583e3e7b8de3095261127e10d602165e5ebc7698f36f8b9d1833407b3c6c716",
+    "include/drivers/ata.h": "d2e9a159d9ae3e215ea44a03a3d0e712afb26b82766fc79ca3fa28d2566465c5",
+    "include/hardwarecommunication/port.h": "4c48e6a0f1ff7f769e39c0a808a9a7ae040fceb25edea2a2ec3ead9f606e4000",
+    "include/storage/blockdevice.h": "4767cec6a4b62cf257db89c0844eeb79a69932901efa52b5a428569e1391a683",
+    "include/storage/filestore.h": "8454c4c1228b5acad47c1f44d72c031a044a33428d0dc619b9b3257fc336f6dd",
+    "include/storage/littlefs/lfs.h": "9c578b8cf3e0f2cdf8417a984da347f8fda246dc41aeb9e004c7817f0a5093c0",
+    "src/drivers/ata.cpp": "76bcacff3f879cf90d0ade1dc722f1671a61da6e5383afccad58b6c9b55e0a2a",
+    "src/hardwarecommunication/port.cpp": "b018f3b842ec04d5c7e8f0d6803e574cd1b824b2c4c8441e32cc586905364d25",
+    "src/storage/filestore.cpp": "6d8e3fc1db8842a5a56c0fddbd38ef5d82aa9459407bfa9956d572e596edaf6d",
+    "src/storage/littlefs/lfs.c": "af655542ace981ef3cc4d832700c52c59a07049c6cbe59d4b426fcadc2006613",
+    "tests/filestore_guest.cpp": "ef152195cbaa6bd582715247837b68e49feb3328d0dc36310f3b763fe56ea1e7",
+    "tools/build-filestore-probe.py": "6f8eeddd597508ec349e1d25215627d6568bfc1dd47ec8416b2320a60dd8974d"
+  },
+  "lock_sha256": "23df71c001b5907284a0e35ecb072aa10ff21e343125ba6ce21f4965fe8cd342"
 }

@@ -2,11 +2,14 @@
 #include <memory/criticalsection.h>
 using namespace gtos::storage;
 using gtos::memory::InterruptGuard;
-FileStore::FileStore():disk(0),firstSector(0),volumeSectors(0),nextHandle(1),mounted(false),readOnly(false),
-                        fileCaches(nullptr) {
+FileStore::FileStore(BrowserHandles* browserHandles)
+    :disk(0),firstSector(0),volumeSectors(0),nextHandle(1),mounted(false),readOnly(false),fileCaches(nullptr),
+     slots(browserHandles?browserHandles->slots:localSlots),
+     resources(browserHandles?browserHandles->resources:localResources),
+     handleLimit(browserHandles?BrowserMaximumHandles:MaximumHandles) {
     gtos_lfs_memset(&filesystem,0,sizeof(filesystem));gtos_lfs_memset(&config,0,sizeof(config));
-    gtos_lfs_memset(slots,0,sizeof(slots));
-    gtos_lfs_memset(resources,0,sizeof(resources));
+    gtos_lfs_memset(slots,0,handleLimit*sizeof(*slots));
+    gtos_lfs_memset(resources,0,handleLimit*sizeof(*resources));
     gtos_lfs_memset(eraseCache,255,sizeof(eraseCache));
 }
 int32_t FileStore::Configure(BlockDevice* device,uint32_t first,uint32_t sectors,bool protect,const BlockCaches* caches) {
@@ -14,8 +17,9 @@ int32_t FileStore::Configure(BlockDevice* device,uint32_t first,uint32_t sectors
     if (blockBytes!=BlockSize&&blockBytes!=GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES
         &&blockBytes!=GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES) return LFS_ERR_INVAL;
     const uint32_t blockSectors=blockBytes/SectorSize;
-    if (caches&&(!caches->buffer||caches->length<BlockCacheBytes(blockBytes)
-        ||BlockCacheBytes(blockBytes)>~(__UINTPTR_TYPE__)0-(__UINTPTR_TYPE__)caches->buffer)) return LFS_ERR_INVAL;
+    const uint32_t cacheBytes=RequiredBlockCacheBytes(blockBytes);
+    if (caches&&(!caches->buffer||caches->length<cacheBytes
+        ||cacheBytes>~(__UINTPTR_TYPE__)0-(__UINTPTR_TYPE__)caches->buffer)) return LFS_ERR_INVAL;
     if (!device||first%SectorsPerBlock||sectors%blockSectors||sectors<2*blockSectors
         ||first>device->SectorCount()||sectors>device->SectorCount()-first) return LFS_ERR_INVAL;
     disk=device;firstSector=first;volumeSectors=sectors;readOnly=protect;
@@ -90,7 +94,7 @@ int32_t FileStore::Mount(BlockDevice* device,uint32_t first,uint32_t sectors,boo
 }
 uint32_t FileStore::OpenCount() const {
     InterruptGuard guard;uint32_t count=0;
-    for (uint32_t i=0;i<MaximumHandles;i++) if (slots[i].handle) count++;
+    for (uint32_t i=0;i<handleLimit;i++) if (slots[i].handle) count++;
     return count;
 }
 int32_t FileStore::Unmount() {
@@ -110,7 +114,7 @@ int32_t FileStore::ValidPath(const char* path) {
 }
 FileStore::Slot* FileStore::FindSlot(uint32_t owner,uint32_t handle) {
     if (!mounted||!owner||!handle) return 0;
-    for (uint32_t i=0;i<MaximumHandles;i++)
+    for (uint32_t i=0;i<handleLimit;i++)
         if (slots[i].handle==handle&&slots[i].owner==owner) return slots+i;
     return 0;
 }
@@ -119,11 +123,11 @@ FileStore::Resource* FileStore::Find(uint32_t owner,uint32_t handle,uint32_t kin
     return slot&&(!kind||slot->resource->kind==kind)?slot->resource:0;
 }
 FileStore::Slot* FileStore::FreeSlot() {
-    for (uint32_t i=0;i<MaximumHandles;i++) if (!slots[i].handle) return slots+i;
+    for (uint32_t i=0;i<handleLimit;i++) if (!slots[i].handle) return slots+i;
     return 0;
 }
 FileStore::Resource* FileStore::FreeResource() {
-    for (uint32_t i=0;i<MaximumHandles;i++) if (!resources[i].references) return resources+i;
+    for (uint32_t i=0;i<handleLimit;i++) if (!resources[i].references) return resources+i;
     return 0;
 }
 namespace {
@@ -151,7 +155,7 @@ int32_t FileStore::Open(uint32_t owner,const char* path,uint32_t flags) {
     resource->config.buffer=fileCaches?fileCaches+(resource-resources)*config.cache_size:resource->cache;
     error=lfs_file_opencfg(&filesystem,&resource->file,path,flags&~(Temporary|Locked),&resource->config);if (error) return error;
     if (flags&Locked) {
-        for (uint32_t i=0;i<MaximumHandles;i++) {
+        for (uint32_t i=0;i<handleLimit;i++) {
             const Resource& other=resources[i];
             if (!other.references||!other.locked||!SameRegularFile(resource->file,other.file)) continue;
             error=lfs_file_close(&filesystem,&resource->file);
@@ -234,7 +238,7 @@ int32_t FileStore::CloseSlot(Slot& slot) {
     const bool changed=resource.kind==LFS_TYPE_REG&&resource.mode!=Read
         &&(resource.file.flags&(LFS_F_DIRTY|LFS_F_WRITING));
     int32_t error=resource.kind==LFS_TYPE_REG?lfs_file_close(&filesystem,&resource.file):lfs_dir_close(&filesystem,&resource.directory);
-    if (!error&&changed) RefreshReaders(resources,MaximumHandles,resource);
+    if (!error&&changed) RefreshReaders(resources,handleLimit,resource);
     // Upstream close unlinks even after sync failure; always invalidate the handle.
     resource.kind=0;resource.mode=0;return error;
 }
@@ -244,7 +248,7 @@ int32_t FileStore::Close(uint32_t owner,uint32_t handle) {
 FileStore::ReclaimResult FileStore::Reclaim(uint32_t owner) {
     InterruptGuard guard;ReclaimResult result={0,0};
     if (!mounted||!owner) { result.error=LFS_ERR_BADF;return result; }
-    for (uint32_t i=0;i<MaximumHandles;i++) if (slots[i].handle&&slots[i].owner==owner) {
+    for (uint32_t i=0;i<handleLimit;i++) if (slots[i].handle&&slots[i].owner==owner) {
         int32_t error=CloseSlot(slots[i]);result.released++;
         if (error&&!result.error) result.error=error;
     }
@@ -332,7 +336,7 @@ int32_t FileStore::Sync(uint32_t owner,uint32_t handle) {
     if (!slot) return LFS_ERR_BADF;
     const bool changed=slot->mode!=Read&&(slot->file.flags&(LFS_F_DIRTY|LFS_F_WRITING));
     int32_t error=lfs_file_sync(&filesystem,&slot->file);
-    if (!error&&changed) RefreshReaders(resources,MaximumHandles,*slot);
+    if (!error&&changed) RefreshReaders(resources,handleLimit,*slot);
     return error;
 }
 void FileStore::CopyInfo(Info& to,const lfs_info& from) {

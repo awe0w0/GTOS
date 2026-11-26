@@ -16,7 +16,7 @@ namespace gtos { namespace storage {
 // The identified device and its exclusively owned volume must outlive Mount.
 class FileStore {
 public:
-    enum { SectorSize=512, BlockSize=4096, SectorsPerBlock=8, MaximumHandles=64, PathLimit=512 };
+    enum { SectorSize=512, BlockSize=4096, SectorsPerBlock=8, MaximumHandles=64, BrowserMaximumHandles=256, PathLimit=512 };
     enum Error { Busy=-16, TooManyHandles=-24, ReadOnly=-30, Overflow=-75 };
     enum OpenFlag { Read=1, Write=2, ReadWrite=3, Create=0x100, Exclusive=0x200, Truncate=0x400, Append=0x800, Temporary=0x1000, Locked=0x2000 };
     struct Info { uint32_t type,size;char name[256]; };
@@ -27,7 +27,9 @@ public:
         uint8_t* buffer;
         uint32_t length;
     };
-    static constexpr uint32_t BlockCacheBytes(uint32_t blockBytes) { return (MaximumHandles+2)*blockBytes; }
+    static constexpr uint32_t BlockCacheBytes(uint32_t blockBytes, uint32_t handles=MaximumHandles) {
+        return (handles+2)*blockBytes;
+    }
 private:
     friend struct FileStoreDescriptorFixture;
     struct Resource {
@@ -39,6 +41,13 @@ private:
         uint8_t cache[SectorSize];
     };
     struct Slot { uint32_t owner,handle;Resource* resource; };
+public:
+    class BrowserHandles {
+        friend class FileStore;
+        Slot slots[BrowserMaximumHandles];
+        Resource resources[BrowserMaximumHandles];
+    };
+private:
     BlockDevice* disk;
     uint32_t firstSector,volumeSectors,nextHandle;
     bool mounted,readOnly;
@@ -46,8 +55,11 @@ private:
     lfs_config config;
     uint8_t* fileCaches;
     uint8_t readCache[SectorSize],progCache[SectorSize],lookahead[128],eraseCache[BlockSize];
-    Slot slots[MaximumHandles];
-    Resource resources[MaximumHandles];
+    Slot localSlots[MaximumHandles];
+    Resource localResources[MaximumHandles];
+    Slot* const slots;
+    Resource* const resources;
+    const uint32_t handleLimit;
     FileStore(const FileStore&);
     FileStore& operator=(const FileStore&);
     int32_t Configure(BlockDevice* device,uint32_t first,uint32_t sectors,bool protect,const BlockCaches* caches);
@@ -64,7 +76,9 @@ private:
     static int SyncBlock(const lfs_config* cfg);
     static void CopyInfo(Info& to,const lfs_info& from);
 public:
-    FileStore();
+    // An expanded table belongs exclusively to this store and must outlive it.
+    explicit FileStore(BrowserHandles* browserHandles=nullptr);
+    uint32_t RequiredBlockCacheBytes(uint32_t blockBytes) const { return BlockCacheBytes(blockBytes,handleLimit); }
     // Never formats implicitly. Format is an explicit destructive operation.
     int32_t Format(BlockDevice* device,uint32_t first,uint32_t sectors,const BlockCaches* caches=nullptr);
     // An optional allocation bitmap belongs exclusively to this mount and

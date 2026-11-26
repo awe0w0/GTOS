@@ -605,6 +605,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     // Both the mounted store and its endpoint must live through every Reap.
     struct Volume {
         storage::BlockHeaderCache disk;
+        storage::FileStore::BrowserHandles* const browserHandles;
         storage::FileStore store;
         uint8_t bulkRead[GTOS_FILE_BULK_READ_LIMIT];
         process::NativeFiles files;
@@ -613,16 +614,23 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
 
         Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
+             browserHandles(writeDirectory ? new storage::FileStore::BrowserHandles : nullptr),
+             store(browserHandles),
              files(store,writeDirectory,&bulkRead),
-             caches{size,nullptr,storage::FileStore::BlockCacheBytes(size)} {}
+             caches{size,nullptr,store.RequiredBlockCacheBytes(size)} {}
         ~Volume() {
             if (caches.buffer && !frames.freeContiguous((uint32_t)caches.buffer,caches.length/4096))
                 printf("CONTENT ASSET CACHE REAP FAILED\n");
+            delete browserHandles;
         }
     };
     const char* profile = chromium ? GTOS_CHROMIUM_PROFILE_DIRECTORY : nullptr;
     Volume *volume = new Volume(disk,blockBytes,profile);
     if (!volume) return false;
+    if (chromium && !volume->browserHandles) {
+        delete volume;
+        return false;
+    }
     // Reserve the mount's buffers separately from the desktop heap, in the
     // identity-mapped kernel range used by the block drivers.
     uint32_t bufferAddress = 0;
