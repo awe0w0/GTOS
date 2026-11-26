@@ -208,6 +208,7 @@ if platform:
         'components/policy/tools/generate_policy_source.py',
         'components/policy/tools/generate_policy_source_test.py',
         'components/policy/tools/generate_policy_source_test_data.py',
+        'content/renderer/renderer_main.cc',
     )
     if browser_core:
         # Refresh these patches even when the inherited Content view is older.

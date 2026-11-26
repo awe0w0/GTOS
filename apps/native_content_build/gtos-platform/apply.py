@@ -248,6 +248,7 @@ INPUTS = {
     'content/browser/scheduler/responsiveness/native_event_observer.cc': '2f278146f498837f6078cf65eedb4752ba76a1987d1e79222d19d0bb56f94a53',
     'content/browser/scheduler/responsiveness/native_event_observer.h': 'b2e8a2ba7dd85c65ebbdd557a211dd630b6a9ece3d8c1c8edf00f346447fa65a',
     'content/renderer/BUILD.gn': '1353e1e2307cac6f02a7b85d0fce41159c6cbbdd84223ded2f9ffba28c196987',
+    'content/renderer/renderer_main.cc': '68f076ef228aad9d74643fb24181f3aa0433c4b9c49e6bffd490b07b4138c283',
     'content/shell/renderer/shell_render_frame_observer.cc': '2de42c455df1255576027f3dc1846fbdebfbc9ad0baaa12d0ee96fbae7120688',
     'content/shell/renderer/shell_content_renderer_client.cc': '1276b7e74d3be22a3167308bd61f9fab7a8bb9d6ae5e6fb4f8bf1c4ee05cebae',
     'third_party/libjpeg_turbo/BUILD.gn': 'e1d6fdfcfca57a2b6fc7138a7d1b1b1595e5206ac4acf2a6ff28f2e7bd2b948f',
