@@ -23,6 +23,8 @@
 #include "ui/display/types/native_display_delegate.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_code_conversion.h"
+#include "ui/events/ozone/layout/scoped_keyboard_layout_engine.h"
+#include "ui/events/ozone/layout/stub/stub_keyboard_layout_engine.h"
 #include "ui/events/platform/platform_event_source.h"
 #include "ui/gfx/client_native_pixmap_factory.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -447,6 +449,8 @@ class OzonePlatformGtos : public OzonePlatform {
     if (!params.single_process) {
       return false;
     }
+    keyboard_layout_ = std::make_unique<ScopedKeyboardLayoutEngine>(
+        std::make_unique<StubKeyboardLayoutEngine>());
     if (!PlatformEventSource::GetInstance()) {
       event_source_ = std::make_unique<GtosEventSource>();
     }
@@ -463,6 +467,7 @@ class OzonePlatformGtos : public OzonePlatform {
   StubOverlayManager overlays_;
   BitmapCursorFactory cursors_;
   StubInputController input_;
+  std::unique_ptr<ScopedKeyboardLayoutEngine> keyboard_layout_;
   std::unique_ptr<GtosEventSource> event_source_;
   std::unique_ptr<GpuPlatformSupportHost> gpu_support_;
 };

@@ -14,6 +14,7 @@ source_set("gtos") {
     "//ui/display",
     "//ui/events",
     "//ui/events:events_base",
+    "//ui/events/ozone/layout",
     "//ui/events/platform",
     "//ui/gfx",
     "//ui/gfx/geometry",
