@@ -37,6 +37,8 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'components/viz/service/display/direct_renderer.cc':
+        '4501f4772309e50b65f7d564a11375919200d19f00a7f07edc8bd001a539f03c',
     'chrome/app/generated_resources.grd':
         'b2b049d0baf52fb29923612c7e6fc4fc90c6a87b7f73ce0898c7fd080182f699',
     'chrome/browser/enterprise/signin/enterprise_signin_service.h':

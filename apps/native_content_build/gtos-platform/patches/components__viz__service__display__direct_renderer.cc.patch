@@ -1,0 +1,18 @@
+--- a/components/viz/service/display/direct_renderer.cc
++++ b/components/viz/service/display/direct_renderer.cc
+@@ -112,6 +112,15 @@ gfx::AxisTransform2d DirectRenderer::CalculateTargetToDeviceTransform(
+     const gfx::Rect& draw_rect,
+     const gfx::Size& viewport_size) {
++#if BUILDFLAG(IS_GTOS)
++  // At 1:1, the projection and viewport scales cancel. Keep exact pixel
++  // alignment so the software canvas does not classify translation as scaling.
++  if (!draw_rect.IsEmpty() && draw_rect.size() == viewport_size) {
++    return gfx::AxisTransform2d::FromScaleAndTranslation(
++        {1.0f, 1.0f}, {-static_cast<float>(draw_rect.x()),
++                        -static_cast<float>(draw_rect.y())});
++  }
++#endif
+   gfx::AxisTransform2d target_to_device_transform =
+       gfx::OrthoProjectionTransform(draw_rect.x(), draw_rect.right(),
+                                     draw_rect.y(), draw_rect.bottom());
+   target_to_device_transform.PostConcat(gfx::WindowTransform(
