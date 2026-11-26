@@ -16,6 +16,7 @@
 #include <process/loopback_abi.h>
 
 #include "base/containers/span.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -97,7 +98,8 @@ class ChannelGtos final : public Channel,
         !std::ranges::all_of(handles, [](const auto& item) {
           const auto& handle = item.handle();
           return handle.is_valid() &&
-                 (handle.is_gtos_shared_memory() || handle.is_gtos_stream());
+                 (handle.is_gtos_shared_memory() || handle.is_gtos_stream() ||
+                  handle.is_valid_platform_file());
         })) {
       PostFailure(Error::kDisconnected);
       return;
@@ -107,9 +109,11 @@ class ChannelGtos final : public Channel,
     for (auto& handle : handles) {
       auto platform = handle.TakeHandle();
       if (platform.is_gtos_stream()) {
-        item.grants.push_back({{}, platform.TakeGtosStream()});
+        item.grants.push_back({{}, platform.TakeGtosStream(), {}});
+      } else if (platform.is_valid_platform_file()) {
+        item.grants.push_back({{}, {}, platform.TakePlatformFile()});
       } else {
-        item.grants.push_back({platform.TakeGtosSharedMemory(), {}});
+        item.grants.push_back({platform.TakeGtosSharedMemory(), {}, {}});
       }
     }
     bool post = false;
@@ -237,6 +241,7 @@ class ChannelGtos final : public Channel,
   struct Grant {
     SharedHandle memory;
     ScopedGtosStream endpoint;
+    base::ScopedFD file;
   };
 
   struct Outgoing {
@@ -366,11 +371,17 @@ class ChannelGtos final : public Channel,
         auto& item = outgoing_.front();
         if (item.next_grant < item.grants.size()) {
           auto& grant = base::span(item.grants)[item.next_grant];
-          const int status = grant.endpoint.is_valid()
-              ? NativeCall(GTOS_SYS_LOOPBACK_STREAM_SEND, GtosLoopbackStreamRequest{
-                    GTOS_LOOPBACK_ABI_VERSION, stream_.get(), grant.endpoint.get()})
-              : NativeCall(GTOS_SYS_LOOPBACK_SHARED_SEND, GtosLoopbackSharedRequest{
-                    GTOS_LOOPBACK_ABI_VERSION, stream_.get(), grant.memory.get()});
+          int status;
+          if (grant.endpoint.is_valid()) {
+            status = NativeCall(GTOS_SYS_LOOPBACK_STREAM_SEND, GtosLoopbackStreamRequest{
+                GTOS_LOOPBACK_ABI_VERSION, stream_.get(), grant.endpoint.get()});
+          } else if (grant.file.is_valid()) {
+            status = NativeCall(GTOS_SYS_LOOPBACK_FILE_SEND, GtosLoopbackFileRequest{
+                GTOS_LOOPBACK_ABI_VERSION, stream_.get(), static_cast<unsigned>(grant.file.get())});
+          } else {
+            status = NativeCall(GTOS_SYS_LOOPBACK_SHARED_SEND, GtosLoopbackSharedRequest{
+                GTOS_LOOPBACK_ABI_VERSION, stream_.get(), grant.memory.get()});
+          }
           if (status == GTOS_LOOPBACK_ERR_AGAIN) {
             wait = kGrant;
             break;
@@ -379,8 +390,9 @@ class ChannelGtos final : public Channel,
             failed = true;
             break;
           }
-          // Streams move in the kernel. Shared memory leaves an owned copy here.
+          // The kernel moves stream and file handles and duplicates shared memory.
           std::ignore = grant.endpoint.release();
+          std::ignore = grant.file.release();
           grant.memory.reset();
           ++item.next_grant;
           continue;
@@ -440,6 +452,8 @@ class ChannelGtos final : public Channel,
         received = PlatformHandle(SharedHandle(grant.handle));
       } else if (grant.kind == GTOS_LOOPBACK_GRANT_STREAM) {
         received = PlatformHandle(ScopedGtosStream(grant.handle));
+      } else if (grant.kind == GTOS_LOOPBACK_GRANT_FILE) {
+        received = PlatformHandle(base::ScopedFD(static_cast<int>(grant.handle)));
       } else {
         return false;
       }
