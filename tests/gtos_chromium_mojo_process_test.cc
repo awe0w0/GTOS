@@ -8,11 +8,15 @@
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/read_only_shared_memory_region.h"
 #include "base/process/process.h"
 #include "base/task/single_thread_task_executor.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/thread.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "mojo/core/embedder/embedder.h"
 #include "mojo/core/embedder/scoped_ipc_support.h"
@@ -235,6 +239,12 @@ extern "C" int ChromeMain(int argc, const char** argv) {
   base::Thread io("MojoIPC");
   if (!io.StartWithOptions(base::Thread::Options(base::MessagePumpType::IO, 0))) {
     return 11;
+  }
+  if (!io.task_runner()->PostTask(FROM_HERE, base::BindOnce([] {
+        base::DisallowBaseSyncPrimitives();
+        Say("GTOS MOJO IO SYNC WAIT DISALLOWED\n");
+      }))) {
+    return 12;
   }
   int result;
   {

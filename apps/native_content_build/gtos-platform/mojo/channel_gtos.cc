@@ -18,6 +18,8 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/synchronization/lock.h"
 #include "base/task/current_thread.h"
 #include "base/task/single_thread_task_runner.h"
@@ -68,7 +70,6 @@ struct FrameHeader {
 static_assert(sizeof(FrameHeader) == 8);
 
 class ChannelGtos final : public Channel,
-                          public base::PlatformThread::Delegate,
                           public base::CurrentThread::DestructionObserver {
  public:
   ChannelGtos(Channel::Delegate* delegate, ConnectionParams parameters, HandlePolicy policy,
@@ -138,6 +139,101 @@ class ChannelGtos final : public Channel,
  private:
   enum WaitMask : unsigned { kRead = 1, kWrite = 2, kGrant = 4 };
 
+  class EventWaiter final : public base::RefCountedThreadSafe<EventWaiter>,
+                            public base::PlatformThread::Delegate {
+   public:
+    EventWaiter(ScopedEvent wake, ScopedEvent read, ScopedEvent write,
+                ScopedEvent grant,
+                scoped_refptr<base::SingleThreadTaskRunner> runner,
+                base::WeakPtr<ChannelGtos> channel)
+        : wake_(std::move(wake)), read_(std::move(read)),
+          write_(std::move(write)), grant_(std::move(grant)),
+          runner_(std::move(runner)), channel_(std::move(channel)) {}
+
+    bool Start() {
+      AddRef();
+      if (base::PlatformThread::CreateNonJoinable(0, this)) {
+        return true;
+      }
+      Release();
+      return false;
+    }
+
+    void Stop() {
+      stopping_.store(true, std::memory_order_release);
+      EventControl(GTOS_SYS_EVENT_SET, wake_.get());
+    }
+
+    void Arm(unsigned mask) {
+      armed_.fetch_or(mask, std::memory_order_release);
+      EventControl(GTOS_SYS_EVENT_SET, wake_.get());
+    }
+
+   private:
+    friend class base::RefCountedThreadSafe<EventWaiter>;
+    ~EventWaiter() override = default;
+
+    void ThreadMain() override {
+      // Keep the event handles alive through the last native wait. The I/O
+      // sequence can close the channel without joining this thread.
+      scoped_refptr<EventWaiter> running(this);
+      Release();
+      while (!stopping_.load(std::memory_order_acquire)) {
+        EventControl(GTOS_SYS_EVENT_RESET, wake_.get());
+        const unsigned mask = armed_.load(std::memory_order_acquire);
+        if (stopping_.load(std::memory_order_acquire)) {
+          return;
+        }
+        std::array<unsigned, 4> handles{wake_.get()};
+        std::array<unsigned, 4> kinds{};
+        auto handle_span = base::span(handles);
+        auto kind_span = base::span(kinds);
+        unsigned count = 1;
+        for (const auto [kind, handle] :
+             std::array<std::pair<unsigned, unsigned>, 3>{{
+                 {kRead, read_.get()}, {kWrite, write_.get()},
+                 {kGrant, grant_.get()}}}) {
+          if (mask & kind) {
+            handle_span[count] = handle;
+            kind_span[count++] = kind;
+          }
+        }
+        const int ready = NativeCall(
+            GTOS_SYS_EVENT_WAIT,
+            GtosEventWaitRequest{GTOS_EVENT_ABI_VERSION,
+                                 reinterpret_cast<unsigned>(handles.data()),
+                                 count, GTOS_EVENT_TIMEOUT_LIMIT});
+        if (stopping_.load(std::memory_order_acquire)) {
+          return;
+        }
+        if (ready == GTOS_EVENT_ERR_TIMEOUT) {
+          continue;
+        }
+        if (ready < 0 || static_cast<unsigned>(ready) >= count) {
+          LOG(ERROR) << "GTOS Mojo event wait returned " << ready
+                     << " for " << count << " handles, armed mask " << mask;
+          runner_->PostTask(FROM_HERE, base::BindOnce(&ChannelGtos::Fail,
+                                                     channel_, Error::kDisconnected));
+          return;
+        }
+        const unsigned kind = kind_span[static_cast<unsigned>(ready)];
+        if (kind) {
+          armed_.fetch_and(~kind, std::memory_order_release);
+          if (!runner_->PostTask(FROM_HERE, base::BindOnce(&ChannelGtos::OnReady,
+                                                         channel_, kind))) {
+            return;
+          }
+        }
+      }
+    }
+
+    const ScopedEvent wake_, read_, write_, grant_;
+    const scoped_refptr<base::SingleThreadTaskRunner> runner_;
+    const base::WeakPtr<ChannelGtos> channel_;
+    std::atomic<bool> stopping_{false};
+    std::atomic<unsigned> armed_{0};
+  };
+
   struct Grant {
     SharedHandle memory;
     ScopedGtosStream endpoint;
@@ -172,21 +268,28 @@ class ChannelGtos final : public Channel,
       Fail(Error::kDisconnected);
       return;
     }
-    unsigned wake = 0;
-    read_ = StreamEvent(GTOS_SYS_LOOPBACK_READ_EVENT, stream_.get());
-    write_ = StreamEvent(GTOS_SYS_LOOPBACK_WRITE_EVENT, stream_.get());
-    grant_ = StreamEvent(GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT, stream_.get());
+    ScopedEvent read = StreamEvent(GTOS_SYS_LOOPBACK_READ_EVENT, stream_.get());
+    ScopedEvent write = StreamEvent(GTOS_SYS_LOOPBACK_WRITE_EVENT, stream_.get());
+    ScopedEvent grant = StreamEvent(GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT, stream_.get());
+    unsigned wake_handle = 0;
+    ScopedEvent wake;
     if (NativeCall(GTOS_SYS_EVENT_CREATE, GtosEventCreateRequest{GTOS_EVENT_ABI_VERSION,
-            GTOS_EVENT_MANUAL_RESET, reinterpret_cast<unsigned>(&wake)}) == 0) {
-      wake_.reset(wake);
+            GTOS_EVENT_MANUAL_RESET, reinterpret_cast<unsigned>(&wake_handle)}) == 0) {
+      wake.reset(wake_handle);
     }
-    if (!wake_.is_valid() || !read_.is_valid() || !write_.is_valid() || !grant_.is_valid() ||
-        !base::PlatformThread::Create(0, this, &waiter_)) {
+    if (!wake.is_valid() || !read.is_valid() || !write.is_valid() || !grant.is_valid()) {
+      Fail(Error::kDisconnected);
+      return;
+    }
+    waiter_ = base::MakeRefCounted<EventWaiter>(std::move(wake), std::move(read),
+                                               std::move(write), std::move(grant),
+                                               runner_, weak_factory_.GetWeakPtr());
+    if (!waiter_->Start()) {
       Fail(Error::kDisconnected);
       return;
     }
     started_ = true;
-    Arm(kRead);
+    waiter_->Arm(kRead);
     DrainWrites();
   }
 
@@ -198,11 +301,10 @@ class ChannelGtos final : public Channel,
       base::CurrentThread::Get()->RemoveDestructionObserver(this);
       observing_ = false;
     }
-    if (!waiter_.is_null()) {
-      stop_waiter_.store(true, std::memory_order_release);
-      EventControl(GTOS_SYS_EVENT_SET, wake_.get());
-      base::PlatformThread::Join(waiter_);
-      waiter_ = base::PlatformThreadHandle();
+    weak_factory_.InvalidateWeakPtrs();
+    if (waiter_) {
+      waiter_->Stop();
+      waiter_.reset();
     }
     {
       base::AutoLock lock(outgoing_lock_);
@@ -216,57 +318,10 @@ class ChannelGtos final : public Channel,
       stream_.reset();
     }
     received_.clear();
-    read_.reset();
-    write_.reset();
-    grant_.reset();
-    wake_.reset();
     self_.reset();
   }
 
   void WillDestroyCurrentMessageLoop() override { StopOnIO(); }
-
-  void Arm(unsigned mask) {
-    wait_for_.fetch_or(mask, std::memory_order_release);
-    EventControl(GTOS_SYS_EVENT_SET, wake_.get());
-  }
-
-  void ThreadMain() override {
-    while (!stop_waiter_.load(std::memory_order_acquire)) {
-      EventControl(GTOS_SYS_EVENT_RESET, wake_.get());
-      const unsigned mask = wait_for_.load(std::memory_order_acquire);
-      if (stop_waiter_.load(std::memory_order_acquire)) {
-        return;
-      }
-      std::array<unsigned, 4> handles{wake_.get()};
-      std::array<unsigned, 4> kinds{};
-      auto handle_span = base::span(handles);
-      auto kind_span = base::span(kinds);
-      unsigned count = 1;
-      for (const auto [kind, handle] : std::array<std::pair<unsigned, unsigned>, 3>{{
-               {kRead, read_.get()}, {kWrite, write_.get()}, {kGrant, grant_.get()}}}) {
-        if (mask & kind) {
-          handle_span[count] = handle;
-          kind_span[count++] = kind;
-        }
-      }
-      const int ready = NativeCall(GTOS_SYS_EVENT_WAIT, GtosEventWaitRequest{GTOS_EVENT_ABI_VERSION,
-          reinterpret_cast<unsigned>(handles.data()), count, GTOS_EVENT_TIMEOUT_LIMIT});
-      if (ready == GTOS_EVENT_ERR_TIMEOUT) {
-        continue;
-      }
-      if (ready < 0 || static_cast<unsigned>(ready) >= count) {
-        PostFailure(Error::kDisconnected);
-        return;
-      }
-      const unsigned kind = kind_span[static_cast<unsigned>(ready)];
-      if (kind) {
-        wait_for_.fetch_and(~kind, std::memory_order_release);
-        if (!runner_->PostTask(FROM_HERE, base::BindOnce(&ChannelGtos::OnReady, this, kind))) {
-          return;
-        }
-      }
-    }
-  }
 
   void OnReady(unsigned kind) {
     if (stopped_) {
@@ -357,7 +412,7 @@ class ChannelGtos final : public Channel,
     if (failed) {
       Fail(Error::kDisconnected);
     } else if (wait) {
-      Arm(wait);
+      waiter_->Arm(wait);
     } else if (more) {
       runner_->PostTask(FROM_HERE, base::BindOnce(&ChannelGtos::DrainWrites, this));
     }
@@ -459,7 +514,7 @@ class ChannelGtos final : public Channel,
       }
       const int count = Transfer(GTOS_SYS_LOOPBACK_READ, data);
       if (count == GTOS_LOOPBACK_ERR_AGAIN) {
-        Arm(kRead);
+        waiter_->Arm(kRead);
         return;
       }
       if (count <= 0 || static_cast<size_t>(count) > data.size()) {
@@ -492,10 +547,7 @@ class ChannelGtos final : public Channel,
   bool observing_ = false;
   bool started_ = false;
   bool stopped_ = false;
-  ScopedEvent wake_, read_, write_, grant_;
-  base::PlatformThreadHandle waiter_;
-  std::atomic<bool> stop_waiter_{false};
-  std::atomic<unsigned> wait_for_{0};
+  scoped_refptr<EventWaiter> waiter_;
 
   base::Lock outgoing_lock_;
   std::deque<Outgoing> outgoing_ GUARDED_BY(outgoing_lock_);
@@ -508,6 +560,7 @@ class ChannelGtos final : public Channel,
   size_t payload_received_ = 0;
   std::vector<char> inbound_;
   std::deque<PlatformHandle> received_;
+  base::WeakPtrFactory<ChannelGtos> weak_factory_{this};
 };
 
 }  // namespace
