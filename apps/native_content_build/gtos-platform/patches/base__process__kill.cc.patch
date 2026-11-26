@@ -1,6 +1,6 @@
 --- a/base/process/kill.cc
 +++ b/base/process/kill.cc
-@@ -15,6 +15,11 @@ namespace base {
+@@ -15,6 +15,11 @@
  bool KillProcesses(const FilePath::StringType& executable_name,
                     int exit_code,
                     const ProcessFilter* filter) {
@@ -12,11 +12,31 @@
    bool result = true;
    NamedProcessIterator iter(executable_name, filter);
    while (const ProcessEntry* entry = iter.NextProcessEntry()) {
-@@ -30,6 +35,7 @@ bool KillProcesses(const FilePath::StringType& executable_name,
+@@ -30,12 +35,18 @@
      result &= process.Terminate(exit_code, true);
    }
    return result;
 +#endif
  }
  
- #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA)
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_GTOS)
+ // Common implementation for platforms under which |process| is a handle to
+ // the process, rather than an identifier that must be "reaped".
+ void EnsureProcessTerminated(Process process) {
++#if BUILDFLAG(IS_GTOS)
++  if (!process.IsValid() || process.is_current()) {
++    return;
++  }
++#endif
+   DCHECK(!process.is_current());
+ 
+   if (process.WaitForExitWithTimeout(TimeDelta(), nullptr)) {
+@@ -59,6 +70,6 @@
+           std::move(process)),
+       Seconds(2));
+ }
+-#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA)
++#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_GTOS)
+ 
+ }  // namespace base
