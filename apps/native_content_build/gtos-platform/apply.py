@@ -254,6 +254,7 @@ INPUTS = {
     'third_party/libjpeg_turbo/BUILD.gn': 'e1d6fdfcfca57a2b6fc7138a7d1b1b1595e5206ac4acf2a6ff28f2e7bd2b948f',
     'skia/ext/font_utils.cc': '2b535e7bfcd11e3610c0850ab73c617568e469bc1b9b761c1b9363c549406f9f',
     'content/app/content_main_runner_impl.cc': '8e7073d64f9252ec1aaaabaf249c970eba6ff6e9e4eb80d7f0bb8b03c11ba0b2',
+    'content/app/initialize_mojo_core.cc': '8d7c906e450eed90db97be472c5bf6de6992ab41bb88332e9b69c62933d3f5ff',
     'content/shell/common/shell_paths.cc': 'd19225ef1c8017cf96466945cf026d5b71da62ef3f78266631d019789a776383',
     'content/renderer/render_thread_impl.cc': '3b0904ac8fd3296b30f4fd84c8ca071ef952715c03426d92e16131b49606baa8',
     'third_party/openscreen/src/util/BUILD.gn': 'b9d5f24c1a30f8bee284f064f8240a331554d11318163e3a4aa1d76ebe6c791a',
