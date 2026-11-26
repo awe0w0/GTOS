@@ -185,6 +185,58 @@ bool CopyFile(const FilePath& from_path, const FilePath& to_path) {
   return output.IsValid() && CopyFileContents(input, output) && output.Flush();
 }
 
+bool CopyDirectory(const FilePath& from_path,
+                   const FilePath& to_path,
+                   bool recursive) {
+  ScopedBlockingCall blocking(FROM_HERE, BlockingType::MAY_BLOCK);
+  if (to_path.empty() || from_path.ReferencesParent() ||
+      to_path.ReferencesParent()) {
+    return false;
+  }
+  const FilePath source = MakeAbsoluteFilePath(from_path);
+  File::Info source_info;
+  if (source.empty() || !GetFileInfo(source, &source_info)) {
+    return false;
+  }
+
+  FilePath target = MakeAbsoluteFilePath(to_path);
+  if (target.empty()) {
+    const FilePath parent = MakeAbsoluteFilePath(to_path.DirName());
+    if (parent.empty() || !DirectoryExists(parent)) {
+      return false;
+    }
+    target = parent.Append(to_path.BaseName());
+  } else if (recursive && DirectoryExists(target)) {
+    target = target.Append(source.BaseName());
+  }
+  if (source == target || source.IsParent(target)) {
+    return false;
+  }
+  if (!source_info.is_directory) {
+    return recursive && CopyFile(source, target);
+  }
+  if (!CreateDirectory(target)) {
+    return false;
+  }
+
+  const int types = FileEnumerator::FILES |
+                    (recursive ? FileEnumerator::DIRECTORIES : 0);
+  FileEnumerator children(source, recursive, types, {},
+                          FileEnumerator::FolderSearchPolicy::ALL,
+                          FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+  for (auto child = children.Next(); !child.empty(); child = children.Next()) {
+    FilePath destination = target;
+    if (!source.AppendRelativePath(child, &destination)) {
+      return false;
+    }
+    if (children.GetInfo().IsDirectory() ? !CreateDirectory(destination)
+                                         : !CopyFile(child, destination)) {
+      return false;
+    }
+  }
+  return children.GetError() == File::FILE_OK;
+}
+
 bool PreReadFile(const FilePath&, bool, bool, int64_t) {
   // Reading into a temporary buffer does not populate a file-page cache.
   return false;
@@ -293,6 +345,21 @@ std::optional<uint64_t> ReadFile(const FilePath& path, span<char> buffer) {
 bool WriteFile(const FilePath& path, span<const uint8_t> data) {
   File file(path, File::FLAG_CREATE_ALWAYS | File::FLAG_WRITE);
   return file.IsValid() && file.WriteAtCurrentPosAndCheck(data) && file.Flush();
+}
+
+bool AppendToFile(const FilePath& path, span<const uint8_t> data) {
+  File file(path, File::FLAG_OPEN | File::FLAG_APPEND);
+  if (!file.IsValid()) {
+    return false;
+  }
+  const bool written = file.WriteAtCurrentPosAndCheck(data);
+  // FileStore syncs on close and returns the result of that sync.
+  ScopedBlockingCall blocking(FROM_HERE, BlockingType::MAY_BLOCK);
+  return close(file.TakePlatformFile()) == 0 && written;
+}
+
+bool AppendToFile(const FilePath& path, std::string_view data) {
+  return AppendToFile(path, as_byte_span(data));
 }
 
 bool GetTempDir(FilePath* path) {
