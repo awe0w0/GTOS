@@ -569,7 +569,7 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
     }
     return true;
 }
-bool ProcessAddressSpace::BuildLayoutAddressIndex(uint32_t slots) const {
+bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
     uint32_t* const entries = LayoutIndex(false);
     denseLayoutAddresses = false;
     if (pageLimit > MaximumCapacityPages && pageCount) {
@@ -588,15 +588,7 @@ bool ProcessAddressSpace::BuildLayoutAddressIndex(uint32_t slots) const {
         }
         if (end) {
             for (uint32_t i = directories; i < end; ++i) entries[i] = 0;
-            for (uint32_t i = 0; i < pageCount; ++i) {
-                const uint32_t address = pages[i].address;
-                if (!UserPage(address)) return Fail(ProcessMemoryBadMapping);
-                const uint32_t offset = entries[(address - UserBase) >> shift];
-                if (!offset) return Fail(ProcessMemoryBadMapping);
-                const uint32_t slot = offset + ((address >> 12) & (leaves - 1));
-                if (entries[slot]) return Fail(ProcessMemoryBadMapping);
-                entries[slot] = i + 1;
-            }
+            // The leaf audit below fills these slots as it validates each page.
             denseLayoutAddresses = true;
             return true;
         }
@@ -673,7 +665,8 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     for (uint32_t i = 0; i < (directFrameSlots ? directFrameSlots : slots); ++i) layoutFrames[i] = 0;
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
-    if (!BuildLayoutAddressIndex(slots)) return false;
+    if (!PrepareLayoutAddressIndex(slots)) return false;
+    uint32_t* const layoutAddresses = denseLayoutAddresses ? LayoutIndex(false) : nullptr;
     const Page* const records = pages;
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
@@ -732,8 +725,14 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         if ((!page.present && page.writable) || !UserPage(page.address))
             return Fail(ProcessMemoryBadMapping);
         // A validated page in the user arena indexes only owned user tables.
-        const uint32_t table = tables[(page.address - UserBase) >> directoryShift];
+        const uint32_t tableIndex = (page.address - UserBase) >> directoryShift;
+        const uint32_t table = tables[tableIndex];
         const uint32_t index = (page.address >> 12) & leafMask;
+        if (layoutAddresses) {
+            const uint32_t offset = layoutAddresses[tableIndex];
+            if (!offset || layoutAddresses[offset + index]) return Fail(ProcessMemoryBadMapping);
+            layoutAddresses[offset + index] = i + 1;
+        }
         if (!directFrameSlots && i == checkedFrames) {
             const uint32_t first = page.frameNumber;
             const bool high = HighFrame(first);

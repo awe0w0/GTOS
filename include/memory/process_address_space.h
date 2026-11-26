@@ -130,7 +130,7 @@ namespace gtos { namespace memory {
         void FreeRoot();
         bool LayoutRoot() const;
         bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
-        bool BuildLayoutAddressIndex(uint32_t slots) const;
+        bool PrepareLayoutAddressIndex(uint32_t slots) const;
         bool Layout(bool complete, bool* unreservedDynamicPages = nullptr) const;
         bool Range(uint32_t address, uint32_t length, bool writable) const;
         bool Buffer(uint32_t address, uint32_t length, bool writable) const;
