@@ -209,6 +209,7 @@ if platform:
         'components/policy/tools/generate_policy_source_test.py',
         'components/policy/tools/generate_policy_source_test_data.py',
         'content/renderer/renderer_main.cc',
+        'content/browser/loader/file_url_loader_factory.cc',
         'content/app/initialize_mojo_core.cc',
     )
     if browser_core:
