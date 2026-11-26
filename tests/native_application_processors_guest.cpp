@@ -183,7 +183,20 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     AwaitApplications(runtime, tasks, ids, markers, 2);
     ids[2] = AdmitApplication(runtime, markers[2]);
     AwaitApplications(runtime, tasks, ids, markers, 3);
-    const auto ap = runtime.ApplicationProcessorStatistics();
+    // A CPU mask records dispatch, which can precede the first timer trap.
+    auto ap = runtime.ApplicationProcessorStatistics();
+    const uint32_t preemptionDeadline = tasks.Ticks() + 30;
+    while (!(ap.entered && ap.systemCalls && ap.preemptions) && !ap.failures && !ap.faults
+           && (int32_t)(tasks.Ticks() - preemptionDeadline) < 0) {
+        WaitTicks(tasks, 1);
+        ap = runtime.ApplicationProcessorStatistics();
+    }
+    printf((char*)"APPLICATION COMPUTE COUNTERS ");
+    printfHex32(ap.entered); printf((char*)" ");
+    printfHex32(ap.systemCalls); printf((char*)" ");
+    printfHex32(ap.preemptions); printf((char*)" ");
+    printfHex32(ap.faults); printf((char*)" ");
+    printfHex32(ap.failures); printf((char*)"\n");
     Require(ap.entered && ap.systemCalls && ap.preemptions && !ap.failures && !ap.faults,
             "real AP traps and preemption without failure");
     Require(runtime.RequestExit(ids[1], 12) && runtime.Reap() == 1, "recall and reap one live root");
