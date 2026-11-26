@@ -199,11 +199,11 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
     // Leave a runnable thread on the BSP. The first AP normally receives
     // recently syscall-active threads. When it is occupied, another process
     // with no active worker may use one of the remaining lanes.
-    const int start = scheduler.currentTask < 0 ? 0 : scheduler.currentTask + 1;
+    int slot = scheduler.currentTask;
     bool reservedForBootstrap = false;
     const Task* previous = scheduler.CurrentTask();
-    for (int offset = 0; idle && offset < scheduler.numTasks; ++offset) {
-        const int slot = (start + offset) % scheduler.numTasks;
+    for (int visited = 0; idle && visited < scheduler.numTasks; ++visited) {
+        if (++slot == scheduler.numTasks) slot = 0;
         Task& task = *scheduler.tasks[slot];
         if (task.state != TaskReady || !task.userMode || !(task.affinityMask & ~1U)
             || task.nativeSlot >= runtime.slotCount) continue;

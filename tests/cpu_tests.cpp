@@ -133,6 +133,9 @@ namespace {
         Check(!manager.AddTask(&noSelector) && !manager.AddTask(&noEntry), "invalid initial tasks rejected");
         Check(manager.AddTask(&first) && manager.AddTask(&second), "task admission");
         Check(!other.AddTask(&first), "task cannot belong to two schedulers");
+        Check(!other.RemoveTask(&first)
+            && !other.TerminateTask(&first) && !other.SleepTask(&second, 1)
+            && !other.SetAffinity(&second, 1), "foreign task rejected by scheduler operations");
         CPUState* start = manager.Schedule(&boot);
         Check(start && start->eip && start->vector == 0 && start->error == 0
             && start->esp == 0 && start->ss == (uint32_t)&first, "bootstrap frame and argument initialized");
@@ -163,6 +166,9 @@ namespace {
         Check(rollover.SleepTask(&sleeper, 3), "sleep across timer rollover admitted");
         Check(rollover.Schedule(&boot) == &boot && sleeper.State() == TaskSleeping, "rollover sleep first tick");
         Check(rollover.Schedule(&boot) == &boot && sleeper.State() == TaskSleeping, "rollover sleep zero tick");
+        Check(rollover.Reschedule(&boot) == &boot && rollover.Reschedule(&boot) == &boot
+            && rollover.Ticks() == 0 && sleeper.State() == TaskSleeping,
+              "voluntary switches leave deadline and clock unchanged");
         Check(rollover.Schedule(&boot) != &boot && sleeper.State() == TaskRunning && rollover.Ticks() == 1,
               "rollover sleep deadline wakes correctly");
 
@@ -174,6 +180,13 @@ namespace {
             if (full.AddTask(task) != (i < 256)) admission = false;
         }
         Check(admission && full.TaskCount() == 256, "256-task bound enforced");
+        Task* middle = (Task*)storage[128];
+        Task* tail = (Task*)storage[255];
+        Task* spare = (Task*)storage[256];
+        Check(full.RemoveTask(middle) && !full.RemoveTask(middle) && !full.SetAffinity(middle, 1)
+            && full.SleepTask(tail, 1) && full.WakeTask(tail) && full.AddTask(spare)
+            && full.RemoveTask(tail) && full.SetAffinity(spare, 1),
+              "removal updates shifted tasks and reuses the last slot");
     }
 }
 extern "C" int CpuTestsMain() {

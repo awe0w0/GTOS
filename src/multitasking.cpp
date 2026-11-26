@@ -70,6 +70,7 @@ void Task::Initialize(uint16_t codeSelector, void (*entry)()) {
     cpustate->ss = (uint32_t)this; // First cdecl argument to Bootstrap.
     entrypoint = entry;
     owner = 0;
+    schedulerSlot = -1;
     state = TaskNew;
     wakeTick = 0;
     affinityMask = 1;
@@ -101,13 +102,15 @@ TaskManager::TaskManager() : numTasks(0), currentTask(-1), bootContext(0),
 }
 TaskManager::~TaskManager() {}
 int TaskManager::IndexOf(Task* task) const {
-    for (int i = 0; i < numTasks; ++i) if (tasks[i] == task) return i;
-    return -1;
+    if (!task || task->owner != this) return -1;
+    const int slot = task->schedulerSlot;
+    return slot >= 0 && slot < numTasks && tasks[slot] == task ? slot : -1;
 }
 bool TaskManager::AddTask(Task* task) {
     InterruptGuard guard;
     if (!task || numTasks == 256 || task->owner || task->state != TaskNew
         || (!task->entrypoint && !task->userMode) || !task->cpustate->cs) return false;
+    task->schedulerSlot = numTasks;
     tasks[numTasks++] = task;
     task->owner = this;
     task->state = TaskReady;
@@ -117,10 +120,14 @@ bool TaskManager::RemoveTask(Task* task) {
     InterruptGuard guard;
     int index = IndexOf(task);
     if (index < 0 || index == currentTask || task->state == TaskOnApplicationProcessor) return false;
-    for (int i = index; i + 1 < numTasks; ++i) tasks[i] = tasks[i + 1];
+    for (int i = index; i + 1 < numTasks; ++i) {
+        tasks[i] = tasks[i + 1];
+        tasks[i]->schedulerSlot = i;
+    }
     tasks[--numTasks] = 0;
     if (currentTask > index) --currentTask;
     task->owner = 0;
+    task->schedulerSlot = -1;
     task->state = TaskTerminated;
     return true;
 }
@@ -253,10 +260,12 @@ CPUState* TaskManager::Dispatch(CPUState* cpustate, bool timer) {
         bootContext = cpustate;
         if (timer) ++bootTicks;
     }
-    for (int i = 0; i < numTasks; ++i) {
-        if (tasks[i]->state == TaskSleeping
-            && (int32_t)(ticks - tasks[i]->wakeTick) >= 0)
-            tasks[i]->state = TaskReady;
+    if (timer) {
+        for (int i = 0; i < numTasks; ++i) {
+            if (tasks[i]->state == TaskSleeping
+                && (int32_t)(ticks - tasks[i]->wakeTick) >= 0)
+                tasks[i]->state = TaskReady;
+        }
     }
     if (dispatchApplication) {
         CPUState* next = dispatchApplication(*applicationDispatcher, timer);

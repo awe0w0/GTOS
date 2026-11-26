@@ -50,6 +50,7 @@ namespace gtos {
             CPUState* cpustate;
             void (*entrypoint)();
             TaskManager* owner;
+            int schedulerSlot;
             volatile TaskState state;
             uint32_t wakeTick;
             uint32_t affinityMask;
