@@ -10,18 +10,6 @@ class NativeFileEndpoint;
 class NativeSharedMemory;
 
 class NativeLoopback final : public NativeLoopbackEndpoint {
-public:
-    static const uint32_t MaximumSockets = 16;
-    NativeLoopback();
-    bool AttachEvents(NativeEvents& events);
-    bool AttachSharedMemory(NativeSharedMemory& memory);
-    bool AttachFiles(NativeFileEndpoint& files);
-    bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
-    void CloseForOwner(uint32_t owner, uint32_t handle) override;
-    int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
-        uint32_t operation, uint32_t address, uint32_t bytes) override;
-    void ReclaimOwner(uint32_t owner) override;
-private:
     enum State { Free, Unbound, Bound, Listening, Pending, Connected };
     struct Watch { uint32_t handle; bool signalled; };
     struct Socket {
@@ -33,9 +21,37 @@ private:
         Watch readWatch, writeWatch, grantWatch;
         uint32_t grantBegin, grants;
         GtosLoopbackGrant grantQueue[GTOS_LOOPBACK_SHARED_LIMIT];
-        uint8_t receive[GTOS_LOOPBACK_TRANSFER_LIMIT];
     };
-    Socket sockets[MaximumSockets];
+    using ReceiveBuffer = uint8_t[GTOS_LOOPBACK_TRANSFER_LIMIT];
+public:
+    static const uint32_t MaximumSockets = 16;
+    static const uint32_t BrowserMaximumSockets = 256;
+    struct BrowserStorage {
+    private:
+        friend class NativeLoopback;
+        Socket sockets[BrowserMaximumSockets];
+        ReceiveBuffer receive[BrowserMaximumSockets];
+    };
+
+    NativeLoopback();
+    NativeLoopback(const NativeLoopback&) = delete;
+    NativeLoopback& operator=(const NativeLoopback&) = delete;
+    // Backing storage must live for the lifetime of the endpoint.
+    bool EnableBrowserProfile(BrowserStorage& storage);
+    bool AttachEvents(NativeEvents& events);
+    bool AttachSharedMemory(NativeSharedMemory& memory);
+    bool AttachFiles(NativeFileEndpoint& files);
+    bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
+    void CloseForOwner(uint32_t owner, uint32_t handle) override;
+    int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
+        uint32_t operation, uint32_t address, uint32_t bytes) override;
+    void ReclaimOwner(uint32_t owner) override;
+private:
+    Socket legacySockets[MaximumSockets];
+    ReceiveBuffer legacyReceive[MaximumSockets];
+    Socket* sockets;
+    ReceiveBuffer* receive;
+    uint32_t socketLimit;
     uint32_t nextHandle, nextPort;
     uint8_t bounce[GTOS_LOOPBACK_TRANSFER_LIMIT];
     NativeEvents* events;

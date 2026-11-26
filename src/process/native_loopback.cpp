@@ -26,8 +26,19 @@ namespace {
 }
 
 NativeLoopback::NativeLoopback()
-    : nextHandle(1), nextPort(FirstEphemeralPort), events(nullptr), sharedMemory(nullptr), files(nullptr) {
-    for (auto& socket : sockets) socket.state = Free;
+    : sockets(legacySockets), receive(legacyReceive), socketLimit(MaximumSockets), nextHandle(1),
+      nextPort(FirstEphemeralPort), events(nullptr), sharedMemory(nullptr), files(nullptr) {
+    for (uint32_t i = 0; i < socketLimit; ++i) sockets[i].state = Free;
+}
+
+bool NativeLoopback::EnableBrowserProfile(BrowserStorage& storage) {
+    InterruptGuard guard;
+    if (sockets != legacySockets || nextHandle != 1) return false;
+    sockets = storage.sockets;
+    receive = storage.receive;
+    socketLimit = BrowserMaximumSockets;
+    for (uint32_t i = 0; i < socketLimit; ++i) sockets[i].state = Free;
+    return true;
 }
 
 bool NativeLoopback::AttachEvents(NativeEvents& service) {
@@ -53,28 +64,33 @@ bool NativeLoopback::AttachFiles(NativeFileEndpoint& service) {
 
 NativeLoopback::Socket* NativeLoopback::Find(uint32_t owner, uint32_t handle) {
     if (!handle) return nullptr;
-    for (auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state != Free && socket.state != Pending &&
             socket.owner == owner && socket.handle == handle) return &socket;
+    }
     return nullptr;
 }
 
 NativeLoopback::Socket* NativeLoopback::FindListener(uint32_t port) {
-    for (auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state == Listening && socket.localPort == port) return &socket;
+    }
     return nullptr;
 }
 
 bool NativeLoopback::PortInUse(uint32_t port) const {
-    for (const auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        const Socket& socket = sockets[i];
         if (socket.state != Free && socket.localPort == port) return true;
+    }
     return false;
 }
 
 uint32_t NativeLoopback::FindEphemeralPort() const {
     uint32_t candidate = nextPort;
-    // There can be at most MaximumSockets occupied ports.
-    for (uint32_t i = 0; i <= MaximumSockets; ++i) {
+    for (uint32_t i = 0; i <= socketLimit; ++i) {
         if (!PortInUse(candidate)) return candidate;
         candidate = candidate == LastPort ? FirstEphemeralPort : candidate + 1;
     }
@@ -94,7 +110,8 @@ void NativeLoopback::Initialize(Socket& socket, uint32_t owner, State state) {
 
 NativeLoopback::Socket* NativeLoopback::Allocate(uint32_t owner, State state) {
     if (nextHandle > LastHandle) return nullptr;
-    for (auto& socket : sockets) {
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state != Free) continue;
         Initialize(socket, owner, state);
         return &socket;
@@ -113,7 +130,8 @@ bool NativeLoopback::CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair&
 bool NativeLoopback::AllocatePrivatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) {
     if (nextHandle >= LastHandle) return false;
     Socket* first = nullptr;
-    for (auto& socket : sockets) {
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state != Free) continue;
         if (!first) { first = &socket; continue; }
         Initialize(*first, firstOwner, Connected);
@@ -142,7 +160,8 @@ NativeLoopback::Socket* NativeLoopback::Get(uint32_t link) {
 void NativeLoopback::Release(Socket& socket) {
     if (socket.state == Listening) {
         const uint32_t listener = Link(socket);
-        for (auto& pending : sockets) {
+        for (uint32_t i = 0; i < socketLimit; ++i) {
+            Socket& pending = sockets[i];
             if (pending.state != Pending || pending.listener != listener) continue;
             if (Socket* peer = Get(pending.peer)) {
                 peer->peer = 0;
@@ -324,8 +343,10 @@ int32_t NativeLoopback::Connect(Socket& sender, uint32_t port) {
     if (!listener) return GTOS_LOOPBACK_ERR_REFUSED;
     const uint32_t listenerLink = Link(*listener);
     uint32_t pending = 0;
-    for (const auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        const Socket& socket = sockets[i];
         if (socket.state == Pending && socket.listener == listenerLink) ++pending;
+    }
     if (pending >= listener->backlog) return GTOS_LOOPBACK_ERR_REFUSED;
     const uint32_t localPort = sender.localPort ? sender.localPort : FindEphemeralPort();
     if (!localPort) return GTOS_LOOPBACK_ERR_LIMIT;
@@ -347,9 +368,11 @@ int32_t NativeLoopback::Accept(Socket& listener) {
     if (listener.state != Listening) return GTOS_LOOPBACK_ERR_INVALID;
     const uint32_t link = Link(listener);
     Socket* oldest = nullptr;
-    for (auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state == Pending && socket.listener == link &&
             (!oldest || socket.handle < oldest->handle)) oldest = &socket;
+    }
     if (!oldest) return GTOS_LOOPBACK_ERR_AGAIN;
     oldest->state = Connected;
     oldest->listener = 0;
@@ -367,8 +390,9 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
     if (reading) {
         const uint32_t count = Min(request.bytes, socket.queued);
         if (!count) return !peer || peer->writeClosed ? 0 : GTOS_LOOPBACK_ERR_AGAIN;
+        const ReceiveBuffer& buffer = receive[Link(socket) - 1];
         for (uint32_t i = 0; i < count; ++i)
-            bounce[i] = socket.receive[(socket.begin + i) % BufferBytes];
+            bounce[i] = buffer[(socket.begin + i) % BufferBytes];
         if (!space.CopyToUser(request.buffer, bounce, count)) return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
         socket.begin = (socket.begin + count) % BufferBytes;
         socket.queued -= count;
@@ -380,8 +404,9 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
     const uint32_t count = Min(request.bytes, BufferBytes - peer->queued);
     if (!count) return GTOS_LOOPBACK_ERR_AGAIN;
     if (!space.CopyFromUser(bounce, request.buffer, count)) return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+    ReceiveBuffer& buffer = receive[Link(*peer) - 1];
     for (uint32_t i = 0; i < count; ++i)
-        peer->receive[(peer->begin + peer->queued + i) % BufferBytes] = bounce[i];
+        buffer[(peer->begin + peer->queued + i) % BufferBytes] = bounce[i];
     peer->queued += count;
     UpdateWatches(socket);
     UpdateWatches(*peer);
@@ -392,7 +417,8 @@ int32_t NativeLoopback::Info(Socket& socket, ProcessAddressSpace& space, uint32_
     GtosLoopbackInfo info{socket.localPort, socket.peerPort, 0};
     if (socket.state == Listening) {
         const uint32_t link = Link(socket);
-        for (const auto& pending : sockets) {
+        for (uint32_t i = 0; i < socketLimit; ++i) {
+            const Socket& pending = sockets[i];
             if (pending.state == Pending && pending.listener == link) {
                 info.ready |= GTOS_LOOPBACK_ACCEPTABLE;
                 break;
@@ -527,6 +553,8 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
 
 void NativeLoopback::ReclaimOwner(uint32_t owner) {
     InterruptGuard guard;
-    for (auto& socket : sockets)
+    for (uint32_t i = 0; i < socketLimit; ++i) {
+        Socket& socket = sockets[i];
         if (socket.state != Free && socket.owner == owner) Release(socket);
+    }
 }

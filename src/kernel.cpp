@@ -1384,6 +1384,14 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         chromiumLocalHome ? sizeof(chromiumLocalLaunch) : sizeof(chromiumLaunch))
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
+    if (chromium) {
+        auto* socketStorage = new process::NativeLoopback::BrowserStorage;
+        if (!socketStorage || !nativeLoopback.EnableBrowserProfile(*socketStorage)) {
+            delete socketStorage;
+            return false;
+        }
+        LogValue("CONTENT LOOPBACK SOCKET LIMIT ", process::NativeLoopback::BrowserMaximumSockets);
+    }
     if (!environment.Assign(launchArguments, launchBytes - 1) ||
         (chromium && (!contentVolumeFiles || !nativeLoopback.AttachFiles(*contentVolumeFiles))) ||
         ((chromium || httpFixture || useTcp || BootOption(boot, "content-loopback")) &&

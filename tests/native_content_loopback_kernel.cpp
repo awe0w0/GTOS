@@ -77,20 +77,23 @@ namespace {
         Require(false, "loopback consumer ready");
     }
 
-    void CheckPairCapacity(NativeLoopback& loopback) {
+    void CheckPairCapacity(NativeLoopback& loopback, uint32_t socketLimit) {
+        constexpr uint32_t firstOwner = 1000, secondOwner = 2000;
         NativeLoopback::Pair last = {};
-        for (uint32_t i = 0; i < NativeLoopback::MaximumSockets / 2; ++i)
-            Require(loopback.CreatePair(100 + i, 200 + i, last), "fill pair capacity");
-        loopback.ReclaimOwner(100);
+        for (uint32_t i = 0; i < socketLimit / 2; ++i)
+            Require(loopback.CreatePair(firstOwner + i, secondOwner + i, last), "fill pair capacity");
         NativeLoopback::Pair pair{1, 1};
         Require(!loopback.CreatePair(300, 400, pair) && !pair.first && !pair.second,
+            "full pool cannot publish a pair");
+        loopback.ReclaimOwner(firstOwner);
+        Require(!loopback.CreatePair(300, 400, pair) && !pair.first && !pair.second,
             "one free socket cannot publish half a pair");
-        loopback.ReclaimOwner(200);
+        loopback.ReclaimOwner(secondOwner);
         Require(loopback.CreatePair(300, 400, pair) && pair.first == last.second + 1 &&
             pair.second == pair.first + 1, "failed reservation did not consume a handle");
-        for (uint32_t i = 1; i < NativeLoopback::MaximumSockets / 2; ++i) {
-            loopback.ReclaimOwner(100 + i);
-            loopback.ReclaimOwner(200 + i);
+        for (uint32_t i = 1; i < socketLimit / 2; ++i) {
+            loopback.ReclaimOwner(firstOwner + i);
+            loopback.ReclaimOwner(secondOwner + i);
         }
         loopback.ReclaimOwner(300);
         loopback.ReclaimOwner(400);
@@ -475,7 +478,14 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     printf((char*)"CONTENT EVENT WAITERS PASS slots=0,32 signal=2 close=2 reaped=33\n");
 
     CheckBorrowedImage(runtime, tasks, frames, events, upperWaiter + 1, moduleSource(8));
-    CheckPairCapacity(loopback);
+    CheckPairCapacity(loopback, NativeLoopback::MaximumSockets);
+    static NativeLoopback::BrowserStorage browserStorage;
+    NativeLoopback browserLoopback;
+    Require(!loopback.EnableBrowserProfile(browserStorage), "used socket pool cannot be replaced");
+    Require(browserLoopback.EnableBrowserProfile(browserStorage) &&
+        !browserLoopback.EnableBrowserProfile(browserStorage), "browser pool installed once");
+    CheckPairCapacity(browserLoopback, NativeLoopback::BrowserMaximumSockets);
+    printf((char*)"CONTENT LOOPBACK CAPACITY PASS legacy=16 browser=256\n");
     printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=81 reaped=3 events=0\n");
     printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 font_read=1 profile_denied=1 exit_reap=1\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
