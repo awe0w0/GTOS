@@ -250,7 +250,10 @@ File::Error File::Unlock() {
 }
 
 File File::Duplicate() const {
-  ScopedBlockingCall blocking(FROM_HERE, BlockingType::MAY_BLOCK);
+  if (!IsValid()) {
+    return File();
+  }
+  // GTOS duplicates the open file description without accessing storage.
   const int handle = dup(file_.get());
   return handle < 0 ? File(GetLastFileError()) : File(handle);
 }

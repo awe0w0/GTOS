@@ -8,8 +8,10 @@
 
 #include <storage/content_volume_layout.h>
 
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/threading/thread_restrictions.h"
 
 int TestContentProfileFileOperations() {
   const base::FilePath root(GTOS_CONTENT_ASSET_DIRECTORY "/profile-file-ops");
@@ -33,6 +35,33 @@ int TestContentProfileFileOperations() {
       base::AppendToFile(nested, std::string_view("unexpected")) ||
       base::PathExists(missing)) {
     return 102;
+  }
+  {
+    base::File original(top, base::File::FLAG_OPEN | base::File::FLAG_READ);
+    if (!original.IsValid()) {
+      return 106;
+    }
+    base::File duplicate;
+    {
+      base::ScopedDisallowBlocking disallow_blocking;
+      if (base::File().Duplicate().IsValid()) {
+        return 107;
+      }
+      duplicate = original.Duplicate();
+    }
+    std::array<uint8_t, 5> first{};
+    std::array<uint8_t, 7> second{};
+    if (!duplicate.IsValid() ||
+        duplicate.GetPlatformFile() == original.GetPlatformFile() ||
+        original.ReadAtCurrentPos(first) != first.size() ||
+        first != std::array<uint8_t, 5>{'f', 'i', 'r', 's', 't'}) {
+      return 108;
+    }
+    original.Close();
+    if (duplicate.ReadAtCurrentPos(second) != second.size() ||
+        second != std::array<uint8_t, 7>{' ', 's', 'e', 'c', 'o', 'n', 'd'}) {
+      return 109;
+    }
   }
 
   const auto plain = root.AppendASCII("plain");
