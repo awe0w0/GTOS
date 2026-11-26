@@ -133,7 +133,7 @@ bool NativeRuntime::AttachSharedMemory(NativeSharedMemoryEndpoint& endpoint) {
     return true;
 }
 bool NativeRuntime::PrepareStacks(KernelPaging& kernel, PhysicalMemoryManager& allocator,
-                                  bool contentThreads) {
+                                  bool contentThreads, bool browserThreads) {
     InterruptGuard guard;
     PagingStatistics info = kernel.getStatistics();
     if (!BootstrapProcessor() || !kernel.usesAllocator(allocator) || stacksPrepared || enabled
@@ -141,7 +141,9 @@ bool NativeRuntime::PrepareStacks(KernelPaging& kernel, PhysicalMemoryManager& a
         return false;
     // Include every leading/inter-slot/trailing guard in collision checks.
     PagingMapping mapping;
-    const uint32_t count = contentThreads ? GTOS_CONTENT_THREAD_SLOT_LIMIT : MaximumProcesses;
+    if (browserThreads && !contentThreads) return false;
+    const uint32_t count = browserThreads ? NativeBrowserThreadSlots :
+        contentThreads ? GTOS_CONTENT_THREAD_SLOT_LIMIT : MaximumProcesses;
     const uint32_t total = count * (KernelStackPages + 1) + 1;
     for (uint32_t i = 0; i < total; ++i)
         if (kernel.query(KernelStackArena + i * 4096, mapping)) return false;
@@ -151,7 +153,7 @@ bool NativeRuntime::PrepareStacks(KernelPaging& kernel, PhysicalMemoryManager& a
     if (contentThreads) {
         if (!allocator.allocateContiguous(storagePages, storage)) return false;
         Zero(reinterpret_cast<void*>(storage), storagePages * 4096);
-        prepared = new (reinterpret_cast<void*>(storage)) Slot[GTOS_CONTENT_THREAD_SLOT_LIMIT];
+        prepared = new (reinterpret_cast<void*>(storage)) Slot[count];
     }
     uint32_t mapped = 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -198,7 +200,7 @@ bool NativeRuntime::Activate(TaskManager& tasks, GlobalDescriptorTable& descript
         || frames != &allocator || !kernel.usesAllocator(allocator) || !info.enabled || !info.sealedForSharing
         || Cr3() != info.directoryAddress || tasks.CurrentTask()) return false;
     if (!DisableFastEntry()) return false;
-    NativeFpRecord* records[GTOS_CONTENT_THREAD_SLOT_LIMIT];
+    NativeFpRecord* records[NativeBrowserThreadSlots];
     for (uint32_t i = 0; i < slotCount; ++i) records[i] = &slots[i].fp;
     if (!fp.PrepareCpu(policy, kernel, records, slotCount)) return false;
     scheduler = &tasks; gdt = &descriptors;
@@ -256,6 +258,7 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     slot.task.userMode = true; slot.task.directoryAddress = slot.space.DirectoryAddress();
     slot.task.kernelStackTop = top;
     slot.task.nativeSlot = index;
+    slot.task.nativeUserSlot = slotCount == NativeBrowserThreadSlots ? 0 : index;
     if (!fp.Initialize(slot.fp, nextId)) return false;
     if (environment) slot.environment = *environment;
     else slot.environment.Clear();
@@ -910,6 +913,19 @@ int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadC
     if (StackPinned(process, request.stack_handle)) return GTOS_THREAD_ERR_BUSY;
     uint32_t index; Slot* target = FreeSlot(index);
     if (!target || !nextId || nextId > 0x7FFFFFFFU) return GTOS_THREAD_ERR_LIMIT;
+    uint32_t userSlot = index;
+    if (slotCount == NativeBrowserThreadSlots) {
+        // A stopped, unjoined thread still owns its user slot.
+        static_assert(GTOS_CONTENT_THREAD_SLOT_LIMIT == 64, "the ABI slot set fits one mask");
+        uint64_t used = 0;
+        for (uint32_t i = 0; i < slotCount; ++i)
+            if (slots[i].occupied && slots[i].process == &process)
+                used |= 1ULL << slots[i].task.nativeUserSlot;
+        const uint64_t available = ~used;
+        if (!available) return GTOS_THREAD_ERR_LIMIT;
+        const uint32_t low = static_cast<uint32_t>(available);
+        userSlot = low ? __builtin_ctz(low) : 32U + __builtin_ctz(static_cast<uint32_t>(available >> 32));
+    }
     const uint32_t esp = end - 20;
     uint32_t previous[2], initial[2] = {0, request.argument};
     if (!space.CopyFromUserWithCheckedLayout(previous, esp, sizeof(previous)))
@@ -926,6 +942,7 @@ int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadC
     target->task.userMode = true; target->task.directoryAddress = space.DirectoryAddress();
     target->task.kernelStackTop = top;
     target->task.nativeSlot = index;
+    target->task.nativeUserSlot = userSlot;
     target->task.cpuProcess = &process.task;
     target->task.affinityMask = process.task.affinityMask;
     target->syscallRunTick = 0;
@@ -1177,7 +1194,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         break;
     }
     case GTOS_SYS_THREAD_SLOT_IDENTITY:
-        cpu->ebx = (uint32_t)(thread - slots);
+        cpu->ebx = thread->task.nativeUserSlot;
         cpu->edx = thread->status.id;
         cpu->eax = 0;
         break;
@@ -1193,7 +1210,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
             cpu->eax = (uint32_t)GTOS_THREAD_SLOT_ERR_VERSION; break;
         }
         const GtosThreadSlotInfo result{GTOS_THREAD_SLOT_ABI_VERSION,
-            (uint32_t)(thread - slots), thread->status.id};
+            thread->task.nativeUserSlot, thread->status.id};
         cpu->eax = slot->space.CopyToUser(request.result, &result, sizeof(result))
             ? 0 : (uint32_t)GTOS_THREAD_SLOT_ERR_ADDRESS;
         break;
@@ -1375,11 +1392,13 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
         if (!slot->space.CheckCopyRange(request.result_va, sizeof(exchange.result), true)) {
             cpu->eax = (uint32_t)GTOS_PROCESS_INFO_ERR_BAD_ADDRESS; break;
         }
+        const uint32_t processThreads = slotCount == NativeBrowserThreadSlots ?
+            GTOS_CONTENT_THREAD_SLOT_LIMIT : slotCount;
         exchange.result = {GTOS_PROCESS_INFO_ABI_VERSION,
             slot->status.id, thread->status.id, thread->userStackBegin, thread->userStackEnd,
             ProcessAddressSpace::UserBase, ProcessAddressSpace::UserLimit,
             GTOS_VM_PAGE_BYTES, slot->space.CapacityPages(),
-            slot->space.CapacityRegions(), threadsEnabled ? slotCount : 1, 1};
+            slot->space.CapacityRegions(), threadsEnabled ? processThreads : 1, 1};
         slot->space.WriteCheckedUserBytes(request.result_va, &exchange.result, sizeof(exchange.result));
         cpu->eax = 0;
         break;

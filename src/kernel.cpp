@@ -3589,7 +3589,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         LogValue("NVME BAR VIRTUAL ", nvmeController.address);
     }
     const bool contentThreads = contentBoot && BootOption(mbi, "content-threads");
-    bool nativeStacksPrepared = nativeRuntime.PrepareStacks(paging, frames, contentThreads);
+    bool nativeStacksPrepared = nativeRuntime.PrepareStacks(paging, frames, contentThreads,
+                                                           contentThreads && chromiumBoot);
     if (!nativeStacksPrepared)
         printf("NATIVE KERNEL STACK PREPARATION FAILED\n");
     bool workersStarted = workersPrepared && workers.Start(paging);

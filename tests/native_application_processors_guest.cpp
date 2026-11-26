@@ -10,6 +10,30 @@
 extern "C" uint8_t ApplicationProbeStart[], ApplicationProbeEnd[];
 static_assert(GTOS_SYS_PROCESS_IDENTITY == 0x4718, "probe syscall");
 static_assert(GTOS_SYS_PROCESS_AVAILABLE_CPUS == 0x4719, "capacity syscall");
+#ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
+static_assert(GTOS_SYS_THREAD_SLOT_IDENTITY == 0x476d, "slot identity syscall");
+static_assert(GTOS_IDENTITY_SLOT_SELECTOR == 0x4b && GTOS_IDENTITY_THREAD_SELECTOR == 0x43,
+              "descriptor identity selectors");
+asm(R"(
+    .macro BrowserSlotIdentity
+    movl $0x476d, %eax
+    int $0x80
+    movl %ebx, 28(%esi)
+    movl %edx, 32(%esi)
+    movl %eax, 36(%esi)
+    xorl %eax, %eax
+    movl $0x4b, %ecx
+    lsll %ecx, %eax
+    movl %eax, 40(%esi)
+    xorl %eax, %eax
+    movl $0x43, %ecx
+    lsll %ecx, %eax
+    movl %eax, 44(%esi)
+    .endm
+)");
+#else
+asm(".macro BrowserSlotIdentity\n.endm");
+#endif
 asm(R"(
     .pushsection .rodata
     .global ApplicationProbeStart
@@ -34,6 +58,7 @@ ApplicationProbeStart:
     movl $0x4719, %eax
     int $0x80
     movl %eax, 24(%esi)
+    BrowserSlotIdentity
 2:
     movl $1, %eax
     cpuid
@@ -53,10 +78,13 @@ namespace {
     struct ApplicationProbe {
         uint32_t marker, cpus, progress, owner;
         uint32_t available, invalidAddress, invalidLength;
+#ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
+        uint32_t slot, threadId, slotError, descriptorSlot, descriptorThread;
+#endif
     };
     alignas(4096) uint32_t applicationImage[3 * PageBytes / sizeof(uint32_t)];
 
-    uint32_t AdmitApplication(NativeRuntime& runtime, uint32_t marker) {
+    uint32_t AdmitApplication(NativeRuntime& runtime, uint32_t marker, bool expectAdmission=true) {
         const uint32_t codeBytes = ApplicationProbeEnd - ApplicationProbeStart;
         Require(codeBytes && codeBytes <= PageBytes, "bounded probe instructions");
         const uint32_t header[] = {0x464c457f, 0x00010101, 0, 0, 0x00030002,
@@ -74,8 +102,9 @@ namespace {
         applicationImage[2 * PageBytes / sizeof(uint32_t)] = marker;
         uint32_t id = 0;
         const NativeElfLaunchProfile profile{8, 2, ProcessAddressSpace::MaximumPages};
-        Require(runtime.CreateContentElf(bytes, sizeof(applicationImage), id, profile, NativeEnvironment()),
-                "load a trusted standalone application");
+        const bool admitted = runtime.CreateContentElf(bytes, sizeof(applicationImage), id, profile,
+                                                       NativeEnvironment());
+        Require(admitted == expectAdmission, "trusted application obeys the thread slot limit");
         return id;
     }
 
@@ -161,13 +190,36 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     const PagingConfig config = {(uint32_t)&kernel_start, (uint32_t)&kernel_end,
         (uint32_t)&kernel_readonly_start, (uint32_t)&kernel_readonly_end, boot, &device, 1};
     NativeRuntime runtime;
-    Require(paging.prepareIdentity(frames, config, true) && runtime.PrepareStacks(paging, frames, true),
+    Require(paging.prepareIdentity(frames, config, true) &&
+#ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
+                runtime.PrepareStacks(paging, frames, true, true),
+#else
+                runtime.PrepareStacks(paging, frames, true),
+#endif
             "PAE template and native stacks");
     Require(pool.Start(paging) && pool.GetReport().readyWorkers == 7 && paging.enable() &&
             runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2, true), "activate native scheduler on eight CPUs");
     const uint32_t baseline = frames.getStatistics().freeFrames;
     const uint32_t markers[] = {0x11223344, 0x55667788, 0xa1b2c3d4};
-    uint32_t ids[3] = {AdmitApplication(runtime, markers[0]), AdmitApplication(runtime, markers[1]), 0};
+    uint32_t ids[3] = {};
+#ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
+    constexpr uint32_t capacity = NativeBrowserThreadSlots;
+    uint32_t occupants[capacity];
+    for (uint32_t i = 0; i < capacity - 2; ++i)
+        occupants[i] = AdmitApplication(runtime, i);
+    ids[0] = AdmitApplication(runtime, markers[0]);
+    ids[1] = AdmitApplication(runtime, markers[1]);
+    Require(runtime.OccupiedSlots() == capacity &&
+                AdmitApplication(runtime, markers[2], false) == 0,
+            "last browser slot is usable and one past capacity is refused");
+    for (uint32_t i = 0; i < capacity - 2; ++i)
+        Require(runtime.RequestExit(occupants[i], 0), "request removal of the low-slot process");
+    Require(runtime.Reap() == capacity - 2 && runtime.OccupiedSlots() == 2,
+            "reap the low slots while retaining both high-slot roots");
+#else
+    ids[0] = AdmitApplication(runtime, markers[0]);
+    ids[1] = AdmitApplication(runtime, markers[1]);
+#endif
     asm volatile("outb %0,$0x43" :: "a"((uint8_t)0x36));
     asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR & 255)));
     asm volatile("outb %0,$0x40" :: "a"((uint8_t)(GTOS_CLOCK_PIT_DIVISOR >> 8)));
@@ -181,6 +233,16 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
 #endif
     Require(runtime.EnableApplicationProcessors(pool, 7) == 7, "enable seven application processors");
     AwaitApplications(runtime, tasks, ids, markers, 2);
+#ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
+    for (uint32_t i = 0; i < 2; ++i) {
+        const auto identity = ReadApplication(runtime, ids[i], markers[i]);
+        Require(identity.slot == 0 && identity.threadId == ids[i] && identity.threadId >= capacity - 1
+                && identity.slotError == 0 && identity.descriptorSlot == identity.slot + 1
+                && identity.descriptorThread == identity.threadId,
+                "high kernel slots preserve separate process-local identities");
+    }
+    printf((char*)"APPLICATION BROWSER SLOT CAPACITY PASS\n");
+#endif
     ids[2] = AdmitApplication(runtime, markers[2]);
     AwaitApplications(runtime, tasks, ids, markers, 3);
     // A CPU mask records dispatch, which can precede the first timer trap.

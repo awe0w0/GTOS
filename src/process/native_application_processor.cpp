@@ -227,7 +227,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         const uint32_t index = __builtin_ctz(eligible) - 1;
         ApplicationProcessorLane& lane = ap.lanes[index];
         const CpuWorkUserRequest request {*task.cpustate, thread.process->status.id,
-            thread.status.id, task.nativeSlot, NativeFpSse2, &thread.fp.image};
+            thread.status.id, task.nativeUserSlot, NativeFpSse2, &thread.fp.image};
         CpuWorkSubmitStatus submitted;
         {
             WorkerAddressSpace root(scheduler.kernelDirectory,

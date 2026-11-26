@@ -66,7 +66,8 @@ bool NativeFp::PrepareCpu(NativeFpPolicy requested, gtos::memory::KernelPaging& 
     if (error != NativeFpOk) return false;
     if (!Resident(kernel, this, sizeof(*this)) || ((uint32_t)&canonical & 15U)
         || ((uint32_t)&scratch & 15U) || !supplied ||
-        (suppliedCount != GTOS_THREAD_SLOT_LIMIT && suppliedCount != GTOS_CONTENT_THREAD_SLOT_LIMIT)) {
+        (suppliedCount != GTOS_THREAD_SLOT_LIMIT && suppliedCount != GTOS_CONTENT_THREAD_SLOT_LIMIT &&
+         suppliedCount != NativeBrowserThreadSlots)) {
         error = NativeFpBadBuffer; return false;
     }
     for (uint32_t i = 0; i < suppliedCount; ++i) {

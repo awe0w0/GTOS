@@ -123,7 +123,7 @@ namespace gtos { namespace process {
         NativeLoopbackEndpoint* loopback;
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
-        uint32_t eventWaiters[(GTOS_CONTENT_THREAD_SLOT_LIMIT + 31) / 32];
+        uint32_t eventWaiters[(NativeBrowserThreadSlots + 31) / 32];
         NativeSharedMemoryEndpoint* sharedMemory;
         struct ChildRecord {
             uint32_t id, references;
@@ -221,7 +221,7 @@ namespace gtos { namespace process {
         // Call after prepareIdentity, before enable/AP sharing. Guard aliases
         // are retained permanently; no alias changes after sealing.
         bool PrepareStacks(memory::KernelPaging&, memory::PhysicalMemoryManager&,
-                           bool contentThreads = false);
+                           bool contentThreads = false, bool browserThreads = false);
         // Call after enable + sealForSharedProcessors, on BSP kernel CR3, IF=0.
         bool Activate(TaskManager&, GlobalDescriptorTable&, memory::KernelPaging&,
                       memory::PhysicalMemoryManager&, NativeFpPolicy = NativeFpDisabled,

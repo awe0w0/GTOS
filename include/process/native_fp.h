@@ -3,6 +3,8 @@
 #include <common/types.h>
 #include <process/thread_slot_abi.h>
 namespace gtos { namespace memory { class KernelPaging; } namespace process {
+    // The browser's kernel slots are shared across processes with separate ABI slot indices.
+    constexpr uint32_t NativeBrowserThreadSlots = 192;
     enum NativeFpPolicy : uint32_t { NativeFpDisabled, NativeFpSse2, NativeFpSse3 };
     enum NativeFpError : uint32_t {
         NativeFpOk, NativeFpBadPolicy, NativeFpNoCpuid, NativeFpMissingFeature,
@@ -117,7 +119,7 @@ namespace gtos { namespace memory { class KernelPaging; } namespace process {
     class NativeFp {
         NativeFpTransition transition;
         NativeFpContext canonical, scratch;
-        NativeFpRecord* records[GTOS_CONTENT_THREAD_SLOT_LIMIT];
+        NativeFpRecord* records[NativeBrowserThreadSlots];
         uint32_t count, mask, saves, initializations, invalidations, failures;
         uint32_t userKeyboardInterrupts, userMouseInterrupts;
         NativeFpPolicy policy;
