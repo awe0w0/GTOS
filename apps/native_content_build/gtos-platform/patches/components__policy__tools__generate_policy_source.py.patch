@@ -1,11 +1,38 @@
 --- a/components/policy/tools/generate_policy_source.py
 +++ b/components/policy/tools/generate_policy_source.py
+@@ -7,7 +7,7 @@
+ Pass at least:
+ --chrome-version-major <chrome major version> or --all-chrome-versions
+ --target-platform <which platform the target code will be generated for and can
+-  be one of (win, mac, linux, chromeos, ios, fuchsia)>
++  be one of (win, mac, linux, chromeos, ios, fuchsia, gtos)>
+ --policy-templates-file <path to the policy_templates.json input file>.'''
+ 
+ from argparse import ArgumentParser
+@@ -38,7 +38,7 @@
+   'chrome.win': ['win'],
+   'chrome.linux': ['linux'],
+   'chrome.mac': ['mac'],
+-  'chrome.*': ['win', 'mac', 'linux'],
++  'chrome.*': ['win', 'mac', 'linux', 'gtos'],
+   'chrome.win7': ['win'],
+ }
+ 
+@@ -331,7 +331,7 @@
+     '--target-platform',
+     dest='target_platform',
+     help='the platform the generated code should run on - can be one of'
+-    '(win, mac, linux, chromeos, fuchsia)',
++    '(win, mac, linux, chromeos, fuchsia, gtos)',
+     metavar='PLATFORM',
+   )
+   parser.add_argument(
 @@ -530,6 +530,12 @@ def _GetSupportedPolicies(policies, target_platform):
    return [policy for policy in policies if policy.is_supported]
  
  
-+# Shared consumers name policy keys even on a platform without providers.
-+# Keep the names available without adding policies to its runtime schema.
++# Desktop consumers also name policies for specific platforms.
++# Keep those key names separate from the supported runtime schema.
 +def _GetPolicyKeys(all_policies, supported_policies, target_platform):
 +  return all_policies if target_platform == 'gtos' else supported_policies
 +

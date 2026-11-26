@@ -204,7 +204,14 @@ if platform:
 
     inputs = {name: digest for name, digest in port.INPUTS.items()
               if name.startswith('chrome/') or name == 'cc/trees/layer_tree_host_impl.cc'}
+    desktop_replacements = (
+        'components/policy/tools/generate_policy_source.py',
+        'components/policy/tools/generate_policy_source_test.py',
+        'components/policy/tools/generate_policy_source_test_data.py',
+    )
     if browser_core:
+        # Refresh these patches even when the inherited Content view is older.
+        inputs.update((name, port.INPUTS[name]) for name in desktop_replacements)
         inputs.update(port.BROWSER_CRASHPAD_INPUTS)
         inputs.update(port.BROWSER_PORTABILITY_INPUTS)
         if browser_sdk:
@@ -212,7 +219,7 @@ if platform:
     for rel, expected in sorted(inputs.items()):
         target = port.private_target(view.resolve(), rel)
         assert target.is_symlink(), rel
-        original = target.read_bytes()
+        original = ((full if rel in desktop_replacements else view) / rel).read_bytes()
         assert hashlib.sha256(original).hexdigest() == expected, rel
         target.unlink()
         with target.open('xb') as stream:
