@@ -197,6 +197,14 @@ int32_t FileStore::Duplicate(uint32_t owner,uint32_t handle) {
     slot->owner=owner;slot->handle=nextHandle++;slot->resource=original->resource;
     slot->resource->references++;return slot->handle;
 }
+int32_t FileStore::MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to) {
+    InterruptGuard guard;
+    if (!owner||!to) return LFS_ERR_INVAL;
+    Slot* slot=FindSlot(owner,handle);
+    if (!slot||slot->resource->kind!=LFS_TYPE_REG) return LFS_ERR_BADF;
+    slot->owner=to;
+    return handle;
+}
 int32_t FileStore::ConfigureStream(uint32_t owner,uint32_t handle,uint32_t flags) {
     InterruptGuard guard;
     const uint32_t access=flags&ReadWrite;

@@ -6,6 +6,7 @@
 namespace gtos { namespace process {
 
 class NativeEvents;
+class NativeFileEndpoint;
 class NativeSharedMemory;
 
 class NativeLoopback final : public NativeLoopbackEndpoint {
@@ -14,6 +15,7 @@ public:
     NativeLoopback();
     bool AttachEvents(NativeEvents& events);
     bool AttachSharedMemory(NativeSharedMemory& memory);
+    bool AttachFiles(NativeFileEndpoint& files);
     bool CreatePair(uint32_t firstOwner, uint32_t secondOwner, Pair& result) override;
     void CloseForOwner(uint32_t owner, uint32_t handle) override;
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
@@ -38,6 +40,7 @@ private:
     uint8_t bounce[GTOS_LOOPBACK_TRANSFER_LIMIT];
     NativeEvents* events;
     NativeSharedMemory* sharedMemory;
+    NativeFileEndpoint* files;
 
     Socket* Find(uint32_t owner, uint32_t handle);
     Socket* FindListener(uint32_t port);
@@ -54,7 +57,7 @@ private:
     void SetWatch(Watch& watch, bool signalled);
     int32_t WatchStream(Socket& socket, uint32_t operation);
     int32_t SendGrant(Socket& socket, uint32_t handle, uint32_t kind);
-    int32_t TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool allowStream);
+    int32_t TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool sharedOnly);
     int32_t Bind(Socket& socket, uint32_t port);
     int32_t Listen(Socket& socket, uint32_t backlog);
     int32_t Connect(Socket& sender, uint32_t port);

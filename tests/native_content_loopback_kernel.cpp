@@ -222,6 +222,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     NativeRuntime runtime;
     Require(runtime.AttachFiles(files) && runtime.AttachLoopback(loopback) && !runtime.AttachLoopback(loopback) &&
         loopback.AttachEvents(events) && runtime.AttachEvents(events) &&
+        loopback.AttachFiles(files) && !loopback.AttachFiles(files) &&
         loopback.AttachSharedMemory(shared) && runtime.AttachSharedMemory(shared) &&
         runtime.PrepareStacks(paging, frames, true), "loopback endpoint");
     Require(paging.enable() && paging.sealForSharedProcessors(), "loopback sealed paging");
@@ -298,7 +299,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     gtos_perfetto_probe::Record senderRecord = {};
     Require(runtime.ReadMemory(sender, gtos_perfetto_probe::RecordAddress,
         &senderRecord, sizeof(senderRecord)) && senderRecord.version == 1 && senderRecord.mode == 2 &&
-        senderRecord.stage == 2 && senderRecord.checks == 9 && !senderRecord.failures &&
+        senderRecord.stage == 2 && senderRecord.checks == 17 && !senderRecord.failures &&
         !senderStatus.exitCode && !senderStatus.faultVector && senderStatus.observedCs == 0x23,
         "paired sender CPL3, bounded queue and half close");
     const uint32_t pairedReaped = runtime.Reap();
@@ -306,12 +307,20 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     gtos_perfetto_probe::Record receiverRecord = {};
     Require(runtime.ReadMemory(receiver, gtos_perfetto_probe::RecordAddress,
         &receiverRecord, sizeof(receiverRecord)) && receiverRecord.version == 1 &&
-        receiverRecord.mode == 3 && receiverRecord.stage == 2 && receiverRecord.checks == 9 &&
+        receiverRecord.mode == 3 && receiverRecord.stage == 2 && receiverRecord.checks == 20 &&
         !receiverRecord.failures && !receiverStatus.exitCode && !receiverStatus.faultVector &&
         receiverStatus.observedCs == 0x23 && receiverStatus.directory != senderStatus.directory,
         "paired receiver CPL3 and transferred private payload");
     Require(pairedReaped == 1 && runtime.Reap() == 1 && frames.getStatistics().freeFrames == baseline,
         "private pair exact frames after both reaps");
+    Require(!store.OpenCount(), "closing the receiving endpoint releases its queued file");
+    constexpr uint32_t fileObserver = 0x80000000U;
+    const int transferred = store.Open(fileObserver, GTOS_CHROMIUM_PROFILE_DIRECTORY "/Preferences",
+                                       gtos::storage::FileStore::Read);
+    char contents[4] = {};
+    Require(transferred > 0 && store.ReadFile(fileObserver, transferred, contents, sizeof(contents)) == 3 &&
+        contents[0] == 'F' && contents[1] == 'R' && contents[2] == '!' &&
+        store.Close(fileObserver, transferred) == 0, "write through transferred file is committed");
 
     uint32_t parent = 0;
     NativeContentChild launched = {};
@@ -385,7 +394,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(queue.calls == 1 && queue.result.id && queue.result.channel &&
         queue.source.reads && queue.source.closes == 1, "boot context consumes each launch once");
     const NativeContentChild firstChild = queue.result;
-    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 28);
+    const NativeStatus queueChildStatus = CheckConnectedExit(runtime, tasks, firstChild.id, 7, 29);
     Require(runtime.Reap(true) == 1, "first child reaped while browser remains live");
     NativeRuntime::SlotObservation firstSlot = {}, secondSlot = {};
     Require(runtime.ObserveSlot(firstChild.id, firstSlot) && !firstSlot.occupied && firstSlot.reaped,
@@ -467,11 +476,12 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
 
     CheckBorrowedImage(runtime, tasks, frames, events, upperWaiter + 1, moduleSource(8));
     CheckPairCapacity(loopback);
-    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=80 reaped=3 events=0\n");
+    printf((char*)"CONTENT CHILD BROKER PASS requests=2 user_checks=81 reaped=3 events=0\n");
     printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 font_read=1 profile_denied=1 exit_reap=1\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT DIRECT STREAM PASS parent_checks=20 child_checks=14 reaped=2\n");
-    printf((char*)"CONTENT LOOPBACK PAIR PASS checks=18 last=4096 wrapped=103\n");
+    printf((char*)"CONTENT LOOPBACK PAIR PASS checks=37 last=4096 wrapped=103\n");
+    printf((char*)"CONTENT LOOPBACK FILE PASS moved=2 dropped=1 handles=0\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");
     printfHex32(frames.getStatistics().freeFrames);
     printf((char*)" expected=");

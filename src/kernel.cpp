@@ -597,6 +597,7 @@ static void ProbeNvme(PeripheralComponentInterconnectController& pci,
                ? "NVME DMA REAP PASS\n" : "NVME DMA REAP FAIL\n");
 }
 static storage::FileStore *contentVolume;
+static process::NativeFiles *contentVolumeFiles;
 static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint32_t blockBytes,
                                 bool chromium) {
     if (!disk.Identify() ||
@@ -657,6 +658,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         volume->store.Stat(GTOS_CONTENT_ASSET_DIRECTORY, info) == 0 &&
         info.type == LFS_TYPE_DIR && nativeRuntime.AttachFiles(volume->files)) {
         contentVolume = &volume->store;
+        contentVolumeFiles = &volume->files;
         LogValue("CONTENT ASSET BLOCK BYTES ",blockBytes);
         LogValue("CONTENT ASSET CACHE PAGES ",cachePages);
         return true;
@@ -1383,6 +1385,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (!environment.Assign(launchArguments, launchBytes - 1) ||
+        (chromium && (!contentVolumeFiles || !nativeLoopback.AttachFiles(*contentVolumeFiles))) ||
         ((chromium || httpFixture || useTcp || BootOption(boot, "content-loopback")) &&
          !nativeRuntime.AttachLoopback(nativeLoopback)) ||
         (useTcp && !StartContentTcp(tasks, interrupts, cpu)) ||

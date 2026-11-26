@@ -67,6 +67,10 @@ int SendShared(unsigned channel, unsigned object) {
     return Call(GTOS_SYS_LOOPBACK_SHARED_SEND, GtosLoopbackSharedRequest{version, channel, object});
 }
 
+int SendFile(unsigned channel, unsigned file) {
+    return Call(GTOS_SYS_LOOPBACK_FILE_SEND, GtosLoopbackFileRequest{version, channel, file});
+}
+
 bool Check(bool value) {
     native_memory_record.checks = native_memory_record.checks + 1;
     if (!value) native_memory_record.failures = native_memory_record.failures + 1;
@@ -205,6 +209,53 @@ bool MatchPair(unsigned offset, unsigned count) {
     return true;
 }
 
+int CloseFile(unsigned handle) {
+    return Call(GTOS_SYS_FILE_CLOSE, GtosFileControlRequest{GTOS_FILE_ABI_VERSION, handle});
+}
+
+int FileByte(unsigned operation, unsigned handle, char& byte) {
+    return Call(operation, GtosFileTransferRequest{GTOS_FILE_ABI_VERSION, handle,
+        reinterpret_cast<unsigned>(&byte), 1});
+}
+
+bool OfferFiles(unsigned channel) {
+    const int file = OpenFile("/content/chromium-profile/Preferences", GTOS_FILE_READ_WRITE);
+    const int readOnly = OpenFile("/content/icudtl.dat");
+    const int unread = OpenFile("/content/Roboto-Regular.ttf");
+    constexpr char path[] = "/content";
+    const int directory = Call(GTOS_SYS_FILE_DIR_OPEN, GtosFilePathRequest{GTOS_FILE_ABI_VERSION,
+        reinterpret_cast<unsigned>(path), sizeof(path)});
+    char first = 0;
+    return Check(file > 0 && readOnly > 0 && unread > 0 && directory > 0) &&
+        Check(FileByte(GTOS_SYS_FILE_READ, file, first) == 1 && first == 'F') &&
+        Check(SendFile(channel, directory) == GTOS_FILE_ERR_BAD_HANDLE) &&
+        Check(CloseFile(directory) == 0) &&
+        Check(SendFile(channel, file) == 0) &&
+        Check(CloseFile(file) == GTOS_FILE_ERR_BAD_HANDLE) &&
+        Check(SendFile(channel, readOnly) == 0) &&
+        Check(SendFile(channel, unread) == 0);
+}
+
+bool ConsumeFiles(unsigned channel) {
+    GtosLoopbackGrant grant{};
+    const auto receive = [&] {
+        return Option(GTOS_SYS_LOOPBACK_RECEIVE_GRANT, channel, reinterpret_cast<unsigned>(&grant)) == 1 &&
+            grant.kind == GTOS_LOOPBACK_GRANT_FILE && grant.handle;
+    };
+    char byte = 0;
+    char ending = '!';
+    return Check(Control(GTOS_SYS_LOOPBACK_SHARED_TAKE, channel) == GTOS_LOOPBACK_ERR_INVALID) &&
+        Check(Option(GTOS_SYS_LOOPBACK_RECEIVE_GRANT, channel, 1) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) &&
+        Check(receive()) &&
+        Check(FileByte(GTOS_SYS_FILE_READ, grant.handle, byte) == 1 && byte == 'R') &&
+        Check(FileByte(GTOS_SYS_FILE_WRITE, grant.handle, ending) == 1) &&
+        Check(CloseFile(grant.handle) == 0) &&
+        Check(receive()) &&
+        Check(FileByte(GTOS_SYS_FILE_READ, grant.handle, byte) == 1 && byte == 'F') &&
+        Check(FileByte(GTOS_SYS_FILE_WRITE, grant.handle, ending) == GTOS_FILE_ERR_BAD_HANDLE) &&
+        Check(CloseFile(grant.handle) == 0);
+}
+
 int SendPair(unsigned handle) {
     for (unsigned i = 0; i < sizeof(pairBuffer); ++i) pairBuffer[i] = Pattern(i);
     if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, pairBuffer, sizeof(pairBuffer)) ==
@@ -219,7 +270,8 @@ int SendPair(unsigned handle) {
 #ifdef GTOS_LOOPBACK_GUEST_WRONG_EXPECTATION
     rest[9] ^= 1;
 #endif
-    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, rest, sizeof(rest)) == prefixBytes) ||
+    if (!OfferFiles(handle) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, rest, sizeof(rest)) == prefixBytes) ||
         !Check(Control(GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE, handle) == 0) ||
         !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, rest, 1) == GTOS_LOOPBACK_ERR_BROKEN_PIPE))
         return 23;
@@ -238,6 +290,7 @@ int ReceivePair(unsigned handle) {
         !Check(WaitPairFlag(handle, GTOS_LOOPBACK_PEER_CLOSED) &&
             Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == GTOS_LOOPBACK_ERR_BROKEN_PIPE))
         return 27;
+    if (!ConsumeFiles(handle) || !Check(Control(GTOS_SYS_LOOPBACK_CLOSE, handle) == 0)) return 28;
     return payload ? 0 : 26;
 }
 
@@ -531,6 +584,7 @@ int RunQueuedChild() {
         !Check(Control(GTOS_SYS_LOOPBACK_OPEN, 0) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(CallScalar(GTOS_SYS_TCP_CONNECT) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(CallScalar(GTOS_SYS_FILE_WRITE) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
+        !Check(CallScalar(GTOS_SYS_LOOPBACK_FILE_SEND) == GTOS_CONTENT_LAUNCH_ERR_DENIED) ||
         !Check(CallScalar(GTOS_SYS_WINDOW_CREATE) == GTOS_CONTENT_LAUNCH_ERR_DENIED)) return 57;
     constexpr char profile[] = "/content/chromium-profile/Preferences";
     constexpr char asset[] = "/content/icudtl.dat";

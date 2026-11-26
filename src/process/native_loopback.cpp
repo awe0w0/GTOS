@@ -1,5 +1,6 @@
 #include <memory/criticalsection.h>
 #include <process/native_events.h>
+#include <process/native_file_endpoint.h>
 #include <process/native_loopback.h>
 #include <process/native_shared_memory.h>
 
@@ -25,7 +26,7 @@ namespace {
 }
 
 NativeLoopback::NativeLoopback()
-    : nextHandle(1), nextPort(FirstEphemeralPort), events(nullptr), sharedMemory(nullptr) {
+    : nextHandle(1), nextPort(FirstEphemeralPort), events(nullptr), sharedMemory(nullptr), files(nullptr) {
     for (auto& socket : sockets) socket.state = Free;
 }
 
@@ -40,6 +41,13 @@ bool NativeLoopback::AttachSharedMemory(NativeSharedMemory& service) {
     InterruptGuard guard;
     if (sharedMemory || nextHandle != 1) return false;
     sharedMemory = &service;
+    return true;
+}
+
+bool NativeLoopback::AttachFiles(NativeFileEndpoint& service) {
+    InterruptGuard guard;
+    if (files || nextHandle != 1) return false;
+    files = &service;
     return true;
 }
 
@@ -158,6 +166,8 @@ void NativeLoopback::Release(Socket& socket) {
         const GtosLoopbackGrant& grant = socket.grantQueue[(socket.grantBegin + i) % GTOS_LOOPBACK_SHARED_LIMIT];
         if (grant.kind == GTOS_LOOPBACK_GRANT_SHARED) {
             sharedMemory->CloseForOwner(KernelResourceOwner, grant.handle);
+        } else if (grant.kind == GTOS_LOOPBACK_GRANT_FILE) {
+            files->CloseHandle(KernelResourceOwner, grant.handle);
         } else if (Socket* dropped = Find(KernelResourceOwner, grant.handle)) {
             Release(*dropped);
         }
@@ -198,7 +208,7 @@ int32_t NativeLoopback::WatchStream(Socket& socket, uint32_t operation) {
     if (!events) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
     if (socket.state != Connected) return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
     const bool grants = operation == GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT;
-    if (grants && !sharedMemory) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
+    if (grants && !sharedMemory && !files) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
     if (grants && (socket.localPort || socket.peerPort)) return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
     Watch& watch = grants ? socket.grantWatch :
         operation == GTOS_SYS_LOOPBACK_READ_EVENT ? socket.readWatch : socket.writeWatch;
@@ -223,6 +233,7 @@ int32_t NativeLoopback::WatchStream(Socket& socket, uint32_t operation) {
 
 int32_t NativeLoopback::SendGrant(Socket& socket, uint32_t handle, uint32_t kind) {
     if (kind == GTOS_LOOPBACK_GRANT_SHARED && !sharedMemory) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
+    if (kind == GTOS_LOOPBACK_GRANT_FILE && !files) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
     if (socket.state != Connected || socket.localPort || socket.peerPort)
         return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
     Socket* peer = Get(socket.peer);
@@ -238,6 +249,9 @@ int32_t NativeLoopback::SendGrant(Socket& socket, uint32_t handle, uint32_t kind
             return GTOS_LOOPBACK_ERR_INVALID;
         endpoint->owner = KernelResourceOwner;
         if (Socket* directPeer = Get(endpoint->peer)) UpdateWatches(*directPeer);
+    } else if (kind == GTOS_LOOPBACK_GRANT_FILE) {
+        const int32_t moved = files->MoveRegularHandle(socket.owner, handle, KernelResourceOwner);
+        if (moved <= 0) return moved;
     } else {
         const int32_t duplicate = sharedMemory->DuplicateForOwner(socket.owner, handle, KernelResourceOwner);
         if (duplicate <= 0) return duplicate;
@@ -251,8 +265,8 @@ int32_t NativeLoopback::SendGrant(Socket& socket, uint32_t handle, uint32_t kind
     return 0;
 }
 
-int32_t NativeLoopback::TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool allowStream) {
-    if (!allowStream && !sharedMemory) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
+int32_t NativeLoopback::TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool sharedOnly) {
+    if (sharedOnly && !sharedMemory) return GTOS_LOOPBACK_ERR_UNAVAILABLE;
     if (socket.state != Connected || socket.localPort || socket.peerPort)
         return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
     if (!socket.grants) {
@@ -260,12 +274,15 @@ int32_t NativeLoopback::TakeGrant(Socket& socket, GtosLoopbackGrant& grant, bool
         return !peer || peer->writeClosed ? 0 : GTOS_LOOPBACK_ERR_AGAIN;
     }
     grant = socket.grantQueue[socket.grantBegin];
+    if (sharedOnly && grant.kind != GTOS_LOOPBACK_GRANT_SHARED) return GTOS_LOOPBACK_ERR_INVALID;
     if (grant.kind == GTOS_LOOPBACK_GRANT_STREAM) {
-        if (!allowStream) return GTOS_LOOPBACK_ERR_INVALID;
         Socket* endpoint = Find(KernelResourceOwner, grant.handle);
         if (!endpoint) return GTOS_LOOPBACK_ERR_BAD_HANDLE;
         endpoint->owner = socket.owner;
         if (Socket* directPeer = Get(endpoint->peer)) UpdateWatches(*directPeer);
+    } else if (grant.kind == GTOS_LOOPBACK_GRANT_FILE) {
+        const int32_t moved = files->MoveRegularHandle(KernelResourceOwner, grant.handle, socket.owner);
+        if (moved <= 0) return moved;
     } else {
         const int32_t handle = sharedMemory->MoveForOwner(KernelResourceOwner, grant.handle, socket.owner);
         if (handle <= 0) return handle;
@@ -416,7 +433,7 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
         if (!space.CheckCopyLayout() || !space.CheckCopyRange(request.value, sizeof(grant), true) ||
             !space.Buffer(reinterpret_cast<uint32_t>(&grant), sizeof(grant), false))
             return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
-        const int32_t handle = TakeGrant(*socket, grant, true);
+        const int32_t handle = TakeGrant(*socket, grant, false);
         if (handle <= 0) return handle;
         space.WriteCheckedUserBytes(request.value, &grant, sizeof(grant));
         return 1;
@@ -460,6 +477,14 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
         return socket ? SendGrant(*socket, request.endpoint, GTOS_LOOPBACK_GRANT_STREAM)
             : GTOS_LOOPBACK_ERR_BAD_HANDLE;
     }
+    case GTOS_SYS_LOOPBACK_FILE_SEND: {
+        GtosLoopbackFileRequest request;
+        const int32_t error = ReadRequest(space, address, bytes, request);
+        if (error) return error;
+        Socket* socket = Find(owner, request.handle);
+        return socket ? SendGrant(*socket, request.file, GTOS_LOOPBACK_GRANT_FILE)
+            : GTOS_LOOPBACK_ERR_BAD_HANDLE;
+    }
     case GTOS_SYS_LOOPBACK_OPEN:
     case GTOS_SYS_LOOPBACK_ACCEPT:
     case GTOS_SYS_LOOPBACK_SHUTDOWN_WRITE:
@@ -481,7 +506,7 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
         if (operation == GTOS_SYS_LOOPBACK_ACCEPT) return Accept(*socket);
         if (operation == GTOS_SYS_LOOPBACK_SHARED_TAKE) {
             GtosLoopbackGrant grant;
-            return TakeGrant(*socket, grant, false);
+            return TakeGrant(*socket, grant, true);
         }
         if (operation == GTOS_SYS_LOOPBACK_READ_EVENT || operation == GTOS_SYS_LOOPBACK_WRITE_EVENT ||
             operation == GTOS_SYS_LOOPBACK_SHARED_WRITE_EVENT) return WatchStream(*socket, operation);

@@ -155,6 +155,7 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     }
     case GTOS_SYS_FILE_STREAM_MODE: {
         GtosFileStreamModeRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
+        if (contentAssetsOnly&&request.flags!=GTOS_FILE_READ) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         return store.ConfigureStream(owner,request.handle,request.flags);
     }
     case GTOS_SYS_FILE_CLOSE:
@@ -223,6 +224,12 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     }
     default:return GTOS_ERR_UNSUPPORTED;
     }
+}
+int32_t NativeFiles::MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to) {
+    return store.MoveRegularHandle(owner,handle,to);
+}
+void NativeFiles::CloseHandle(uint32_t owner,uint32_t handle) {
+    store.Close(owner,handle);
 }
 void NativeFiles::ReclaimOwner(uint32_t owner) {
     InterruptGuard guard;statistics.reclaims++;

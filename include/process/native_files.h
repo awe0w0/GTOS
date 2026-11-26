@@ -31,6 +31,8 @@ public:
         uint32_t operation,uint32_t request,uint32_t bytes);
     int32_t CallContentAsset(uint32_t owner,memory::ProcessAddressSpace& space,
         uint32_t operation,uint32_t request,uint32_t bytes) override;
+    int32_t MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to) override;
+    void CloseHandle(uint32_t owner,uint32_t handle) override;
     virtual void ReclaimOwner(uint32_t owner);
     NativeFileStatistics Statistics() const;
 };

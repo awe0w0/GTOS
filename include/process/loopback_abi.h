@@ -21,6 +21,7 @@
 #define GTOS_SYS_LOOPBACK_PAIR 0x477FU
 #define GTOS_SYS_LOOPBACK_STREAM_SEND 0x4796U
 #define GTOS_SYS_LOOPBACK_RECEIVE_GRANT 0x4797U
+#define GTOS_SYS_LOOPBACK_FILE_SEND 0x4799U
 
 // Trusted launch metadata names the child's private connected stream. The
 // value consists of eight lowercase hexadecimal digits owned by that child.
@@ -37,6 +38,7 @@
 #define GTOS_LOOPBACK_SHARED_LIMIT 16U
 #define GTOS_LOOPBACK_GRANT_SHARED 1U
 #define GTOS_LOOPBACK_GRANT_STREAM 2U
+#define GTOS_LOOPBACK_GRANT_FILE 3U
 
 #define GTOS_LOOPBACK_ERR_BAD_HANDLE (-9)
 #define GTOS_LOOPBACK_ERR_AGAIN (-11)
@@ -81,6 +83,10 @@ typedef struct GtosLoopbackStreamRequest {
     unsigned version, handle, endpoint;
 } GtosLoopbackStreamRequest;
 
+typedef struct GtosLoopbackFileRequest {
+    unsigned version, handle, file;
+} GtosLoopbackFileRequest;
+
 typedef struct GtosLoopbackGrant {
     unsigned kind, handle;
 } GtosLoopbackGrant;
@@ -108,10 +114,13 @@ typedef struct GtosLoopbackGrant {
 // either end of the carrier stream. Its byte buffer and connection survive.
 // A moved endpoint waits in the carrier's grant FIFO, then belongs to the
 // recipient. Additional grants to an endpoint in transit return -AGAIN.
+// FILE_SEND moves an owned regular-file handle into the same private FIFO.
+// Its open mode and position are preserved. The sender loses ownership on
+// success. Closing the receiving stream drops the handle if it was not taken.
 // RECEIVE_GRANT uses OptionRequest.value as a GtosLoopbackGrant output.
-// It consumes one shared or stream grant on return 1, leaves the output
+// It consumes one shared, stream or file grant on return 1, leaves the output
 // unchanged at EOF (0) or on error, and preserves grant order.
-// SHARED_TAKE leaves a stream grant queued and returns -INVALID.
+// SHARED_TAKE leaves a stream or file grant queued and returns -INVALID.
 // Byte and grant FIFOs are independent. Close drops any untaken grants.
 // All handles are private to the calling process. No endpoint is reachable
 // through an external network interface.
@@ -124,6 +133,7 @@ static_assert(sizeof(GtosLoopbackSharedRequest) == 12, "loopback shared request 
 static_assert(sizeof(GtosLoopbackPairRequest) == 8, "loopback pair request ABI");
 static_assert(sizeof(GtosLoopbackPair) == 8, "loopback pair ABI");
 static_assert(sizeof(GtosLoopbackStreamRequest) == 12, "loopback stream request ABI");
+static_assert(sizeof(GtosLoopbackFileRequest) == 12, "loopback file request ABI");
 static_assert(sizeof(GtosLoopbackGrant) == 8, "loopback grant ABI");
 #endif
 
