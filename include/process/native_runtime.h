@@ -137,7 +137,8 @@ namespace gtos { namespace process {
             bool complete;
             GtosContentLaunchResult result;
             char arguments[GTOS_CONTENT_LAUNCH_ARGUMENT_BYTES];
-            ChildRecord children[MaximumProcesses];
+            // Exited children retain a record until the browser closes its process handle.
+            ChildRecord children[GTOS_CONTENT_THREAD_SLOT_LIMIT];
         } contentLaunch;
         struct ContentFileImage {
             const void* identity;

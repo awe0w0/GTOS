@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <array>
 #include <string_view>
 
 #include <process/content_launch_abi.h>
@@ -9,6 +10,7 @@
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/process/kill.h"
 #include "base/process/process.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
@@ -66,7 +68,7 @@ bool CheckSleep() {
   return true;
 }
 
-base::Process StartChild(bool parked) {
+base::Process StartChild(bool parked, int* launch_error = nullptr) {
   static constexpr char kExitArguments[] = "--type=renderer";
   static constexpr char kParkArguments[] =
       "--type=renderer\0--gtos-child-lifecycle-park";
@@ -76,6 +78,8 @@ base::Process StartChild(bool parked) {
       parked ? sizeof(kParkArguments) : sizeof(kExitArguments)};
   const int ticket = LaunchCall(GTOS_SYS_CONTENT_LAUNCH, launch);
   if (ticket <= 0) {
+    if (launch_error)
+      *launch_error = ticket;
     return base::Process();
   }
   GtosContentLaunchResult child{};
@@ -91,16 +95,76 @@ base::Process StartChild(bool parked) {
     }
     if (result != GTOS_CONTENT_LAUNCH_ERR_PENDING ||
         base::TimeTicks::Now() >= deadline) {
+      if (launch_error)
+        *launch_error = result == 0 ? child.status : result;
       return base::Process();
     }
     base::PlatformThread::Sleep(base::Milliseconds(10));
   }
 }
 
+#if defined(GTOS_TEST_RETAINED_CHILDREN)
+bool WaitForReap(const base::Process& process) {
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(20);
+  do {
+    GtosContentChildStatus status{};
+    const GtosContentChildRequest request{
+        GTOS_CONTENT_LAUNCH_ABI_VERSION, static_cast<unsigned>(process.Pid()),
+        reinterpret_cast<unsigned>(&status), sizeof(status)};
+    if (LaunchCall(GTOS_SYS_CONTENT_CHILD_STATUS, request) != 0 ||
+        status.version != GTOS_CONTENT_LAUNCH_ABI_VERSION)
+      return false;
+    if (status.flags == GTOS_CONTENT_CHILD_REAPED)
+      return status.exit_code == 17 && !status.fault_vector;
+    base::PlatformThread::Sleep(base::Milliseconds(10));
+  } while (base::TimeTicks::Now() < deadline);
+  return false;
+}
+
+bool CheckRetainedChildren() {
+  std::array<base::Process, 64> children;
+  for (size_t i = 0; i < children.size(); ++i) {
+    int error = 0;
+    children[i] = StartChild(false, &error);
+    if (!children[i].IsValid()) {
+      if (i == 4 && error == GTOS_CONTENT_LAUNCH_ERR_LIMIT)
+        Report("GTOS CHILD RECORDS LEGACY LIMIT AT FOUR\n");
+      return false;
+    }
+    if (!WaitForReap(children[i]))
+      return false;
+  }
+  int error = 0;
+  if (StartChild(false, &error).IsValid() || error != GTOS_CONTENT_LAUNCH_ERR_LIMIT)
+    return false;
+  Report("GTOS CHILD RECORDS BOUNDED AT SIXTY-FOUR\n");
+
+  const auto retired = children.front().Pid();
+  children.front().Close();
+  if (base::Process::Open(retired).IsValid())
+    return false;
+  auto replacement = StartChild(false);
+  if (!replacement.IsValid() || replacement.Pid() <= children.back().Pid() ||
+      !WaitForReap(replacement))
+    return false;
+  for (const auto& child : base::span(children).subspan<1>()) {
+    int result = 0;
+    if (!child.WaitForExitWithTimeout(base::TimeDelta(), &result) || result != 17)
+      return false;
+  }
+  Report("GTOS CHILD RECORDS RELEASE AND REUSE PASS\n");
+  return true;
+}
+#endif
+
 int RunParent() {
   base::EnsureProcessTerminated(base::Process());
   base::EnsureProcessTerminated(base::Process::Current());
   Report("GTOS CHILD LIFECYCLE INVALID AND CURRENT SURVIVED\n");
+#if defined(GTOS_TEST_RETAINED_CHILDREN)
+  if (!CheckRetainedChildren())
+    return 48;
+#endif
 
   auto exited = StartChild(false);
   int status = 0;
