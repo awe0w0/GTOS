@@ -161,8 +161,9 @@ namespace gtos { namespace memory {
         PendingTable* PendingTables();
         bool IsMetadataFrame(uint32_t address) const;
         uint32_t* LayoutIndex(bool byFrame) const;
-        // Valid after Layout succeeds and until a mapping mutation. Normal
-        // spaces share the scratch indexes and may only use them immediately.
+        // Layout validates the ownership index. A mutation must update any
+        // affected slots or invalidate it. Normal spaces share the scratch
+        // indexes and may only use them immediately after Layout.
         int IndexedLayoutPage(uint32_t key, bool byFrame = false) const;
         int FindRegion(uint32_t handle) const;
         int PageRegion(const Page& page) const;

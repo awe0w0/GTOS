@@ -1161,6 +1161,25 @@ namespace {
         CHECK(first.Destroy() && used() == before);
 
         CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(seam, 2 * 4096, false));
+        CHECK(first.MapNewPage(seam + 2 * 4096, true));
+        CHECK(first.MapNewRange(seam + 3 * 4096, 4 * 4096, false));
+        CHECK(first.Seal());
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first) && ProcessMemoryTest::DirectFrameIndex(first));
+        CHECK(first.ValidateUserRange(seam, 7 * 4096, false));
+        CHECK(first.ValidateUserRange(seam + 2 * 4096, 4096, true));
+        const uint32_t tail = seam + 6 * 4096;
+        CHECK(!first.ValidateUserRange(tail, 4096, true));
+        const uint64_t tailLeaf = ProcessMemoryTest::ChangeLeaf(first, tail, 0);
+        ProcessMemoryTest::ChangeLeaf(first, tail, tailLeaf ^ 4096);
+        CHECK(!first.SetDataReadOnly(seam, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangeLeaf(first, tail, tailLeaf);
+        CHECK(first.SetDataReadOnly(seam, 4096));
+        CHECK(first.ValidateUserRange(seam + 2 * 4096, 4096, true));
+        CHECK(first.Destroy() && used() == before);
+
+        CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
         // One leaf per table makes the populated tables too sparse for the
         // direct index at this live page count.
         for (uint32_t i = 0; i < 16; ++i)

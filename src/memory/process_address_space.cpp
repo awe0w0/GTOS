@@ -637,11 +637,13 @@ uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* l
     for (; checked < count; ++checked) {
         const Page& page = pages[first + checked];
         const uint32_t number = initial.frameNumber + checked;
-        if (page.address != initial.address + checked * 4096 || page.frameNumber != number ||
-            page.region || page.regionSlot || !page.present || page.writable ||
-            page.borrowedImage != borrowed) break;
-        if (addressSlots[checked] || frameSlots[checked] || entries[2 * checked + 1] ||
-            (entries[2 * checked] & ~hardwareBits) != ((number << 12) | flags)) return 0;
+        const uint32_t recordDifference = (page.address ^ (initial.address + checked * 4096)) |
+            (page.frameNumber ^ number) | page.region | page.regionSlot;
+        const bool flagDifference = !page.present | page.writable | (page.borrowedImage != borrowed);
+        if (recordDifference | flagDifference) break;
+        const uint32_t expectedLeaf = (number << 12) | flags;
+        const uint32_t leafDifference = (entries[2 * checked] & ~hardwareBits) ^ expectedLeaf;
+        if (leafDifference | entries[2 * checked + 1] | addressSlots[checked] | frameSlots[checked]) return 0;
         addressSlots[checked] = frameSlots[checked] = first + checked + 1;
     }
     return checked;
@@ -1505,8 +1507,8 @@ bool ProcessAddressSpace::CheckCopyLayout() const {
     if (!prepared) return Fail(ProcessMemoryBadState);
     if (!Context(true)) return false;
     if (sealed && contentLayout != LayoutUnchecked) {
-        // Mapping changes run Layout(true). The private index survives only
-        // changes that preserve addresses, frames and their record positions.
+        // Mapping changes run Layout(true) before editing the index. Reuse
+        // it only if the mutation preserved or updated its ownership slots.
         // Range rechecks the current permissions and leaf before each copy.
         if (!LayoutRoot() || !LayoutDirectories(nullptr)) {
             contentLayout = LayoutUnchecked;
