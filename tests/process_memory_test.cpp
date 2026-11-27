@@ -13,6 +13,10 @@ namespace gtos { namespace memory {
         static uint32_t DataFrame(const ProcessAddressSpace& space, uint32_t address) {
             return static_cast<uint32_t>(space.Leaf(address)) & ~4095u;
         }
+        static bool IndexedFrame(const ProcessAddressSpace& space, uint32_t address) {
+            const int page = space.IndexedLayoutPage(address);
+            return page >= 0 && space.IndexedLayoutPage(space.pages[page].frameNumber, true) == page;
+        }
         static bool FullLayout(const ProcessAddressSpace& space) {
             return space.contentLayout == ProcessAddressSpace::LayoutFullyChecked;
         }
@@ -1169,6 +1173,50 @@ namespace {
         }
         CHECK(first.Destroy() && used() == before);
     }
+    void contentCommitIndex() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewPage(UserBase, false) && first.Seal());
+        const uint32_t hint = ProcessAddressSpace::DynamicBase + 512 * 4096 - 3 * 4096;
+        uint32_t base = 0, handle = 0;
+        CHECK(first.Reserve(4 * 4096, 4096, hint, base, handle) && base == hint);
+        CHECK(first.SetPermissions(handle, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(!ProcessMemoryTest::FullLayout(first));
+        CHECK(first.SetPermissions(handle, 4096, 2 * 4096, ProcessMemoryReadWrite));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        for (uint32_t i = 0; i < 3; ++i) {
+            const uint32_t address = base + i * 4096;
+            CHECK(ProcessMemoryTest::IndexedFrame(first, address));
+            CHECK(first.CopyFromUser(output, address, 64) && all(output, 64, 0));
+        }
+        ProcessAddressSpace::RemoteExecution execution;
+        CHECK(first.RetainRemoteExecution(execution, UserBase, base + 3 * 4096));
+        CHECK(!first.SetPermissions(handle, 8192, 4096, ProcessMemoryNone));
+        CHECK(first.GetLastError() == ProcessMemoryActive);
+        CHECK(first.ReleaseRemoteExecution(execution));
+        CHECK(first.SetPermissions(handle, 8192, 4096, ProcessMemoryNone));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(!first.ValidateUserRange(base + 8192, 1, false));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, base + 8192));
+
+        // A failed audit must stop this mutation before it changes any leaf.
+        const uint32_t outside = UserBase + 4096;
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0x20) == 0);
+        const uint32_t resident = used();
+        CHECK(!first.SetPermissions(handle, 0, 4096, ProcessMemoryNone));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping && used() == resident);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0) == 0x20);
+        CHECK(first.ValidateUserRange(base, 4096, true));
+
+        // A new table is not in the earlier dense index. The copy must audit
+        // the new tree before the index can be used again.
+        CHECK(first.SetPermissions(handle, 3 * 4096, 4096, ProcessMemoryReadWrite));
+        CHECK(!ProcessMemoryTest::FullLayout(first));
+        CHECK(first.CopyFromUser(output, base + 3 * 4096, 64) && all(output, 64, 0));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(first.Release(handle));
+        CHECK(first.Destroy() && used() == prior);
+    }
     void dynamicVirtualMemory() {
         dynamicRegionsAndPermissions(); dynamicQuotaAndOwnership(); dynamicInvalidationsAndContext();
         dynamicAllocationRollback(false); dynamicAllocationRollback(true); dynamicAllocationRollback(false, true);
@@ -1251,6 +1299,7 @@ namespace {
         gtos_process_memory_test_cr4 = 1U << 5;
         sharedKernelAliasSeam(paeKernel, true);
         contentAddressIndex(paeKernel, true);
+        contentCommitIndex();
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
         sharedPdpt[0] |= 0x20;

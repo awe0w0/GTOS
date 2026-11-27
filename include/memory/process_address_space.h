@@ -150,6 +150,7 @@ namespace gtos { namespace memory {
         void ReadCheckedUserBytes(void* destination, uint32_t source, uint32_t length) const;
         bool Mutable() const;
         bool RuntimeMutable(bool* unreservedDynamicPages = nullptr) const;
+        bool IndexCommittedPages(uint32_t first) const;
         bool PrepareWithLimit(KernelPaging& sharedKernel, PhysicalMemoryManager& allocator,
                               uint32_t capacityPages, uint32_t dynamicEnd,
                               uint32_t maximumPages, uint32_t maximumRegions);

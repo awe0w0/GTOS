@@ -1173,6 +1173,53 @@ void ProcessAddressSpace::RollbackPending() {
     }
     pendingPageCount = pendingTableCount = 0;
 }
+bool ProcessAddressSpace::IndexCommittedPages(uint32_t first) const {
+    if (!kernel->pae || !denseLayoutAddresses || layoutSlots != IndexSlots(pageCount)
+        || !(frameIndexRanges[0].count || frameIndexRanges[1].count))
+        return false;
+
+    // The commit only appended freshly allocated frames to empty leaves.
+    // Keep the previous audit when the new entries fit the existing tables
+    // and the reverse index can grow without moving its old entries.
+    uint32_t* const addresses = LayoutIndex(false);
+    FrameIndexRange ranges[2] = {frameIndexRanges[0], frameIndexRanges[1]};
+    for (uint32_t i = first; i < pageCount; ++i) {
+        const Page& page = pages[i];
+        if (!addresses[(page.address - UserBase) >> 21]) return false;
+        const bool high = HighFrame(page.frameNumber);
+        FrameIndexRange& range = ranges[high];
+        const uint32_t frame = page.frameNumber;
+        if (!range.count) {
+            range = {frame, 1};
+        } else if (frame < range.first) {
+            if (frameIndexRanges[high].count) return false;
+            range.count += range.first - frame;
+            range.first = frame;
+        } else if (frame - range.first >= range.count) {
+            range.count = frame - range.first + 1;
+        }
+    }
+    if ((frameIndexRanges[1].count && ranges[0].count != frameIndexRanges[0].count)
+        || ranges[0].count > layoutSlots || ranges[1].count > layoutSlots - ranges[0].count)
+        return false;
+
+    uint32_t* const frames = LayoutIndex(true);
+    for (unsigned bank = 0, offset = 0; bank < 2; ++bank) {
+        for (uint32_t i = frameIndexRanges[bank].count; i < ranges[bank].count; ++i)
+            frames[offset + i] = 0;
+        frameIndexRanges[bank] = ranges[bank];
+        offset += ranges[bank].count;
+    }
+    for (uint32_t i = first; i < pageCount; ++i) {
+        const Page& page = pages[i];
+        const uint32_t offset = addresses[(page.address - UserBase) >> 21];
+        addresses[offset + ((page.address >> 12) & 511)] = i + 1;
+        const bool high = HighFrame(page.frameNumber);
+        const uint32_t slot = page.frameNumber - ranges[high].first + (high ? ranges[0].count : 0);
+        frames[slot] = i + 1;
+    }
+    return true;
+}
 bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint32_t bytes,
                                         uint32_t protection) {
     InterruptGuard guard;
@@ -1181,6 +1228,8 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
         && protection != ProcessMemoryReadWrite) return Fail(ProcessMemoryPermission);
     uint32_t base;
     if (!RegionRange(handle, offset, bytes, base)) return false;
+    const bool audited = contentLayout == LayoutCopyChecked;
+    const uint32_t previousPages = pageCount;
     const uint32_t end = base + bytes;
     if (protection != ProcessMemoryNone) {
         // Every page will be resident afterwards; reject oversized sparse
@@ -1238,6 +1287,8 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
             InvalidatePage(page.address);
         }
     }
+    if (audited && (pageCount == previousPages || IndexCommittedPages(previousPages)))
+        contentLayout = LayoutFullyChecked;
     error = ProcessMemoryOk;
     return true;
 }
