@@ -131,6 +131,8 @@ namespace gtos { namespace memory {
         bool LayoutRoot() const;
         bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
         bool PrepareLayoutAddressIndex(uint32_t slots) const;
+        uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses,
+                                       uint32_t* layoutFrames) const;
         template<bool IndexedPae>
         bool AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
                               uint16_t* sharedCounts, uint32_t& presentPages,

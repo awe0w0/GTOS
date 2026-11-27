@@ -1125,6 +1125,37 @@ namespace {
         CHECK(first.ReleaseRemoteExecution(execution));
         CHECK(first.Destroy() && used() == before);
 
+        const uint32_t image = seam - 3 * 4096;
+        CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(image, 8 * 4096, false));
+        CHECK(first.Seal());
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first) && ProcessMemoryTest::DirectFrameIndex(first));
+        CHECK(ProcessMemoryTest::DataFrame(first, image + 4096) ==
+              ProcessMemoryTest::DataFrame(first, image) + 4096);
+        CHECK(first.ValidateUserRange(image, 8 * 4096, false));
+        CHECK(!first.ValidateUserRange(image, 8 * 4096, true));
+
+        // Changes well outside the requested page must still fail the whole
+        // audit, even inside a consecutive read-only run on the next table.
+        const uint32_t changedPage = image + 5 * 4096;
+        const uint64_t original = ProcessMemoryTest::ChangeLeaf(first, changedPage, 0);
+        CHECK(!first.SetDataReadOnly(image, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, changedPage, original | 0x60) == 0);
+        CHECK(first.SetDataReadOnly(image, 4096));
+        if (pae) {
+            ProcessMemoryTest::ChangeLeaf(first, changedPage, original | (1ULL << 32));
+            CHECK(!first.SetDataReadOnly(image, 4096));
+            CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+            ProcessMemoryTest::ChangeLeaf(first, changedPage, original);
+        }
+        CHECK(ProcessMemoryTest::ChangePageAddress(first, 5, changedPage - 4096) == changedPage);
+        CHECK(!first.SetDataReadOnly(image, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangePageAddress(first, 5, changedPage) == changedPage - 4096);
+        CHECK(first.ValidateUserRange(image, 8 * 4096, false));
+        CHECK(first.Destroy() && used() == before);
+
         CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
         // One leaf per table makes the populated tables too sparse for the
         // direct index at this live page count.

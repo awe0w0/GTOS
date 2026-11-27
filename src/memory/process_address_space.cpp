@@ -606,6 +606,47 @@ bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
     }
     return true;
 }
+uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses,
+                                                       uint32_t* layoutFrames) const {
+    const Page& initial = pages[first];
+    if (!UserPage(initial.address) || initial.regionSlot || (initial.borrowedImage && !imageSource))
+        return 0;
+    const uint32_t tableIndex = (initial.address - UserBase) >> 21;
+    const uint32_t table = tables[tableIndex], offset = layoutAddresses[tableIndex];
+    const uint32_t leaf = (initial.address >> 12) & 511;
+    const FrameIndexRange& range = frameIndexRanges[0];
+    const uint32_t slot = initial.frameNumber - range.first;
+    if (!table || !offset || slot >= range.count) return 0;
+
+    uint32_t count = pageCount - first;
+    if (count > 512 - leaf) count = 512 - leaf;
+    if (count > range.count - slot) count = range.count - slot;
+    const uint32_t staticPages = (DynamicBase - initial.address) >> 12;
+    if (count > staticPages) count = staticPages;
+    uint32_t* const addressSlots = layoutAddresses + offset + leaf;
+    uint32_t* const frameSlots = layoutFrames + slot;
+    const uint32_t* const entries = reinterpret_cast<const uint32_t*>(table) + 2 * leaf;
+    const uint32_t flags = (uint32_t)PageEntry(0, false);
+    const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
+    const bool borrowed = initial.borrowedImage;
+
+    // Both indexes and the PAE leaf array advance by one position in this
+    // span. Keep the exact record, uniqueness and live PTE checks for every
+    // page. The caller still checks the occupied physical ranges afterwards.
+    uint32_t checked = 0;
+    for (; checked < count; ++checked) {
+        const Page& page = pages[first + checked];
+        const uint32_t number = initial.frameNumber + checked;
+        if (page.address != initial.address + checked * 4096 || page.frameNumber != number ||
+            page.region || page.regionSlot || !page.present || page.writable ||
+            page.borrowedImage != borrowed) break;
+        if (addressSlots[checked] || frameSlots[checked] || entries[2 * checked + 1] ||
+            (entries[2 * checked] & ~hardwareBits) != ((number << 12) | flags)) return 0;
+        addressSlots[checked] = frameSlots[checked] = first + checked + 1;
+    }
+    return checked;
+}
+
 template<bool IndexedPae>
 bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
                                           uint16_t* sharedCounts, uint32_t& presentPages,
@@ -619,6 +660,14 @@ bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrame
     uint32_t checkedFrames = 0;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = records[i];
+        if (IndexedPae && page.address < DynamicBase && !page.region && !page.writable &&
+            page.present && !HighFrame(page.frameNumber)) {
+            const uint32_t count = AuditReadOnlyImageSpan(i, layoutAddresses, layoutFrames);
+            if (!count) return Fail(ProcessMemoryBadMapping);
+            presentPages += count;
+            i += count - 1;
+            continue;
+        }
         if (page.borrowedImage && (!imageSource || page.region || page.writable))
             return Fail(ProcessMemoryBadMapping);
         uint32_t slot;
