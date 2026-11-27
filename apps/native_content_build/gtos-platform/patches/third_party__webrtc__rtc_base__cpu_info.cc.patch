@@ -1,0 +1,24 @@
+--- a/third_party/webrtc/rtc_base/cpu_info.cc
++++ b/third_party/webrtc/rtc_base/cpu_info.cc
+@@ -20,7 +20,9 @@
+ #include "rtc_base/system/arch.h"
+ #include "rtc_base/system/unused.h"  // IWYU pragma: keep
+ 
+-#if defined(WEBRTC_WIN)
++#if defined(__GTOS__)
++#include <process/scheduling_abi.h>
++#elif defined(WEBRTC_WIN)
+ #include <windows.h>
+ #elif defined(WEBRTC_MAC)
+ #include <sys/sysctl.h>
+@@ -50,7 +52,9 @@ namespace {
+ uint32_t DetectNumberOfCoresHelper() {
+   int number_of_cores = 0;
+ 
+-#if defined(WEBRTC_WIN)
++#if defined(__GTOS__)
++  number_of_cores = static_cast<int>(gtos::native::AvailableProcessors());
++#elif defined(WEBRTC_WIN)
+   SYSTEM_INFO si;
+   GetNativeSystemInfo(&si);
+   number_of_cores = static_cast<int>(si.dwNumberOfProcessors);

@@ -19,6 +19,8 @@ BROWSER_SDK_INPUTS = {
         '8002f62f3203cf068c16c242441e61aa1b1ca8b81af2a7132c5d0acbe3c84aa8',
     'chrome/app/chrome_main.cc':
         '9bca15fa0892300b0696f4fab3d4d6559bd62abaab746be00512a674fc2a1d43',
+    'third_party/webrtc/rtc_base/cpu_info.cc':
+        'afc5e9398507fba980a92f2c102cf436201f887f01d3ec64ed88ee269bf558e9',
 }
 
 BROWSER_CRASHPAD_INPUTS = {
