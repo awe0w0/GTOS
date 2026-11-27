@@ -7,16 +7,20 @@ using namespace gtos::hardwarecommunication;
 using namespace gtos::process;
 
 namespace {
-    // The scheduler runs on the BSP with interrupts disabled. When another
-    // process owns the BSP's CR3, use the kernel directory to give the worker
-    // a lease and then restore the interrupted address space.
+    // Use the actual BSP root. After the first cross-root lease, grant the
+    // remaining leases under the kernel root and restore CR3 at dispatch exit.
     class WorkerAddressSpace {
+        const uint32_t kernel;
         uint32_t previous;
     public:
-        WorkerAddressSpace(uint32_t kernel, bool switchToKernel) : previous(0) {
-            if (!switchToKernel) return;
-            asm volatile("mov %%cr3,%0; mov %1,%%cr3"
-                         : "=&r"(previous) : "r"(kernel) : "memory");
+        explicit WorkerAddressSpace(uint32_t kernel) : kernel(kernel), previous(0) {}
+        void Prepare(uint32_t target) {
+            if (previous) return;
+            uint32_t current;
+            asm volatile("mov %%cr3,%0" : "=r"(current) : : "memory");
+            if (current == kernel || current == target) return;
+            previous = current;
+            asm volatile("mov %0,%%cr3" : : "r"(kernel) : "memory");
         }
         ~WorkerAddressSpace() {
             if (previous) asm volatile("mov %0,%%cr3" :: "r"(previous) : "memory");
@@ -158,6 +162,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
     }
     // A trapped thread holds its own saved frame. Deliver one trap through
     // the ordinary BSP handlers, rotating the first worker examined.
+    const Task* relayed = nullptr;
     for (uint32_t offset = 0; offset < ap.count; ++offset) {
         const uint32_t index = (ap.nextReturn + offset) % ap.count;
         ApplicationProcessorLane& lane = ap.lanes[index];
@@ -190,7 +195,14 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             if (!interrupted || interruptedSlot >= 0) {
                 scheduler.SetTaskState(thread.task, TaskReady);
                 scheduler.currentTask = interruptedSlot;
-                return 0;
+                relayed = &thread.task;
+                // Leave the returning thread to the ordinary BSP rotation.
+                // Other threads may use lanes that were already idle.
+                for (uint32_t i = 0; i < ap.count; ++i) {
+                    const ApplicationProcessorLane& spare = ap.lanes[i];
+                    if (spare.running || spare.pending || spare.limited) idle &= ~(1U << (i + 1));
+                }
+                break;
             }
         }
         return next;
@@ -204,7 +216,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
     int end = scheduler.numTasks;
     bool wrapped = false;
     bool reservedForBootstrap = false;
-    const Task* previous = scheduler.CurrentTask();
+    WorkerAddressSpace root(scheduler.kernelDirectory);
     for (int slot = scheduler.FirstReady(begin, end); idle;
          slot = scheduler.FirstReady(slot + 1, end)) {
         if (slot < 0) {
@@ -223,6 +235,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             reservedForBootstrap = true;
             continue;
         }
+        if (&task == relayed) continue;
         uint32_t eligible = idle & task.affinityMask;
         if (task.statistics.runTicks - thread.syscallRunTick < 2) {
             const Slot* primary = ap.lanes[0].running;
@@ -238,12 +251,8 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         ApplicationProcessorLane& lane = ap.lanes[index];
         const CpuWorkUserRequest request {*task.cpustate, thread.process->status.id,
             thread.status.id, task.nativeUserSlot, NativeFpSse2, &thread.fp.image};
-        CpuWorkSubmitStatus submitted;
-        {
-            WorkerAddressSpace root(scheduler.kernelDirectory,
-                previous && previous->userMode && previous->directoryAddress != task.directoryAddress);
-            submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
-        }
+        root.Prepare(task.directoryAddress);
+        const CpuWorkSubmitStatus submitted = ap.pool->SubmitUser(lane.apicId, thread.Space(), request);
         if (submitted == CpuWorkAccepted || submitted == CpuWorkAcceptedWakeFailed) {
             scheduler.SetTaskState(task, TaskOnApplicationProcessor);
             ++task.statistics.dispatches;
