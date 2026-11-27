@@ -1,6 +1,18 @@
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -1139,7 +1139,7 @@
+@@ -531,3 +531,11 @@
++#if BUILDFLAG(IS_GTOS)
++  // Apply focus and tab selection before forwarding later keys to a renderer.
++  if (command_id == IDC_FOCUS_LOCATION ||
++      (command_id >= IDC_SELECT_TAB_0 && command_id <= IDC_SELECT_LAST_TAB)) {
++    return true;
++  }
++#endif
++
+   return command_id == IDC_CLOSE_TAB || command_id == IDC_CLOSE_WINDOW ||
+          command_id == IDC_NEW_INCOGNITO_WINDOW ||
+          command_id == IDC_NEW_ISOLATED_WINDOW || command_id == IDC_NEW_TAB ||
+@@ -1139,7 +1147,7 @@
        base::RecordAction(base::UserMetricsAction("CreateShortcut"));
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
        chrome::CreateDesktopShortcutForActiveWebContents(browser_);
@@ -9,7 +21,7 @@
        web_app::CreateWebAppFromCurrentWebContents(
            browser_, web_app::WebAppInstallFlow::kCreateShortcut);
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-@@ -2200,6 +2200,8 @@
+@@ -2200,6 +2208,8 @@
    command_updater_->UpdateCommandEnabled(
        IDC_CREATE_SHORTCUT,
        shortcuts::CanCreateDesktopShortcut(current_web_contents));
