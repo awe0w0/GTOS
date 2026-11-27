@@ -1217,6 +1217,51 @@ namespace {
         CHECK(first.Release(handle));
         CHECK(first.Destroy() && used() == prior);
     }
+    void contentDecommitIndex() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewPage(UserBase, false) && first.Seal());
+        uint32_t firstBase = 0, firstHandle = 0, secondBase = 0, secondHandle = 0;
+        const uint32_t boundary = ProcessAddressSpace::DynamicBase + 512 * 4096;
+        CHECK(first.Reserve(3 * 4096, 4096, boundary - 3 * 4096, firstBase, firstHandle));
+        CHECK(first.Reserve(2 * 4096, 4096, boundary, secondBase, secondHandle));
+        CHECK(first.SetPermissions(firstHandle, 0, 3 * 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(secondHandle, 0, 2 * 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(firstHandle, 8192, 4096, ProcessMemoryNone));
+        fill(input, 64, 0x7b);
+        CHECK(first.CopyToUser(secondBase + 4096, input, 64));
+
+        CHECK(first.Decommit(firstHandle, 4096, 4096));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(!ProcessMemoryTest::IndexedFrame(first, firstBase + 4096));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, firstBase + 8192));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, secondBase + 4096));
+        CHECK(first.CopyFromUser(output, secondBase + 4096, 64) && all(output, 64, 0x7b));
+        ProcessAddressSpace::RemoteExecution execution;
+        CHECK(first.RetainRemoteExecution(execution, UserBase, secondBase + 2 * 4096));
+        CHECK(!first.Decommit(secondHandle, 4096, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryActive);
+        CHECK(first.ReleaseRemoteExecution(execution));
+
+        const uint32_t outside = UserBase + 4096;
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0x20) == 0);
+        CHECK(!first.Decommit(firstHandle, 0, 4096));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0) == 0x20);
+        CHECK(first.ValidateUserRange(firstBase, 1, true));
+
+        const uint32_t resident = used();
+        CHECK(first.Decommit(firstHandle, 0, 3 * 4096));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(used() == resident - 3);
+        CHECK(!first.ValidateUserRange(firstBase, 3 * 4096, false));
+        CHECK(first.ValidateUserRange(secondBase, 2 * 4096, true));
+        CHECK(first.SetPermissions(firstHandle, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(!ProcessMemoryTest::FullLayout(first));
+        CHECK(first.CopyFromUser(output, firstBase, 64) && all(output, 64, 0));
+        CHECK(first.Release(firstHandle) && first.Release(secondHandle));
+        CHECK(first.Destroy() && used() == prior);
+    }
     void dynamicVirtualMemory() {
         dynamicRegionsAndPermissions(); dynamicQuotaAndOwnership(); dynamicInvalidationsAndContext();
         dynamicAllocationRollback(false); dynamicAllocationRollback(true); dynamicAllocationRollback(false, true);
@@ -1300,6 +1345,7 @@ namespace {
         sharedKernelAliasSeam(paeKernel, true);
         contentAddressIndex(paeKernel, true);
         contentCommitIndex();
+        contentDecommitIndex();
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
         sharedPdpt[0] |= 0x20;

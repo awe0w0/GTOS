@@ -1321,6 +1321,20 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
     if (!bytes) return;
     const uint32_t end = base + bytes;
     const uint32_t firstTable = kernel->directoryIndex(base), lastTable = kernel->directoryIndex(end - 1);
+    const bool keepIndex = releaseFrames && contentLayout == LayoutCopyChecked &&
+        kernel->pae && denseLayoutAddresses && (frameIndexRanges[0].count || frameIndexRanges[1].count);
+    uint32_t* const addresses = keepIndex ? LayoutIndex(false) : nullptr;
+    uint32_t* const framesByOwner = keepIndex ? LayoutIndex(true) : nullptr;
+    const auto addressSlot = [addresses](uint32_t address) -> uint32_t& {
+        const uint32_t table = (address - UserBase) >> 21;
+        return addresses[addresses[table] + ((address >> 12) & 511)];
+    };
+    const auto frameSlot = [this, framesByOwner](uint32_t frame) -> uint32_t& {
+        const bool high = HighFrame(frame);
+        const uint32_t slot = frame - frameIndexRanges[high].first +
+                              (high ? frameIndexRanges[0].count : 0);
+        return framesByOwner[slot];
+    };
     // Count ownership even for nonpresent pages and pages from other
     // reservations. Only the last owner may release an empty table.
     uint16_t owned[(DynamicLimit - DynamicBase + 0x1FFFFFu) >> 21] = {};
@@ -1336,9 +1350,23 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
         const uint32_t address = page.address, number = page.frameNumber;
         const uint32_t di = kernel->directoryIndex(address), table = OwnTable(di);
         WriteLeaf(address, 0);
-        pages[index] = pages[--pageCount];
+        --pageCount;
+        if (keepIndex) {
+            // The frame being released has no other owner. The moved record
+            // may describe shared memory, whose index can name another owner.
+            addressSlot(address) = 0;
+            frameSlot(number) = 0;
+            if (index != pageCount) {
+                const Page& moved = pages[pageCount];
+                addressSlot(moved.address) = index + 1;
+                uint32_t& entry = frameSlot(moved.frameNumber);
+                if (entry == pageCount + 1) entry = index + 1;
+            }
+        }
+        pages[index] = pages[pageCount];
         pages[pageCount] = {};
         const bool empty = --owned[di - firstTable] == 0;
+        if (empty && keepIndex) addresses[(address - UserBase) >> 21] = 0;
         if (empty) SetTable(di, 0);
         // Flush both leaf and paging-structure caches before either data or
         // the last owned table can be freed and reused by another reservation.
@@ -1348,6 +1376,9 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
             ClearPage(table); frames->free(table);
         }
     }
+    // The checked layout lost only the indexed, allocated leaves above.
+    if (keepIndex && layoutSlots == IndexSlots(pageCount))
+        contentLayout = LayoutFullyChecked;
 }
 bool ProcessAddressSpace::Decommit(uint32_t handle, uint32_t offset, uint32_t bytes) {
     InterruptGuard guard;
