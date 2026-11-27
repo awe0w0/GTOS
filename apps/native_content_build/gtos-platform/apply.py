@@ -254,6 +254,8 @@ BROWSER_PORTABILITY_INPUTS = {
         '9827f7772575a4eac8ae962f36a280a90d0e9aaf242d3afa564e02161262b564',
     'chrome/browser/ui/browser_command_controller.cc':
         '05d5c4d3d6fba59dd86e53e29de072bd87f172bcadedb45badcd912c74f20a7a',
+    'components/webdata/common/web_database.cc':
+        '260e5db1fbce6e4c9263d405039c440a8d48aac2df0bb79fbeae42db33d9c92a',
     'components/browser_actuator/internal/transport/proto_stream_client/rust/stream_body_bridge.rs':
         '7473fdafa5f147b4f14fa1d885b5a6ed8ef0a608659e70060fa8d490c8b1a5e1',
     'chrome/common/extensions/extension_constants.h':

@@ -1,0 +1,10 @@
+--- a/components/webdata/common/web_database.cc
++++ b/components/webdata/common/web_database.cc
+@@ -146 +146,7 @@
++  // The backend closes a failed database before retrying in memory.
++  // Clear the meta table's association with that closed connection.
++  if (!db_.is_open()) {
++    meta_table_.Reset();
++  }
++
+   if ((db_name.value() == kInMemoryPath) ? !db_.OpenInMemory()
