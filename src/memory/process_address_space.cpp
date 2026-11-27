@@ -606,6 +606,109 @@ bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
     }
     return true;
 }
+template<bool IndexedPae>
+bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
+                                          uint16_t* sharedCounts, uint32_t& presentPages,
+                                          bool& hasUnreservedDynamicPages) const {
+    uint32_t* const layoutAddresses = (IndexedPae || denseLayoutAddresses)
+        ? LayoutIndex(false) : nullptr;
+    const bool useDirectFrameIndex = IndexedPae || directFrameIndex;
+    const Page* const records = pages;
+    const uint32_t directoryShift = (IndexedPae || kernel->pae) ? 21 : 22;
+    const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
+    uint32_t checkedFrames = 0;
+    for (uint32_t i = 0; i < pageCount; ++i) {
+        const Page& page = records[i];
+        if (page.borrowedImage && (!imageSource || page.region || page.writable))
+            return Fail(ProcessMemoryBadMapping);
+        uint32_t slot;
+        if (useDirectFrameIndex) {
+            const bool high = HighFrame(page.frameNumber);
+            slot = page.frameNumber - frameIndexRanges[high].first +
+                   (high ? frameIndexRanges[0].count : 0);
+            const uint32_t record = layoutFrames[slot];
+            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
+                return Fail(ProcessMemoryBadMapping);
+        } else {
+            slot = LayoutHash(page.frameNumber, slots);
+            uint32_t count = 0;
+            while (layoutFrames[slot]) {
+                const Page& other = pages[layoutFrames[slot] - 1];
+                if (other.frameNumber == page.frameNumber) {
+                    if (!SharesFrame(page) || !SharesFrame(other)) return Fail(ProcessMemoryBadMapping);
+                    break;
+                }
+                if (++count == slots)
+                    return Fail(ProcessMemoryBadMapping);
+                slot = (slot + 1) & (slots - 1);
+            }
+        }
+        layoutFrames[slot] = i + 1;
+        if (page.region) {
+            const int index = PageRegion(page);
+            if (index < 0 || page.address < regions[index].base
+                || page.address >= regions[index].base + regions[index].bytes)
+                return Fail(ProcessMemoryBadMapping);
+            const Region& region = regions[index];
+            if (region.sharedFrames) {
+                if (!page.present || FrameAddress(page.frameNumber) != region.sharedFrames + (page.address - region.base))
+                    return Fail(ProcessMemoryBadMapping);
+                ++sharedCounts[index];
+            }
+        } else {
+            if (!page.present || page.regionSlot) return Fail(ProcessMemoryBadMapping);
+            // Every validated reservation lies in the dynamic address range.
+            if (page.address >= DynamicBase && page.address < dynamicLimit) {
+                hasUnreservedDynamicPages = true;
+                for (uint32_t ri = 0; ri < regionLimit; ++ri)
+                    if (regions[ri].handle && page.address >= regions[ri].base
+                        && page.address < regions[ri].base + regions[ri].bytes)
+                        return Fail(ProcessMemoryBadMapping);
+            }
+        }
+        if ((!page.present && page.writable) || !UserPage(page.address))
+            return Fail(ProcessMemoryBadMapping);
+        // A validated page in the user arena indexes only owned user tables.
+        const uint32_t tableIndex = (page.address - UserBase) >> directoryShift;
+        const uint32_t table = tables[tableIndex];
+        const uint32_t index = (page.address >> 12) & leafMask;
+        if (layoutAddresses) {
+            const uint32_t offset = layoutAddresses[tableIndex];
+            if (!offset || layoutAddresses[offset + index]) return Fail(ProcessMemoryBadMapping);
+            layoutAddresses[offset + index] = i + 1;
+        }
+        if (!useDirectFrameIndex && i == checkedFrames) {
+            const uint32_t first = page.frameNumber;
+            const bool high = HighFrame(first);
+            uint32_t count = 1;
+            // Group only adjacent physical frames. Leaf identity and
+            // permissions still have an independent check for each record.
+            while (count < 64 && count < pageCount - i
+                && records[i + count].frameNumber == first + count
+                && HighFrame(records[i + count].frameNumber) == high)
+                ++count;
+            if (count >= 4) {
+                if (!ValidDataFrameRun(first, count)) return Fail(ProcessMemoryBadMapping);
+            } else {
+                count = 1;
+                if (!ValidDataFrame(first)) return Fail(ProcessMemoryBadMapping);
+            }
+            checkedFrames = i + count;
+        }
+        if (!table) return Fail(ProcessMemoryBadMapping);
+        uint64_t leaf;
+        if (IndexedPae) {
+            const uint32_t* words = (const uint32_t*)table;
+            leaf = words[2 * index] | ((uint64_t)words[2 * index + 1] << 32);
+        } else {
+            leaf = kernel->entry(table, index);
+        }
+        if ((leaf & ~(Accessed | Dirty)) != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
+            return Fail(ProcessMemoryBadMapping);
+        presentPages += page.present;
+    }
+    return true;
+}
 bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) const {
     contentLayout = LayoutUnchecked;
     layoutSlots = 0;
@@ -666,96 +769,15 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
     if (!PrepareLayoutAddressIndex(slots)) return false;
-    uint32_t* const layoutAddresses = denseLayoutAddresses ? LayoutIndex(false) : nullptr;
-    const Page* const records = pages;
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
-    const uint32_t directoryShift = kernel->pae ? 21 : 22;
-    const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
-    uint32_t checkedFrames = 0;
-    for (uint32_t i = 0; i < pageCount; ++i) {
-        const Page& page = records[i];
-        if (page.borrowedImage && (!imageSource || page.region || page.writable))
-            return Fail(ProcessMemoryBadMapping);
-        uint32_t slot;
-        if (directFrameSlots) {
-            const bool high = HighFrame(page.frameNumber);
-            slot = page.frameNumber - frameIndexRanges[high].first +
-                   (high ? frameIndexRanges[0].count : 0);
-            const uint32_t record = layoutFrames[slot];
-            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
-                return Fail(ProcessMemoryBadMapping);
-        } else {
-            slot = LayoutHash(page.frameNumber, slots);
-            uint32_t count = 0;
-            while (layoutFrames[slot]) {
-                const Page& other = pages[layoutFrames[slot] - 1];
-                if (other.frameNumber == page.frameNumber) {
-                    if (!SharesFrame(page) || !SharesFrame(other)) return Fail(ProcessMemoryBadMapping);
-                    break;
-                }
-                if (++count == slots)
-                    return Fail(ProcessMemoryBadMapping);
-                slot = (slot + 1) & (slots - 1);
-            }
-        }
-        layoutFrames[slot] = i + 1;
-        if (page.region) {
-            const int index = PageRegion(page);
-            if (index < 0 || page.address < regions[index].base
-                || page.address >= regions[index].base + regions[index].bytes)
-                return Fail(ProcessMemoryBadMapping);
-            const Region& region = regions[index];
-            if (region.sharedFrames) {
-                if (!page.present || FrameAddress(page.frameNumber) != region.sharedFrames + (page.address - region.base))
-                    return Fail(ProcessMemoryBadMapping);
-                ++sharedCounts[index];
-            }
-        } else {
-            if (!page.present || page.regionSlot) return Fail(ProcessMemoryBadMapping);
-            // Every validated reservation lies in the dynamic address range.
-            if (page.address >= DynamicBase && page.address < dynamicLimit) {
-                hasUnreservedDynamicPages = true;
-                for (uint32_t ri = 0; ri < regionLimit; ++ri)
-                    if (regions[ri].handle && page.address >= regions[ri].base
-                        && page.address < regions[ri].base + regions[ri].bytes)
-                        return Fail(ProcessMemoryBadMapping);
-            }
-        }
-        if ((!page.present && page.writable) || !UserPage(page.address))
-            return Fail(ProcessMemoryBadMapping);
-        // A validated page in the user arena indexes only owned user tables.
-        const uint32_t tableIndex = (page.address - UserBase) >> directoryShift;
-        const uint32_t table = tables[tableIndex];
-        const uint32_t index = (page.address >> 12) & leafMask;
-        if (layoutAddresses) {
-            const uint32_t offset = layoutAddresses[tableIndex];
-            if (!offset || layoutAddresses[offset + index]) return Fail(ProcessMemoryBadMapping);
-            layoutAddresses[offset + index] = i + 1;
-        }
-        if (!directFrameSlots && i == checkedFrames) {
-            const uint32_t first = page.frameNumber;
-            const bool high = HighFrame(first);
-            uint32_t count = 1;
-            // Group only adjacent physical frames. Leaf identity and
-            // permissions still have an independent check for each record.
-            while (count < 64 && count < pageCount - i
-                && records[i + count].frameNumber == first + count
-                && HighFrame(records[i + count].frameNumber) == high)
-                ++count;
-            if (count >= 4) {
-                if (!ValidDataFrameRun(first, count)) return Fail(ProcessMemoryBadMapping);
-            } else {
-                count = 1;
-                if (!ValidDataFrame(first)) return Fail(ProcessMemoryBadMapping);
-            }
-            checkedFrames = i + count;
-        }
-        if (!table || (kernel->entry(table, index) & ~(Accessed | Dirty))
-                != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
-            return Fail(ProcessMemoryBadMapping);
-        presentPages += page.present;
-    }
+    // Use one fixed page-table format in the dense PAE audit. Both paths
+    // still validate every ownership record and every corresponding leaf.
+    const bool validPages = kernel->pae && denseLayoutAddresses && directFrameSlots
+        ? AuditPageRecords<true>(slots, layoutFrames, true, sharedCounts, presentPages, hasUnreservedDynamicPages)
+        : AuditPageRecords<false>(slots, layoutFrames, directFrameSlots != 0, sharedCounts, presentPages,
+                                  hasUnreservedDynamicPages);
+    if (!validPages) return false;
     // The direct reverse index already sorts frames and marks holes. Walk
     // each physical bank once, even when virtual pages were mapped out of
     // order or several validated mappings share a frame.

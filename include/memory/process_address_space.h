@@ -131,6 +131,10 @@ namespace gtos { namespace memory {
         bool LayoutRoot() const;
         bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
         bool PrepareLayoutAddressIndex(uint32_t slots) const;
+        template<bool IndexedPae>
+        bool AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
+                              uint16_t* sharedCounts, uint32_t& presentPages,
+                              bool& hasUnreservedDynamicPages) const;
         bool Layout(bool complete, bool* unreservedDynamicPages = nullptr) const;
         bool Range(uint32_t address, uint32_t length, bool writable) const;
         bool Buffer(uint32_t address, uint32_t length, bool writable) const;
