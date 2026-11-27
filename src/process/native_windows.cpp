@@ -18,7 +18,23 @@ void ZeroBytes(unsigned char* bytes, unsigned length) {
     for (unsigned i = 0; i < length; ++i) bytes[i] = 0;
 }
 void CopyBytes(unsigned char* destination, const unsigned char* source, unsigned length) {
+#if defined(__i386__)
+    const __UINTPTR_TYPE__ to = reinterpret_cast<__UINTPTR_TYPE__>(destination);
+    const __UINTPTR_TYPE__ from = reinterpret_cast<__UINTPTR_TYPE__>(source);
+    // Preserve the forward byte copy if the destination overwrites unread
+    // source bytes. The large front frame and the display buffer are disjoint.
+    if (length >= 512 && (to <= from || to - from >= length)) {
+        unsigned words = length / 4;
+        asm volatile("cld; rep movsl" : "+D"(destination), "+S"(source), "+c"(words)
+                     : : "memory", "cc");
+        length %= 4;
+    }
+#endif
     for (unsigned i = 0; i < length; ++i) destination[i] = source[i];
+}
+
+bool IsPremultiplied(const unsigned char* rgba) {
+    return rgba[0] <= rgba[3] && rgba[1] <= rgba[3] && rgba[2] <= rgba[3];
 }
 // One static bank. A namespace-scope instance avoids the thread-safe static
 // guard (and its __cxa_guard/atexit imports) in the freestanding ELF32 build.
@@ -191,8 +207,7 @@ int NativeWindows::Submit(unsigned ownerId, const GtosWindowSubmitRequest& reque
     if (result) return result;
     // Whole chunk validated before any draft byte changes.
     for (unsigned at = 0; at < request.length; at += 4)
-        if (bytes[at] > bytes[at + 3] || bytes[at + 1] > bytes[at + 3] ||
-            bytes[at + 2] > bytes[at + 3]) return GTOS_WINDOW_ERR_BAD_PIXELS;
+        if (!IsPremultiplied(bytes + at)) return GTOS_WINDOW_ERR_BAD_PIXELS;
     CopyBytes(slot->draft + slot->progress, bytes, request.length);
     slot->progress += request.length;
     return (int)request.length;
@@ -201,11 +216,16 @@ int NativeWindows::Submit(unsigned ownerId, const GtosWindowSubmitRequest& reque
 int NativeWindows::StageLargePixels(UserMemory& memory, unsigned source, unsigned bytes) {
     if (!memory.CopyFromUser(largeDraft, source, bytes))
         return GTOS_WINDOW_ERR_BAD_ADDRESS;
-    for (unsigned at = 0; at < bytes; at += 4) {
-        const unsigned alpha = largeDraft[at + 3];
-        if (largeDraft[at] > alpha || largeDraft[at + 1] > alpha || largeDraft[at + 2] > alpha)
-            return GTOS_WINDOW_ERR_BAD_PIXELS;
+    unsigned offset = 0;
+    for (; bytes - offset >= 16; offset += 16) {
+        const unsigned char* pixels = largeDraft + offset;
+        // Opaque pixels already satisfy every premultiplication bound.
+        if ((pixels[3] & pixels[7] & pixels[11] & pixels[15]) == 255) continue;
+        for (unsigned i = 0; i < 16; i += 4)
+            if (!IsPremultiplied(pixels + i)) return GTOS_WINDOW_ERR_BAD_PIXELS;
     }
+    for (; offset < bytes; offset += 4)
+        if (!IsPremultiplied(largeDraft + offset)) return GTOS_WINDOW_ERR_BAD_PIXELS;
     return 0;
 }
 
