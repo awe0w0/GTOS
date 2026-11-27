@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -74,6 +75,36 @@ def main():
         check_read(tool, image, "chromium-profile/Local State",
                    diagnostic=b"cannot read asset", profile=profile)
         assert sha(image) == digest
+    split = ("--large-blocks", "--split-profile")
+    profile_image = test(root, tool, "split.img", 0,
+                         "CHROMIUM PROFILE VOLUME VERIFIED first_sector=32776 sectors=131072",
+                         "16", icu_arg, page_arg, f"empty={empty}", profile=split)
+    asset_bytes = large.stat().st_size
+    assert profile_image.stat().st_size == asset_bytes + 64 * 1024 * 1024
+    with profile_image.open("rb") as stream:
+        assert stream.read(asset_bytes) == large.read_bytes()
+    profile_image.chmod(0o444)
+    split_digest = sha(profile_image)
+    check_read(tool, profile_image, "index.html", data=page.read_bytes(), profile=split)
+    check_read(tool, profile_image, "chromium-profile/Local State",
+               diagnostic=b"cannot read asset", profile=split)
+    check_read(tool, profile_image, "index.html", diagnostic=b"cannot mount", profile=split[:1])
+    check_read(tool, large, "index.html", diagnostic=b"invalid volume size", profile=split)
+    assert sha(profile_image) == split_digest
+    for relative in ("chromium-profile", "chromium-profile/Local State"):
+        assert not test(root, tool, "reserved-profile.img", 1, "profile path is reserved",
+                        "16", f"{relative}={page}", profile=split).exists()
+
+    # Supply a separate populated tail to make profile extraction observable.
+    seed = test(root, tool, "seeded-profile.img", 0, "CONTENT VOLUME VERIFIED assets=1",
+                "64", f"chromium-profile/Local State={page}", profile=split[:1])
+    combined = root / "split-with-profile.img"
+    with combined.open("xb") as image, large.open("rb") as assets, seed.open("rb") as tail:
+        shutil.copyfileobj(assets, image)
+        tail.seek(4096)
+        shutil.copyfileobj(tail, image)
+    check_read(tool, combined, "chromium-profile/Local State", data=page.read_bytes(), profile=split)
+    check_read(tool, combined, "index.html", data=page.read_bytes(), profile=split)
     check_read(tool, valid, "../index.html", diagnostic=b"invalid asset name")
     check_read(tool, large, "index.html", diagnostic=b"cannot mount")
     assert sha(valid) == before

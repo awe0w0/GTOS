@@ -15,6 +15,17 @@ and mounted endpoint remain alive until the browser processes have exited and
 their resources have been reclaimed. With `content-profile-write` enabled,
 profile updates use the NVMe write and flush commands.
 
+Chromium can keep its writable profile on a second LittleFS volume at the end
+of the same disk. Create a fresh image with the Content volume tool using
+`--large-blocks --split-profile IMAGE ASSET_MIB NAME=INPUT ...`. The tool adds
+64 MiB for the profile after the requested asset capacity. Boot the full
+browser with `chromium-browser content-assets content-profile-write`
+and `content-split-profile`, using the matching block size option. Assets
+mount read-only and `/content/chromium-profile` selects the writable volume.
+Use the same tool flags with `--read IMAGE chromium-profile/RELATIVE_PATH` to
+inspect files after the guest has shut down. Existing single-volume images
+continue to use their original boot options.
+
 This device is exclusive to the Content volume. Combining it with `live`,
 `nvme-probe` or `nvme-files` is refused before controller initialization.
 The ordinary GPT/NTFS Shell path still uses the full logical disk geometry

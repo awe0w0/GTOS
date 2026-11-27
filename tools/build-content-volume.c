@@ -19,6 +19,11 @@ enum {
     MaximumAssets = 256
 };
 
+struct Volume {
+    FILE* file;
+    off_t offset;
+};
+
 struct Asset {
     char path[GTOS_FILE_PATH_LIMIT];
     FILE* source;
@@ -34,22 +39,25 @@ static int block_seek(const struct lfs_config* cfg, lfs_block_t block,
                       lfs_off_t offset, lfs_size_t length) {
     if (block >= cfg->block_count || offset > cfg->block_size ||
         length > cfg->block_size - offset) return LFS_ERR_INVAL;
-    const off_t address = VolumeOffset + (off_t)block * cfg->block_size + offset;
-    return fseeko(cfg->context, address, SEEK_SET) ? LFS_ERR_IO : 0;
+    const struct Volume* volume = cfg->context;
+    const off_t address = volume->offset + (off_t)block * cfg->block_size + offset;
+    return fseeko(volume->file, address, SEEK_SET) ? LFS_ERR_IO : 0;
 }
 
 static int block_read(const struct lfs_config* cfg, lfs_block_t block,
                       lfs_off_t offset, void* buffer, lfs_size_t length) {
     const int result = block_seek(cfg, block, offset, length);
     if (result) return result;
-    return fread(buffer, 1, length, cfg->context) == length ? 0 : LFS_ERR_IO;
+    const struct Volume* volume = cfg->context;
+    return fread(buffer, 1, length, volume->file) == length ? 0 : LFS_ERR_IO;
 }
 
 static int block_write(const struct lfs_config* cfg, lfs_block_t block,
                        lfs_off_t offset, const void* buffer, lfs_size_t length) {
     const int result = block_seek(cfg, block, offset, length);
     if (result) return result;
-    return fwrite(buffer, 1, length, cfg->context) == length ? 0 : LFS_ERR_IO;
+    const struct Volume* volume = cfg->context;
+    return fwrite(buffer, 1, length, volume->file) == length ? 0 : LFS_ERR_IO;
 }
 
 static int block_erase(const struct lfs_config* cfg, lfs_block_t block) {
@@ -59,7 +67,8 @@ static int block_erase(const struct lfs_config* cfg, lfs_block_t block) {
 }
 
 static int block_sync(const struct lfs_config* cfg) {
-    return fflush(cfg->context) ? LFS_ERR_IO : 0;
+    const struct Volume* volume = cfg->context;
+    return fflush(volume->file) ? LFS_ERR_IO : 0;
 }
 
 static int valid_asset_name(const char* name) {
@@ -75,9 +84,9 @@ static int valid_asset_name(const char* name) {
     }
 }
 
-static struct lfs_config volume_config(FILE* image, off_t size, lfs_size_t block_size) {
+static struct lfs_config volume_config(struct Volume* volume, off_t size, lfs_size_t block_size) {
     return (struct lfs_config){
-        .context = image, .read = block_read, .prog = block_write,
+        .context = volume, .read = block_read, .prog = block_write,
         .erase = block_erase, .sync = block_sync, .read_size = SectorSize,
         .prog_size = SectorSize, .block_size = block_size,
         .block_count = (lfs_size_t)(size / block_size), .block_cycles = 500,
@@ -85,7 +94,22 @@ static struct lfs_config volume_config(FILE* image, off_t size, lfs_size_t block
     };
 }
 
-static void read_asset(const char* image_path, const char* name, lfs_size_t block_size) {
+static int below_asset(const char* path, const char* ancestor) {
+    const size_t length = strlen(ancestor);
+    return !strncmp(path, ancestor, length) && path[length] == '/';
+}
+
+static int profile_path(const char* path) {
+    return !strcmp(path, GTOS_CHROMIUM_PROFILE_DIRECTORY) ||
+           below_asset(path, GTOS_CHROMIUM_PROFILE_DIRECTORY);
+}
+
+static off_t profile_size(int split_profile) {
+    return split_profile ? (off_t)GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS * SectorSize : 0;
+}
+
+static void read_asset(const char* image_path, const char* name, lfs_size_t block_size,
+                       int split_profile) {
     char path[GTOS_FILE_PATH_LIMIT] = GTOS_CONTENT_ASSET_DIRECTORY "/";
     require(valid_asset_name(name), "invalid asset name", name);
     require(strlen(name) < sizeof(path) - strlen(path), "asset path too long", name);
@@ -94,10 +118,14 @@ static void read_asset(const char* image_path, const char* name, lfs_size_t bloc
     struct stat info;
     require(image && !fstat(fileno(image), &info) && S_ISREG(info.st_mode),
             "expected a readable regular volume", image_path);
-    const off_t volume_size = info.st_size - VolumeOffset;
-    require(volume_size >= 2 * (off_t)block_size && volume_size <= 1024LL * 1024 * 1024 &&
-            volume_size % block_size == 0, "invalid volume size", image_path);
-    const struct lfs_config config = volume_config(image, volume_size, block_size);
+    const off_t tail_bytes = profile_size(split_profile);
+    const off_t asset_bytes = info.st_size - VolumeOffset - tail_bytes;
+    require(asset_bytes >= 2 * (off_t)block_size && asset_bytes <= 1024LL * 1024 * 1024 &&
+            asset_bytes % block_size == 0, "invalid volume size", image_path);
+    const int in_profile = split_profile && profile_path(path);
+    struct Volume volume = {image, in_profile ? VolumeOffset + asset_bytes : VolumeOffset};
+    const struct lfs_config config = volume_config(&volume, in_profile ? tail_bytes : asset_bytes,
+                                                    block_size);
     lfs_t store;
     require(lfs_mount(&store, &config) == 0, "cannot mount", image_path);
     lfs_file_t file;
@@ -110,11 +138,6 @@ static void read_asset(const char* image_path, const char* name, lfs_size_t bloc
     require(count == 0 && lfs_file_close(&store, &file) == 0 &&
             lfs_unmount(&store) == 0 && fclose(image) == 0 &&
             fflush(stdout) == 0, "cannot finish asset read", path);
-}
-
-static int below_asset(const char* path, const char* ancestor) {
-    const size_t length = strlen(ancestor);
-    return !strncmp(path, ancestor, length) && path[length] == '/';
 }
 
 static void create_asset_parents(lfs_t* store, const char* path) {
@@ -166,25 +189,46 @@ static void verify_asset(lfs_t* store, const struct Asset* asset) {
     printf("CONTENT ASSET VERIFIED %s\n", path);
 }
 
+static void format_profile(FILE* image, off_t offset, lfs_size_t block_size, const char* path) {
+    struct Volume volume = {image, offset};
+    const struct lfs_config config = volume_config(&volume, profile_size(1), block_size);
+    lfs_t store;
+    require(lfs_format(&store, &config) == 0 && lfs_mount(&store, &config) == 0,
+            "cannot format profile volume", path);
+    require(lfs_mkdir(&store, GTOS_CONTENT_ASSET_DIRECTORY) == 0 &&
+            lfs_mkdir(&store, GTOS_CHROMIUM_PROFILE_DIRECTORY) == 0 &&
+            lfs_unmount(&store) == 0, "cannot initialize profile volume", path);
+}
+
 int main(int argc, char** argv) {
     lfs_size_t block_size = BlockSize;
-    if (argc > 1 && !strcmp(argv[1], "--large-blocks"))
+    int split_profile = 0;
+    int first = 1;
+    if (argc > first && !strcmp(argv[first], "--large-blocks")) {
         block_size = GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES;
-    if (argc > 1 && !strcmp(argv[1], "--block-kib=128"))
+        ++first;
+    } else if (argc > first && !strcmp(argv[first], "--block-kib=128")) {
         block_size = GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES;
-    const int first = block_size != BlockSize ? 2 : 1;
+        ++first;
+    }
+    if (argc > first && !strcmp(argv[first], "--split-profile")) {
+        split_profile = 1;
+        ++first;
+    }
     const int count = argc - first - 2;
     if (argc > first && !strcmp(argv[first], "--read")) {
         if (argc != first + 3) {
-            fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] --read IMAGE RELATIVE_PATH\n",
+            fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile]"
+                    " --read IMAGE RELATIVE_PATH\n",
                     argv[0]);
             return 2;
         }
-        read_asset(argv[first + 1], argv[first + 2], block_size);
+        read_asset(argv[first + 1], argv[first + 2], block_size, split_profile);
         return 0;
     }
     if (count < 1 || count > MaximumAssets) {
-        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] NEW_IMAGE VOLUME_MIB RELATIVE_PATH=INPUT ...\n", argv[0]);
+        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile]"
+                " NEW_IMAGE VOLUME_MIB RELATIVE_PATH=INPUT ...\n", argv[0]);
         return 2;
     }
     const char* path = argv[first];
@@ -209,6 +253,7 @@ int main(int argc, char** argv) {
         memcpy(name, spec, name_bytes);
         name[name_bytes] = '\0';
         require(valid_asset_name(name), "invalid asset name", name);
+        require(!split_profile || !profile_path(assets[i].path), "profile path is reserved", name);
         for (int j = 0; j < i; ++j) {
             require(strcmp(assets[i].path, assets[j].path), "duplicate asset name", name);
             require(!below_asset(assets[i].path, assets[j].path) &&
@@ -224,22 +269,28 @@ int main(int argc, char** argv) {
     require(descriptor >= 0, "cannot create fresh image", path);
     FILE* image = fdopen(descriptor, "r+b");
     const off_t volume_size = (off_t)mib * 1024 * 1024;
-    require(image && ftruncate(descriptor, VolumeOffset + volume_size) == 0,
+    const off_t profile_offset = VolumeOffset + volume_size;
+    require(image && ftruncate(descriptor, profile_offset + profile_size(split_profile)) == 0,
             "cannot size fresh image", path);
-    const struct lfs_config config = volume_config(image, volume_size, block_size);
+    struct Volume volume = {image, VolumeOffset};
+    const struct lfs_config config = volume_config(&volume, volume_size, block_size);
     lfs_t store;
     require(lfs_format(&store, &config) == 0, "cannot format", path);
     require(lfs_mount(&store, &config) == 0, "cannot mount", path);
     require(lfs_mkdir(&store, GTOS_CONTENT_ASSET_DIRECTORY) == 0,
             "cannot create " GTOS_CONTENT_ASSET_DIRECTORY, path);
     for (int i = 0; i < count; ++i) copy_asset(&store, &assets[i]);
-    require(lfs_unmount(&store) == 0 && fflush(image) == 0 && fsync(descriptor) == 0,
-            "cannot flush image", path);
+    require(lfs_unmount(&store) == 0, "cannot unmount", path);
+    if (split_profile) format_profile(image, profile_offset, block_size, path);
+    require(fflush(image) == 0 && fsync(descriptor) == 0, "cannot flush image", path);
     require(lfs_mount(&store, &config) == 0, "cannot remount", path);
     for (int i = 0; i < count; ++i) verify_asset(&store, &assets[i]);
     require(lfs_unmount(&store) == 0 && fclose(image) == 0,
             "cannot close image", path);
     printf("CONTENT VOLUME VERIFIED assets=%d first_sector=%u sectors=%ld block_bytes=%u\n",
            count, GTOS_CONTENT_VOLUME_FIRST_SECTOR, (long)(volume_size / SectorSize), block_size);
+    if (split_profile)
+        printf("CHROMIUM PROFILE VOLUME VERIFIED first_sector=%ld sectors=%u block_bytes=%u\n",
+               (long)(profile_offset / SectorSize), GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS, block_size);
     return 0;
 }

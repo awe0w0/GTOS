@@ -22,6 +22,7 @@ public:
     struct Info { uint32_t type,size;char name[256]; };
     struct ReclaimResult { uint32_t released;int32_t error; };
     struct AllocationLookahead { uint8_t bytes[32*1024]; };
+    enum HandleStream { NormalHandles, OddHandles, EvenHandles };
     struct BlockCaches {
         uint32_t blockBytes;
         uint8_t* buffer;
@@ -50,6 +51,7 @@ public:
 private:
     BlockDevice* disk;
     uint32_t firstSector,volumeSectors,nextHandle;
+    const uint32_t handleStride;
     bool mounted,readOnly;
     lfs_t filesystem;
     lfs_config config;
@@ -77,7 +79,7 @@ private:
     static void CopyInfo(Info& to,const lfs_info& from);
 public:
     // An expanded table belongs exclusively to this store and must outlive it.
-    explicit FileStore(BrowserHandles* browserHandles=nullptr);
+    explicit FileStore(BrowserHandles* browserHandles=nullptr,HandleStream stream=NormalHandles);
     uint32_t RequiredBlockCacheBytes(uint32_t blockBytes) const { return BlockCacheBytes(blockBytes,handleLimit); }
     // Never formats implicitly. Format is an explicit destructive operation.
     int32_t Format(BlockDevice* device,uint32_t first,uint32_t sectors,const BlockCaches* caches=nullptr);

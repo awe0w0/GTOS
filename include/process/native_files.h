@@ -7,6 +7,7 @@ namespace gtos { namespace process {
 struct NativeFileStatistics { uint32_t calls,reclaims,released,reclaimFailures;int32_t lastReclaimError; };
 class NativeFiles:public NativeFileEndpoint {
     storage::FileStore& store;
+    storage::FileStore* const profile;
     const char* const writeDirectory;
     uint8_t (*const bulkReadBuffer)[GTOS_FILE_BULK_READ_LIMIT];
     uint8_t bounce[GTOS_FILE_TRANSFER_LIMIT];
@@ -17,6 +18,8 @@ class NativeFiles:public NativeFileEndpoint {
     int32_t ReadPathWithCheckedLayout(memory::ProcessAddressSpace& space,uint32_t address,
         uint32_t bytes,uint32_t index=0);
     bool CanModifyPath(const char* path) const;
+    storage::FileStore& PathStore(const char* path) const;
+    storage::FileStore& HandleStore(uint32_t handle) const;
     int32_t Dispatch(uint32_t owner,memory::ProcessAddressSpace& space,uint32_t operation,
         uint32_t request,uint32_t bytes,bool contentAssetsOnly);
     NativeFiles(const NativeFiles&);
@@ -25,8 +28,10 @@ public:
     // The optional absolute directory must outlive this endpoint. It permits
     // changes to its descendants while protecting the mount's other paths.
     // The optional bulk buffer is private to this endpoint and outlives it.
+    // A split endpoint uses odd asset handles and even profile handles.
+    // The profile store is private to this endpoint and mounts writeDirectory.
     explicit NativeFiles(storage::FileStore& files,const char* writeDirectory=0,
-        uint8_t (*bulkReadBuffer)[GTOS_FILE_BULK_READ_LIMIT]=0);
+        uint8_t (*bulkReadBuffer)[GTOS_FILE_BULK_READ_LIMIT]=0,storage::FileStore* profileStore=0);
     virtual int32_t Call(uint32_t owner,memory::ProcessAddressSpace& space,
         uint32_t operation,uint32_t request,uint32_t bytes);
     int32_t CallContentAsset(uint32_t owner,memory::ProcessAddressSpace& space,

@@ -7,5 +7,7 @@
 #define GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES 131072U
 #define GTOS_CONTENT_ASSET_DIRECTORY "/content"
 #define GTOS_CHROMIUM_PROFILE_DIRECTORY GTOS_CONTENT_ASSET_DIRECTORY "/chromium-profile"
+// The optional profile volume occupies the final 64 MiB of the same disk.
+#define GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS 131072U
 
 #endif

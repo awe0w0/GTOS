@@ -366,6 +366,47 @@ static void LargeVolume(NvmeDisk& disk,uint32_t blockBytes) {
           "positioned reads preserve the cursor for a full sequential read");
     Check(store.Close(1,handle)==0&&store.Unmount()==0,"close all large-block resources");
 }
+static void SplitVolumes(NvmeDisk& disk) {
+    F::Setup(disk);
+    Fill(F::media,0xA5,sizeof(F::media));
+    NvmeBlockDevice device(disk);
+    BlockHeaderCache cache(device);
+    static FileStore assets(nullptr,FileStore::OddHandles);
+    static FileStore profile(nullptr,FileStore::EvenHandles);
+    constexpr uint32_t first=8, assetSectors=1024, profileSectors=1016;
+    Check(assets.Format(&cache,first,assetSectors)==0
+          &&profile.Format(&cache,first+assetSectors,profileSectors)==0,
+          "format two disjoint volumes on the same NVMe namespace");
+    Check(assets.Mount(&cache,first,assetSectors)==0
+          &&profile.Mount(&cache,first+assetSectors,profileSectors)==0,
+          "mount both NVMe volumes");
+    const int32_t a=assets.Open(17,"/state",FileStore::Create|FileStore::ReadWrite);
+    const int32_t p=profile.Open(17,"/state",FileStore::Create|FileStore::ReadWrite);
+    Check(a>0&&(a&1)&&p>0&&!(p&1),"handles identify their own volumes");
+    Check(assets.WriteFile(17,a,input,4096)==4096&&profile.WriteFile(17,p,input+1,4096)==4096,
+          "identical paths store independent data");
+    Check(assets.Close(17,a)==0&&assets.Unmount()==0&&assets.Mount(&cache,first,assetSectors,true)==0,
+          "remount only the asset volume read-only");
+    const int32_t reader=assets.Open(17,"/state",FileStore::Read);
+    const int32_t duplicate=profile.Duplicate(17,p);
+    Check(reader>0&&(reader&1)&&duplicate>0&&!(duplicate&1)&&duplicate!=p,
+          "remount and duplicate preserve handle namespaces");
+    const uint32_t commands=F::commands;
+    Check(assets.ReadFile(17,p,output,1)==LFS_ERR_BADF&&profile.ReadFile(17,reader,output,1)==LFS_ERR_BADF
+          &&F::commands==commands,"foreign handles cause zero I/O");
+    Check(assets.Open(17,"/absent",FileStore::Create|FileStore::Write)==FileStore::ReadOnly,
+          "writable profile does not make immutable asset paths writable");
+    Check(assets.MoveRegularHandle(17,reader,23)==reader&&assets.Close(17,reader)==LFS_ERR_BADF
+          &&assets.ReadFile(23,reader,output,4096)==4096&&Equal(input,output,4096),
+          "asset data and ownership survive handle transfer");
+    Check(profile.Seek(17,duplicate,0,0)==0&&profile.ReadFile(17,p,output,4096)==4096
+          &&Equal(input+1,output,4096),"profile duplicate shares its own cursor and unchanged data");
+    const auto assetReap=assets.Reclaim(23), profileReap=profile.Reclaim(17);
+    Check(assetReap.released==1&&!assetReap.error&&profileReap.released==2&&!profileReap.error
+          &&!assets.OpenCount()&&!profile.OpenCount(),"reclaim closes both independent handle sets");
+    Check(profile.Unmount()==0&&assets.Unmount()==0,"both volumes unmount after reclaim");
+    puts("NVME SPLIT PROFILE VOLUME CHECKED");
+}
 int main() {
     PeripheralComponentInterconnectController pci;
     PhysicalMemoryManager frames;
@@ -373,6 +414,7 @@ int main() {
     Transfers(disk);Refusals(disk);Volume(disk);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES);
+    SplitVolumes(disk);
     puts(failures?"NVME IO FAIL":"NVME IO PASS: queues, DMA, read/write/flush, refusals and FileStore");
     return failures?1:0;
 }

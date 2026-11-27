@@ -598,72 +598,114 @@ static void ProbeNvme(PeripheralComponentInterconnectController& pci,
 }
 static storage::FileStore *contentVolume;
 static process::NativeFiles *contentVolumeFiles;
+static bool AllocateContentCaches(storage::FileStore::BlockCaches& caches) {
+    uint32_t address = 0;
+    if (!frames.allocateContiguous(caches.length / 4096, address, 1,
+                                   memory::ProcessAddressSpace::UserBase - 1U)) return false;
+    caches.buffer = reinterpret_cast<uint8_t*>(address);
+    return true;
+}
+static void ReleaseContentCaches(const storage::FileStore::BlockCaches& caches) {
+    if (caches.buffer && !frames.freeContiguous(reinterpret_cast<uint32_t>(caches.buffer),
+                                                caches.length / 4096))
+        printf("CONTENT ASSET CACHE REAP FAILED\n");
+}
 static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint32_t blockBytes,
-                                bool chromium) {
+                                bool chromium, bool splitProfile) {
     if (!disk.Identify() ||
         disk.SectorCount() <= GTOS_CONTENT_VOLUME_FIRST_SECTOR) return false;
+
+    uint32_t assetSectors = disk.SectorCount() - GTOS_CONTENT_VOLUME_FIRST_SECTOR;
+    if (splitProfile) {
+        const uint32_t blockSectors = blockBytes / storage::FileStore::SectorSize;
+        if (!chromium || !writable || !blockSectors ||
+            assetSectors <= GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS ||
+            GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS % blockSectors) return false;
+        assetSectors -= GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS;
+    }
+    const uint32_t profileStart = GTOS_CONTENT_VOLUME_FIRST_SECTOR + assetSectors;
+    struct ProfileVolume {
+        storage::FileStore::BrowserHandles handles;
+        storage::FileStore store;
+        storage::FileStore::AllocationLookahead allocation;
+        storage::FileStore::BlockCaches caches;
+        explicit ProfileVolume(uint32_t size)
+            :store(&handles, storage::FileStore::EvenHandles),
+             caches{size, nullptr, store.RequiredBlockCacheBytes(size)} {}
+        ~ProfileVolume() { ReleaseContentCaches(caches); }
+    };
 
     // Both the mounted store and its endpoint must live through every Reap.
     struct Volume {
         storage::BlockHeaderCache disk;
         storage::FileStore::BrowserHandles* const browserHandles;
         storage::FileStore store;
+        ProfileVolume* const profile;
         uint8_t bulkRead[GTOS_FILE_BULK_READ_LIMIT];
         process::NativeFiles files;
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
 
-        Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory)
+        Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
              browserHandles(writeDirectory ? new storage::FileStore::BrowserHandles : nullptr),
-             store(browserHandles),
-             files(store,writeDirectory,&bulkRead),
+             store(browserHandles, split ? storage::FileStore::OddHandles : storage::FileStore::NormalHandles),
+             profile(split ? new ProfileVolume(size) : nullptr),
+             files(store,writeDirectory,&bulkRead, profile ? &profile->store : nullptr),
              caches{size,nullptr,store.RequiredBlockCacheBytes(size)} {}
         ~Volume() {
-            if (caches.buffer && !frames.freeContiguous((uint32_t)caches.buffer,caches.length/4096))
-                printf("CONTENT ASSET CACHE REAP FAILED\n");
+            if (store.Mounted()) store.Unmount();
+            if (profile && profile->store.Mounted()) profile->store.Unmount();
+            ReleaseContentCaches(caches);
+            delete profile;
             delete browserHandles;
         }
     };
     const char* profile = chromium ? GTOS_CHROMIUM_PROFILE_DIRECTORY : nullptr;
-    Volume *volume = new Volume(disk,blockBytes,profile);
+    Volume *volume = new Volume(disk,blockBytes,profile,splitProfile);
     if (!volume) return false;
-    if (chromium && !volume->browserHandles) {
+    if ((chromium && !volume->browserHandles) || (splitProfile && !volume->profile)) {
         delete volume;
         return false;
     }
     // Reserve the mount's buffers separately from the desktop heap, in the
     // identity-mapped kernel range used by the block drivers.
-    uint32_t bufferAddress = 0;
-    const uint32_t cachePages=volume->caches.length/4096;
-    if (!frames.allocateContiguous(cachePages,bufferAddress,1,memory::ProcessAddressSpace::UserBase-1U)) {
+    if (!AllocateContentCaches(volume->caches) ||
+        (volume->profile && !AllocateContentCaches(volume->profile->caches))) {
         LogValue("CONTENT ASSET CACHE ALLOCATION FAILED ",volume->caches.length);
         delete volume;
         return false;
     }
-    volume->caches.buffer=(uint8_t*)bufferAddress;
     storage::FileStore::Info info;
     const int32_t mounted = volume->store.Mount(&volume->disk, GTOS_CONTENT_VOLUME_FIRST_SECTOR,
-        disk.SectorCount() - GTOS_CONTENT_VOLUME_FIRST_SECTOR, !writable,
-        writable ? &volume->allocation : nullptr, &volume->caches);
+        assetSectors, !writable || splitProfile, writable && !splitProfile ? &volume->allocation : nullptr,
+        &volume->caches);
     if (mounted) LogValue("CONTENT ASSET MOUNT ERROR ",(uint32_t)mounted);
     int32_t profileStatus = 0;
-    if (!mounted && profile) {
-        profileStatus = volume->store.Stat(profile,info);
-        if (profileStatus==LFS_ERR_NOENT && writable) profileStatus=volume->store.MakeDirectory(profile);
+    storage::FileStore& profileStore = volume->profile ? volume->profile->store : volume->store;
+    if (!mounted && volume->profile)
+        profileStatus = profileStore.Mount(&volume->disk, profileStart,
+            GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS, false, &volume->profile->allocation,
+            &volume->profile->caches);
+    if (!mounted && !profileStatus && profile) {
+        profileStatus = profileStore.Stat(profile,info);
+        if (profileStatus==LFS_ERR_NOENT && writable) profileStatus=profileStore.MakeDirectory(profile);
         else if (!profileStatus && info.type!=LFS_TYPE_DIR) profileStatus=LFS_ERR_NOTDIR;
-        if (profileStatus) LogValue("CHROMIUM BROWSER PROFILE ERROR ",(uint32_t)profileStatus);
     }
+    if (profileStatus) LogValue("CHROMIUM BROWSER PROFILE ERROR ",(uint32_t)profileStatus);
     if (mounted == 0 && profileStatus == 0 &&
         volume->store.Stat(GTOS_CONTENT_ASSET_DIRECTORY, info) == 0 &&
         info.type == LFS_TYPE_DIR && nativeRuntime.AttachFiles(volume->files)) {
         contentVolume = &volume->store;
         contentVolumeFiles = &volume->files;
         LogValue("CONTENT ASSET BLOCK BYTES ",blockBytes);
-        LogValue("CONTENT ASSET CACHE PAGES ",cachePages);
+        LogValue("CONTENT ASSET CACHE PAGES ",volume->caches.length / 4096);
+        if (splitProfile) {
+            LogValue("CONTENT PROFILE VOLUME FIRST SECTOR ",profileStart);
+            LogValue("CONTENT PROFILE VOLUME SECTORS ",GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS);
+        }
         return true;
     }
-    if (volume->store.Mounted()) volume->store.Unmount();
     delete volume;
     return false;
 }
@@ -3503,7 +3545,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         // Live boot must not probe any internal ATA device.
         const bool writable = contentBoot && BootOption(mbi, "content-profile-write");
         contentAssetsReady = !liveBoot && contentDisk.ConfigureWaitClock(DiskWaitTicks, 500U) &&
-                             AttachContentAssets(contentDisk, writable, contentBlockBytes, chromiumBoot);
+                             AttachContentAssets(contentDisk, writable, contentBlockBytes, chromiumBoot,
+                                 BootOption(mbi, "content-split-profile"));
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT ATA\n");
             printf("CONTENT ASSET VOLUME READY\n");
@@ -3684,7 +3727,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     if (contentNvme) {
         const bool writable = BootOption(mbi, "content-profile-write");
         contentAssetsReady = nvmeFound && filesDisk.Start(nvmeController, paging) &&
-                             AttachContentAssets(contentNvmeDisk, writable, contentBlockBytes, chromiumBoot);
+                             AttachContentAssets(contentNvmeDisk, writable, contentBlockBytes, chromiumBoot,
+                                 BootOption(mbi, "content-split-profile"));
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT NVME\n");
             LogValue("CONTENT NVME COMMAND BYTES ", filesDisk.MaxReadBytes());

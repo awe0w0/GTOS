@@ -41,8 +41,16 @@ namespace {
     }
 }
 NativeFiles::NativeFiles(FileStore& files,const char* directory,
-                       uint8_t (*bulkBuffer)[GTOS_FILE_BULK_READ_LIMIT])
-    :store(files),writeDirectory(directory),bulkReadBuffer(bulkBuffer),statistics() {}
+                       uint8_t (*bulkBuffer)[GTOS_FILE_BULK_READ_LIMIT],FileStore* profileStore)
+    :store(files),profile(directory?profileStore:0),writeDirectory(directory),
+     bulkReadBuffer(bulkBuffer),statistics() {}
+
+FileStore& NativeFiles::PathStore(const char* path) const {
+    return profile&&(SamePath(path,writeDirectory)||CanModifyPath(path))?*profile:store;
+}
+FileStore& NativeFiles::HandleStore(uint32_t handle) const {
+    return profile&&!(handle&1U)?*profile:store;
+}
 
 bool NativeFiles::CanModifyPath(const char* path) const {
     if (!writeDirectory) return true;
@@ -93,7 +101,7 @@ int32_t NativeFiles::CallContentAsset(uint32_t owner,ProcessAddressSpace& space,
 int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t operation,
         uint32_t address,uint32_t bytes,bool contentAssetsOnly) {
     InterruptGuard guard;statistics.calls++;
-    if (!owner||!store.Mounted()) return GTOS_FILE_ERR_UNAVAILABLE;
+    if (!owner||!store.Mounted()||(profile&&!profile->Mounted())) return GTOS_FILE_ERR_UNAVAILABLE;
     // After Snapshot audits the layout, reuse it under this interrupt guard.
     // File operations preserve the process mappings.
     switch (operation) {
@@ -104,7 +112,7 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
             return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         if (((request.flags&3)!=GTOS_FILE_READ||(request.flags&GTOS_FILE_CREATE))
             &&!CanModifyPath(paths[0])) return FileStore::ReadOnly;
-        return store.Open(owner,paths[0],request.flags);
+        return PathStore(paths[0]).Open(owner,paths[0],request.flags);
     }
     case GTOS_SYS_FILE_READ:
     case GTOS_SYS_FILE_READ_AT:
@@ -127,13 +135,15 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
         }
         if (request.bytes>(bulk?GTOS_FILE_BULK_READ_LIMIT:GTOS_FILE_TRANSFER_LIMIT))
             return GTOS_FILE_ERR_TOO_LARGE;
+        FileStore& target=HandleStore(request.handle);
+        if (contentAssetsOnly && &target != &store) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         auto read=[&](void* buffer,uint32_t length) {
-            return positioned?store.ReadFileAt(owner,request.handle,offset,buffer,length)
-                :store.ReadFile(owner,request.handle,buffer,length);
+            return positioned?target.ReadFileAt(owner,request.handle,offset,buffer,length)
+                :target.ReadFile(owner,request.handle,buffer,length);
         };
         auto write=[&](const void* buffer,uint32_t length) {
-            return positioned?store.WriteFileAt(owner,request.handle,offset,buffer,length)
-                :store.WriteFile(owner,request.handle,buffer,length);
+            return positioned?target.WriteFileAt(owner,request.handle,offset,buffer,length)
+                :target.WriteFile(owner,request.handle,buffer,length);
         };
         int32_t error=reading?read(0,0):write(0,0);
         if (error) return error;
@@ -151,12 +161,16 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     case GTOS_SYS_FILE_SEEK: {
         GtosFileSeekRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         const int64_t offset=Offset(request.offset_low,request.offset_high);
-        return store.Seek(owner,request.handle,offset,request.whence);
+        FileStore& target=HandleStore(request.handle);
+        if (contentAssetsOnly && &target != &store) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+        return target.Seek(owner,request.handle,offset,request.whence);
     }
     case GTOS_SYS_FILE_STREAM_MODE: {
         GtosFileStreamModeRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         if (contentAssetsOnly&&request.flags!=GTOS_FILE_READ) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
-        return store.ConfigureStream(owner,request.handle,request.flags);
+        FileStore& target=HandleStore(request.handle);
+        if (contentAssetsOnly && &target != &store) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+        return target.ConfigureStream(owner,request.handle,request.flags);
     }
     case GTOS_SYS_FILE_CLOSE:
     case GTOS_SYS_FILE_SYNC:
@@ -164,15 +178,17 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     case GTOS_SYS_FILE_DUP:
     case GTOS_SYS_FILE_DIR_REWIND: {
         GtosFileControlRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
-        if (operation==GTOS_SYS_FILE_CLOSE) return store.Close(owner,request.handle);
-        if (operation==GTOS_SYS_FILE_SYNC) return store.Sync(owner,request.handle);
-        if (operation==GTOS_SYS_FILE_SIZE) return store.Size(owner,request.handle);
-        if (operation==GTOS_SYS_FILE_DUP) return store.Duplicate(owner,request.handle);
-        return store.RewindDirectory(owner,request.handle);
+        FileStore& target=HandleStore(request.handle);
+        if (contentAssetsOnly && &target != &store) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+        if (operation==GTOS_SYS_FILE_CLOSE) return target.Close(owner,request.handle);
+        if (operation==GTOS_SYS_FILE_SYNC) return target.Sync(owner,request.handle);
+        if (operation==GTOS_SYS_FILE_SIZE) return target.Size(owner,request.handle);
+        if (operation==GTOS_SYS_FILE_DUP) return target.Duplicate(owner,request.handle);
+        return target.RewindDirectory(owner,request.handle);
     }
     case GTOS_SYS_FILE_TRUNCATE: {
         GtosFileTruncateRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
-        return store.TruncateFile(owner,request.handle,request.bytes);
+        return HandleStore(request.handle).TruncateFile(owner,request.handle,request.bytes);
     }
     case GTOS_SYS_FILE_MKDIR:
     case GTOS_SYS_FILE_REMOVE:
@@ -180,25 +196,25 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
         GtosFilePathRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
         if (operation!=GTOS_SYS_FILE_DIR_OPEN&&!CanModifyPath(paths[0])) return FileStore::ReadOnly;
-        if (operation==GTOS_SYS_FILE_MKDIR) return store.MakeDirectory(paths[0]);
-        if (operation==GTOS_SYS_FILE_REMOVE) return store.Remove(paths[0]);
-        return store.OpenDirectory(owner,paths[0]);
+        if (operation==GTOS_SYS_FILE_MKDIR) return PathStore(paths[0]).MakeDirectory(paths[0]);
+        if (operation==GTOS_SYS_FILE_REMOVE) return PathStore(paths[0]).Remove(paths[0]);
+        return PathStore(paths[0]).OpenDirectory(owner,paths[0]);
     }
     case GTOS_SYS_FILE_RENAME: {
         GtosFileRenameRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.old_path,request.old_bytes);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.new_path,request.new_bytes,1);if (error) return error;
         if (!CanModifyPath(paths[0])||!CanModifyPath(paths[1])) return FileStore::ReadOnly;
-        return store.Rename(paths[0],paths[1]);
+        return PathStore(paths[0]).Rename(paths[0],paths[1]);
     }
     case GTOS_SYS_FILE_REMOVE_TYPED: {
         GtosFileRemoveTypedRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         if (request.type!=GTOS_FILE_TYPE_REGULAR&&request.type!=GTOS_FILE_TYPE_DIRECTORY) return GTOS_FILE_ERR_INVALID;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
         if (!CanModifyPath(paths[0])) return FileStore::ReadOnly;
-        FileStore::Info value={};error=store.Stat(paths[0],value);if (error) return error;
+        FileStore::Info value={};error=PathStore(paths[0]).Stat(paths[0],value);if (error) return error;
         if (value.type!=request.type) return request.type==GTOS_FILE_TYPE_REGULAR?LFS_ERR_ISDIR:LFS_ERR_NOTDIR;
-        return store.Remove(paths[0]);
+        return PathStore(paths[0]).Remove(paths[0]);
     }
     case GTOS_SYS_FILE_STAT: {
         GtosFileStatRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
@@ -206,7 +222,7 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
         if (contentAssetsOnly&&!ContentAsset(paths[0],true)) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         if (request.result_bytes!=GTOS_FILE_INFO_BYTES) return GTOS_FILE_ERR_INVALID;
         if (!space.CheckCopyRange(request.result,sizeof(GtosFileInfo),true)) return GTOS_FILE_ERR_BAD_ADDRESS;
-        FileStore::Info value={};error=store.Stat(paths[0],value);if (error) return error;
+        FileStore::Info value={};error=PathStore(paths[0]).Stat(paths[0],value);if (error) return error;
         const GtosFileInfo result=Info(value);
         return space.CopyToUserWithCheckedLayout(request.result,&result,sizeof(result))?0:GTOS_FILE_ERR_BAD_ADDRESS;
     }
@@ -216,8 +232,10 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
         if (request.result_bytes!=GTOS_FILE_INFO_BYTES) return GTOS_FILE_ERR_INVALID;
         if (!space.CheckCopyRange(request.result,sizeof(GtosFileInfo),true)) return GTOS_FILE_ERR_BAD_ADDRESS;
         FileStore::Info value={};
+        FileStore& target=HandleStore(request.handle);
+        if (contentAssetsOnly && &target != &store) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
         const bool directory=operation==GTOS_SYS_FILE_DIR_READ;
-        int32_t count=directory?store.ReadDirectory(owner,request.handle,value):store.HandleInfo(owner,request.handle,value);
+        int32_t count=directory?target.ReadDirectory(owner,request.handle,value):target.HandleInfo(owner,request.handle,value);
         if (count<0||(directory&&!count)) return count;
         const GtosFileInfo result=Info(value);
         return space.CopyToUserWithCheckedLayout(request.result,&result,sizeof(result))?count:GTOS_FILE_ERR_BAD_ADDRESS;
@@ -226,10 +244,10 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     }
 }
 int32_t NativeFiles::MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to) {
-    return store.MoveRegularHandle(owner,handle,to);
+    return HandleStore(handle).MoveRegularHandle(owner,handle,to);
 }
 void NativeFiles::CloseHandle(uint32_t owner,uint32_t handle) {
-    store.Close(owner,handle);
+    HandleStore(handle).Close(owner,handle);
 }
 void NativeFiles::ReclaimOwner(uint32_t owner) {
     InterruptGuard guard;statistics.reclaims++;
@@ -237,7 +255,11 @@ void NativeFiles::ReclaimOwner(uint32_t owner) {
     // An unmounted store cannot retain handles: Unmount refuses open slots.
     // No filesystem resource exists to close, and no disk access is needed.
     if (!store.Mounted()) return;
-    const FileStore::ReclaimResult result=store.Reclaim(owner);statistics.released+=result.released;
-    statistics.lastReclaimError=result.error;if (result.error) statistics.reclaimFailures++;
+    const FileStore::ReclaimResult result=store.Reclaim(owner);
+    const FileStore::ReclaimResult profileResult=profile&&profile->Mounted()
+        ?profile->Reclaim(owner):FileStore::ReclaimResult{};
+    statistics.released+=result.released+profileResult.released;
+    statistics.lastReclaimError=result.error?result.error:profileResult.error;
+    if (statistics.lastReclaimError) statistics.reclaimFailures++;
 }
 NativeFileStatistics NativeFiles::Statistics() const { InterruptGuard guard;return statistics; }

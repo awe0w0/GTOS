@@ -2,8 +2,9 @@
 #include <memory/criticalsection.h>
 using namespace gtos::storage;
 using gtos::memory::InterruptGuard;
-FileStore::FileStore(BrowserHandles* browserHandles)
-    :disk(0),firstSector(0),volumeSectors(0),nextHandle(1),mounted(false),readOnly(false),fileCaches(nullptr),
+FileStore::FileStore(BrowserHandles* browserHandles,HandleStream stream)
+    :disk(0),firstSector(0),volumeSectors(0),nextHandle(stream==EvenHandles?2:1),
+     handleStride(stream==NormalHandles?1:2),mounted(false),readOnly(false),fileCaches(nullptr),
      slots(browserHandles?browserHandles->slots:localSlots),
      resources(browserHandles?browserHandles->resources:localResources),
      handleLimit(browserHandles?BrowserMaximumHandles:MaximumHandles) {
@@ -164,7 +165,7 @@ int32_t FileStore::Open(uint32_t owner,const char* path,uint32_t flags) {
         resource->locked=true;
     }
     resource->references=1;resource->mode=access;resource->kind=LFS_TYPE_REG;
-    slot->owner=owner;slot->handle=nextHandle++;slot->resource=resource;
+    slot->owner=owner;slot->handle=nextHandle;nextHandle+=handleStride;slot->resource=resource;
     if (flags&Temporary) {
         // Keep creation and unlink in this same IF-clear BSP operation. The
         // live LittleFS file stays on its allocation list until close/reap.
@@ -188,13 +189,13 @@ int32_t FileStore::OpenDirectory(uint32_t owner,const char* path) {
     gtos_lfs_memset(resource,0,sizeof(*resource));
     error=lfs_dir_open(&filesystem,&resource->directory,path);if (error) return error;
     resource->references=1;resource->kind=LFS_TYPE_DIR;
-    slot->owner=owner;slot->handle=nextHandle++;slot->resource=resource;return slot->handle;
+    slot->owner=owner;slot->handle=nextHandle;nextHandle+=handleStride;slot->resource=resource;return slot->handle;
 }
 int32_t FileStore::Duplicate(uint32_t owner,uint32_t handle) {
     InterruptGuard guard;Slot* original=FindSlot(owner,handle);if (!original) return LFS_ERR_BADF;
     if (nextHandle>0x7FFFFFFFU) return Overflow;
     Slot* slot=FreeSlot();if (!slot) return TooManyHandles;
-    slot->owner=owner;slot->handle=nextHandle++;slot->resource=original->resource;
+    slot->owner=owner;slot->handle=nextHandle;nextHandle+=handleStride;slot->resource=original->resource;
     slot->resource->references++;return slot->handle;
 }
 int32_t FileStore::MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to) {
