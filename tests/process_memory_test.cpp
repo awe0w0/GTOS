@@ -13,6 +13,14 @@ namespace gtos { namespace memory {
         static uint32_t DataFrame(const ProcessAddressSpace& space, uint32_t address) {
             return static_cast<uint32_t>(space.Leaf(address)) & ~4095u;
         }
+        static bool FullLayout(const ProcessAddressSpace& space) {
+            return space.contentLayout == ProcessAddressSpace::LayoutFullyChecked;
+        }
+        static uint64_t ChangeLeaf(ProcessAddressSpace& space, uint32_t address, uint64_t value) {
+            const uint64_t previous = space.Leaf(address);
+            space.WriteLeaf(address, value);
+            return previous;
+        }
         static uint32_t ChangePageAddress(ProcessAddressSpace& space, uint32_t slot, uint32_t address) {
             const uint32_t previous = space.pages[slot].address;
             space.pages[slot].address = address;
@@ -1100,6 +1108,21 @@ namespace {
         CHECK(first.GetLastError() == ProcessMemoryBadMapping);
         ProcessMemoryTest::ChangePageAddress(first, 1, secondAddress);
         CHECK(first.ValidateUserRange(seam - 4096, 8192, false));
+
+        uint32_t leaseBase = 0, leaseHandle = 0;
+        CHECK(first.Reserve(4096, 4096, 0, leaseBase, leaseHandle));
+        CHECK(first.SetPermissions(leaseHandle, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(!ProcessMemoryTest::FullLayout(first));
+        // The copy rebuild must detect even an unowned leaf outside its range.
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, seam + 4096, 0x20) == 0);
+        CHECK(!first.CopyFromUser(output, seam, 1));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, seam + 4096, 0) == 0x20);
+        CHECK(first.CopyFromUser(output, seam, 1) && output[0] == 0x4c);
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        ProcessAddressSpace::RemoteExecution execution;
+        CHECK(first.RetainRemoteExecution(execution, seam, leaseBase + 4096));
+        CHECK(first.ReleaseRemoteExecution(execution));
         CHECK(first.Destroy() && used() == before);
 
         CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));

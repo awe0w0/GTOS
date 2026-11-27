@@ -1359,8 +1359,11 @@ bool ProcessAddressSpace::CheckCopyLayout() const {
             contentLayout = LayoutUnchecked;
             return false;
         }
-    } else if (!Layout(false)) {
-        return false;
+    } else {
+        // A sealed Content space must already rebuild its ownership index.
+        // Count every live leaf as well so the next AP lease can use the
+        // completed audit until a mapping mutation invalidates it.
+        if (!Layout(sealed && pageLimit > MaximumCapacityPages)) return false;
     }
     return true;
 }
