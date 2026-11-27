@@ -950,10 +950,14 @@ static int lfs_dir_traverse(lfs_t *lfs,
         {
             if (off+lfs_tag_dsize(ptag) < dir->off) {
                 off += lfs_tag_dsize(ptag);
+                // The filter can revisit tags in the same metadata log.
+                // Fill the available cache up to its committed end.
+                lfs_size_t hint = lfs_max(sizeof(tag), dir->off - off);
                 int err = lfs_bd_read(lfs,
-                        NULL, &lfs->rcache, sizeof(tag),
+                        NULL, &lfs->rcache, hint,
                         dir->pair[0], off, &tag, sizeof(tag));
                 if (err) {
+                    lfs_cache_drop(lfs, &lfs->rcache);
                     return err;
                 }
 

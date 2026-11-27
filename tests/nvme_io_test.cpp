@@ -366,6 +366,66 @@ static void LargeVolume(NvmeDisk& disk,uint32_t blockBytes) {
           "positioned reads preserve the cursor for a full sequential read");
     Check(store.Close(1,handle)==0&&store.Unmount()==0,"close all large-block resources");
 }
+static void PrintDirectoryReads(const char* label,uint32_t value) {
+    char number[9]="00000000";
+    for (unsigned i=0;i<8;++i) number[7-i]="0123456789abcdef"[(value>>(i*4))&15];
+    puts(label);
+    puts(number);
+}
+
+static void ProfileMetadata(NvmeDisk& disk) {
+    F::Setup(disk);
+    Fill(F::media,0xA5,sizeof(F::media));
+    const uint32_t block=GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES;
+    constexpr uint32_t first=8,sectors=1792,entries=96;
+    F::TransferLimit(disk,block);
+    NvmeBlockDevice device(disk);
+    BlockHeaderCache cache(device,block/FileStore::SectorSize,first);
+    static FileStore store;
+    static uint8_t buffer[FileStore::BlockCacheBytes(GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES)];
+    const FileStore::BlockCaches caches={block,buffer,sizeof(buffer)};
+    Check(store.Format(&cache,first,sectors,&caches)==0
+          &&store.Mount(&cache,first,sectors,false,nullptr,&caches)==0,
+          "mount the large-block profile volume");
+    Check(store.MakeDirectory("/profile")==0,"make a profile directory for metadata compaction");
+    char name[]="/profile/f00";
+    const uint32_t startReads=F::reads,readSectors=F::readSectors,startBatched=F::multiSectorReads;
+    const uint32_t flushes=F::flushes;
+    uint32_t peak=0;
+    for (unsigned i=0;i<entries;++i) {
+        name[sizeof(name)-3]='0'+i/10;
+        name[sizeof(name)-2]='0'+i%10;
+        const uint8_t payload[]={uint8_t(i),uint8_t(i^0x5A)};
+        const uint32_t before=F::reads;
+        const int32_t file=store.Open(71,name,FileStore::Create|FileStore::Write|FileStore::Exclusive);
+        Check(file>0&&store.WriteFile(71,file,payload,sizeof(payload))==int32_t(sizeof(payload))
+              &&store.Close(71,file)==0,"persist each profile entry across metadata compaction");
+        const uint32_t requests=F::reads-before;
+        if (requests>peak) peak=requests;
+    }
+    Check(store.Rename("/profile/f00","/moved")==0,"rename a compacted entry across directories");
+    const uint32_t reads=F::reads-startReads,batched=F::multiSectorReads-startBatched;
+    PrintDirectoryReads("PROFILE_METADATA_READS",reads);
+    PrintDirectoryReads("PROFILE_METADATA_SECTORS",F::readSectors-readSectors);
+    PrintDirectoryReads("PROFILE_METADATA_SINGLES",reads-batched);
+    PrintDirectoryReads("PROFILE_METADATA_PEAK",peak);
+    Check(peak<block/FileStore::SectorSize,"a compacting metadata update batches directory reads");
+    Check(F::flushes>flushes,"directory updates reach the NVMe flush operation");
+    Check(store.OpenCount()==0&&store.Unmount()==0,"close and unmount the profile volume");
+    Check(store.Mount(&cache,first,sectors,true,nullptr,&caches)==0,"remount the written profile read-only");
+    Check(store.Open(71,"/profile/f00",FileStore::Read)==LFS_ERR_NOENT,"rename removes its source entry");
+    for (unsigned i=0;i<entries;++i) {
+        name[sizeof(name)-3]='0'+i/10;
+        name[sizeof(name)-2]='0'+i%10;
+        uint8_t payload[2]={};
+        const int32_t file=store.Open(71,i?name:"/moved",FileStore::Read);
+        Check(file>0&&store.ReadFile(71,file,payload,sizeof(payload))==int32_t(sizeof(payload))
+              &&payload[0]==i&&payload[1]==(i^0x5A)&&store.Close(71,file)==0,
+              "all compacted metadata names and payloads survive remount");
+    }
+    Check(store.OpenCount()==0&&store.Unmount()==0,"profile verification frees all handles");
+}
+
 static void SplitVolumes(NvmeDisk& disk) {
     F::Setup(disk);
     Fill(F::media,0xA5,sizeof(F::media));
@@ -414,7 +474,7 @@ int main() {
     Transfers(disk);Refusals(disk);Volume(disk);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES);
-    SplitVolumes(disk);
+    SplitVolumes(disk);ProfileMetadata(disk);
     puts(failures?"NVME IO FAIL":"NVME IO PASS: queues, DMA, read/write/flush, refusals and FileStore");
     return failures?1:0;
 }
