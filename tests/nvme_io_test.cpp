@@ -365,6 +365,41 @@ static void LargeVolume(NvmeDisk& disk,uint32_t blockBytes) {
     Check(handle>0&&store.ReadFile(1,handle,output,size)==(int32_t)size&&Equal(input,output,size),
           "positioned reads preserve the cursor for a full sequential read");
     Check(store.Close(1,handle)==0&&store.Unmount()==0,"close all large-block resources");
+
+    Check(store.Mount(&cache,8,diskSectors,false,nullptr,&caches)==0,
+          "mount the persisted large file writable");
+    handle=store.Open(1,"/profile",FileStore::ReadWrite);
+    const int32_t duplicate=store.Duplicate(1,handle);
+    const uint32_t patchOffset=blockBytes+3*FileStore::SectorSize-11;
+    const uint8_t patch[]={0xDB,9,34,0x75,22,79,17,1,244,45,51};
+    const uint32_t endOffset=2*blockBytes-11;
+    const uint8_t endPatch[]={0x76,0x5A,0x1E,92,188,123,28,44,91,3,231};
+    Check(handle>0&&duplicate>0&&store.Seek(1,duplicate,23,0)==23,
+          "position a shared cursor before rewriting the file");
+    const uint32_t firstFlush=F::flushes;
+    Check(store.WriteFileAt(1,handle,patchOffset,patch,sizeof(patch))==int32_t(sizeof(patch)),
+          "overwrite across a sector boundary while preserving the long suffix");
+    Check(store.Sync(1,handle)==0&&F::flushes>firstFlush,"sync the first positioned write");
+    const uint32_t secondFlush=F::flushes;
+    Check(store.WriteFileAt(1,handle,endOffset,endPatch,sizeof(endPatch))==int32_t(sizeof(endPatch)),
+          "overwrite across a block boundary with a partial final chunk");
+    Check(store.Seek(1,duplicate,0,1)==23&&store.ReadFile(1,duplicate,output,11)==11
+          &&Equal(input+23,output,11)&&store.Seek(1,handle,0,1)==34,
+          "positioned writes leave the duplicate cursor unchanged");
+    Check(store.Sync(1,handle)==0&&F::flushes>secondFlush,"sync the second positioned write");
+    Check(store.Close(1,duplicate)==0&&store.Close(1,handle)==0&&store.OpenCount()==0
+          &&store.Unmount()==0,"close the positioned writers before remount");
+    Check(store.Mount(&cache,8,diskSectors,true,nullptr,&caches)==0,
+          "remount a file after both copy-on-write updates");
+    handle=store.Open(1,"/profile",FileStore::Read);
+    const uint32_t middle=patchOffset+sizeof(patch), tail=endOffset+sizeof(endPatch);
+    Check(handle>0&&store.Size(1,handle)==int32_t(size)
+          &&store.ReadFile(1,handle,output,size)==int32_t(size)
+          &&Equal(output,input,patchOffset)&&Equal(output+patchOffset,patch,sizeof(patch))
+          &&Equal(output+middle,input+middle,endOffset-middle)
+          &&Equal(output+endOffset,endPatch,sizeof(endPatch))
+          &&Equal(output+tail,input+tail,size-tail),"both patches and every untouched byte survive remount");
+    Check(store.Close(1,handle)==0&&store.Unmount()==0,"close the remounted positioned file");
 }
 static void PrintDirectoryReads(const char* label,uint32_t value) {
     char number[9]="00000000";

@@ -2977,24 +2977,26 @@ static int lfs_ctz_extend(lfs_t *lfs,
 
             // just copy out the last block if it is incomplete
             if (noff != lfs->cfg->block_size) {
-                for (lfs_off_t i = 0; i < noff; i++) {
-                    uint8_t data;
+                uint8_t data[512];
+                for (lfs_off_t i = 0; i < noff;) {
+                    lfs_size_t chunk = lfs_min(noff-i, sizeof(data));
                     err = lfs_bd_read(lfs,
                             NULL, rcache, noff-i,
-                            head, i, &data, 1);
+                            head, i, data, chunk);
                     if (err) {
                         return err;
                     }
 
                     err = lfs_bd_prog(lfs,
                             pcache, rcache, true,
-                            nblock, i, &data, 1);
+                            nblock, i, data, chunk);
                     if (err) {
                         if (err == LFS_ERR_CORRUPT) {
                             goto relocate;
                         }
                         return err;
                     }
+                    i += chunk;
                 }
 
                 *block = nblock;
