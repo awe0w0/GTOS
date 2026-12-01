@@ -109,7 +109,7 @@ static off_t profile_size(int split_profile) {
 }
 
 static void read_asset(const char* image_path, const char* name, lfs_size_t block_size,
-                       int split_profile) {
+                       int split_profile, lfs_size_t profile_block_size) {
     char path[GTOS_FILE_PATH_LIMIT] = GTOS_CONTENT_ASSET_DIRECTORY "/";
     require(valid_asset_name(name), "invalid asset name", name);
     require(strlen(name) < sizeof(path) - strlen(path), "asset path too long", name);
@@ -125,7 +125,7 @@ static void read_asset(const char* image_path, const char* name, lfs_size_t bloc
     const int in_profile = split_profile && profile_path(path);
     struct Volume volume = {image, in_profile ? VolumeOffset + asset_bytes : VolumeOffset};
     const struct lfs_config config = volume_config(&volume, in_profile ? tail_bytes : asset_bytes,
-                                                    block_size);
+                                                    in_profile ? profile_block_size : block_size);
     lfs_t store;
     require(lfs_mount(&store, &config) == 0, "cannot mount", image_path);
     lfs_file_t file;
@@ -215,19 +215,28 @@ int main(int argc, char** argv) {
         split_profile = 1;
         ++first;
     }
+    lfs_size_t profile_block_size = block_size;
+    if (argc > first && !strcmp(argv[first], "--profile-block-kib=4")) {
+        if (!split_profile) {
+            fprintf(stderr, "--profile-block-kib=4 requires --split-profile\n");
+            return 2;
+        }
+        profile_block_size = BlockSize;
+        ++first;
+    }
     const int count = argc - first - 2;
     if (argc > first && !strcmp(argv[first], "--read")) {
         if (argc != first + 3) {
-            fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile]"
+            fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile [--profile-block-kib=4]]"
                     " --read IMAGE RELATIVE_PATH\n",
                     argv[0]);
             return 2;
         }
-        read_asset(argv[first + 1], argv[first + 2], block_size, split_profile);
+        read_asset(argv[first + 1], argv[first + 2], block_size, split_profile, profile_block_size);
         return 0;
     }
     if (count < 1 || count > MaximumAssets) {
-        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile]"
+        fprintf(stderr, "usage: %s [--large-blocks|--block-kib=128] [--split-profile [--profile-block-kib=4]]"
                 " NEW_IMAGE VOLUME_MIB RELATIVE_PATH=INPUT ...\n", argv[0]);
         return 2;
     }
@@ -281,7 +290,7 @@ int main(int argc, char** argv) {
             "cannot create " GTOS_CONTENT_ASSET_DIRECTORY, path);
     for (int i = 0; i < count; ++i) copy_asset(&store, &assets[i]);
     require(lfs_unmount(&store) == 0, "cannot unmount", path);
-    if (split_profile) format_profile(image, profile_offset, block_size, path);
+    if (split_profile) format_profile(image, profile_offset, profile_block_size, path);
     require(fflush(image) == 0 && fsync(descriptor) == 0, "cannot flush image", path);
     require(lfs_mount(&store, &config) == 0, "cannot remount", path);
     for (int i = 0; i < count; ++i) verify_asset(&store, &assets[i]);
@@ -291,6 +300,6 @@ int main(int argc, char** argv) {
            count, GTOS_CONTENT_VOLUME_FIRST_SECTOR, (long)(volume_size / SectorSize), block_size);
     if (split_profile)
         printf("CHROMIUM PROFILE VOLUME VERIFIED first_sector=%ld sectors=%u block_bytes=%u\n",
-               (long)(profile_offset / SectorSize), GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS, block_size);
+               (long)(profile_offset / SectorSize), GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS, profile_block_size);
     return 0;
 }

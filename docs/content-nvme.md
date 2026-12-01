@@ -26,6 +26,12 @@ Use the same tool flags with `--read IMAGE chromium-profile/RELATIVE_PATH` to
 inspect files after the guest has shut down. Existing single-volume images
 continue to use their original boot options.
 
+For a 4 KiB writable profile with larger asset blocks, add
+`--profile-block-kib=4` after `--split-profile` when creating or reading the
+image. Boot this image with `content-profile-small-blocks` in addition to the
+existing split-profile and asset block options. The 64 MiB profile extent and
+the asset layout retain their original sizes.
+
 This device is exclusive to the Content volume. Combining it with `live`,
 `nvme-probe` or `nvme-files` is refused before controller initialization.
 The ordinary GPT/NTFS Shell path still uses the full logical disk geometry

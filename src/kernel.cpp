@@ -611,8 +611,8 @@ static void ReleaseContentCaches(const storage::FileStore::BlockCaches& caches) 
         printf("CONTENT ASSET CACHE REAP FAILED\n");
 }
 static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint32_t blockBytes,
-                                bool chromium, bool splitProfile) {
-    if (!disk.Identify() ||
+                                bool chromium, bool splitProfile, bool smallProfile) {
+    if ((smallProfile && !splitProfile) || !disk.Identify() ||
         disk.SectorCount() <= GTOS_CONTENT_VOLUME_FIRST_SECTOR) return false;
 
     uint32_t assetSectors = disk.SectorCount() - GTOS_CONTENT_VOLUME_FIRST_SECTOR;
@@ -646,11 +646,12 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
 
-        Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split)
+        Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split,
+               uint32_t profileSize)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
              browserHandles(writeDirectory ? new storage::FileStore::BrowserHandles : nullptr),
              store(browserHandles, split ? storage::FileStore::OddHandles : storage::FileStore::NormalHandles),
-             profile(split ? new ProfileVolume(size) : nullptr),
+             profile(split ? new ProfileVolume(profileSize) : nullptr),
              files(store,writeDirectory,&bulkRead, profile ? &profile->store : nullptr),
              caches{size,nullptr,store.RequiredBlockCacheBytes(size)} {}
         ~Volume() {
@@ -662,7 +663,8 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         }
     };
     const char* profile = chromium ? GTOS_CHROMIUM_PROFILE_DIRECTORY : nullptr;
-    Volume *volume = new Volume(disk,blockBytes,profile,splitProfile);
+    const uint32_t profileBlockBytes = smallProfile ? (uint32_t)storage::FileStore::BlockSize : blockBytes;
+    Volume *volume = new Volume(disk,blockBytes,profile,splitProfile,profileBlockBytes);
     if (!volume) return false;
     if ((chromium && !volume->browserHandles) || (splitProfile && !volume->profile)) {
         delete volume;
@@ -703,6 +705,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         if (splitProfile) {
             LogValue("CONTENT PROFILE VOLUME FIRST SECTOR ",profileStart);
             LogValue("CONTENT PROFILE VOLUME SECTORS ",GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS);
+            LogValue("CONTENT PROFILE BLOCK BYTES ",profileBlockBytes);
         }
         return true;
     }
@@ -3546,7 +3549,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         const bool writable = contentBoot && BootOption(mbi, "content-profile-write");
         contentAssetsReady = !liveBoot && contentDisk.ConfigureWaitClock(DiskWaitTicks, 500U) &&
                              AttachContentAssets(contentDisk, writable, contentBlockBytes, chromiumBoot,
-                                 BootOption(mbi, "content-split-profile"));
+                                 BootOption(mbi, "content-split-profile"),
+                                 BootOption(mbi, "content-profile-small-blocks"));
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT ATA\n");
             printf("CONTENT ASSET VOLUME READY\n");
@@ -3728,7 +3732,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         const bool writable = BootOption(mbi, "content-profile-write");
         contentAssetsReady = nvmeFound && filesDisk.Start(nvmeController, paging) &&
                              AttachContentAssets(contentNvmeDisk, writable, contentBlockBytes, chromiumBoot,
-                                 BootOption(mbi, "content-split-profile"));
+                                 BootOption(mbi, "content-split-profile"),
+                                 BootOption(mbi, "content-profile-small-blocks"));
         if (contentAssetsReady) {
             printf("CONTENT ASSET TRANSPORT NVME\n");
             LogValue("CONTENT NVME COMMAND BYTES ", filesDisk.MaxReadBytes());

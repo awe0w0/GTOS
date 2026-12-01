@@ -105,6 +105,31 @@ def main():
         shutil.copyfileobj(tail, image)
     check_read(tool, combined, "chromium-profile/Local State", data=page.read_bytes(), profile=split)
     check_read(tool, combined, "index.html", data=page.read_bytes(), profile=split)
+    small_flag = "--profile-block-kib=4"
+    mixed = (*split, small_flag)
+    assert not test(root, tool, "no-split.img", 2, "requires --split-profile",
+                    "16", page_arg, profile=(small_flag,)).exists()
+    mixed_image = test(root, tool, "small-profile.img", 0,
+                       "CHROMIUM PROFILE VOLUME VERIFIED first_sector=32776 sectors=131072 block_bytes=4096",
+                       "16", icu_arg, page_arg, f"empty={empty}", profile=mixed)
+    assert mixed_image.stat().st_size == profile_image.stat().st_size
+    with mixed_image.open("rb") as stream:
+        assert stream.read(asset_bytes) == large.read_bytes()
+    check_read(tool, mixed_image, "chromium-profile/Local State",
+               diagnostic=b"cannot read asset", profile=mixed)
+    check_read(tool, mixed_image, "chromium-profile/Local State",
+               diagnostic=b"cannot mount", profile=split)
+    small_seed = test(root, tool, "seeded-small-profile.img", 0, "CONTENT VOLUME VERIFIED assets=1",
+                      "64", f"chromium-profile/Local State={page}")
+    mixed_populated = root / "small-profile-with-data.img"
+    with mixed_populated.open("xb") as image, large.open("rb") as assets, small_seed.open("rb") as tail:
+        shutil.copyfileobj(assets, image)
+        tail.seek(4096)
+        shutil.copyfileobj(tail, image)
+    digest = sha(mixed_populated)
+    check_read(tool, mixed_populated, "chromium-profile/Local State", data=page.read_bytes(), profile=mixed)
+    check_read(tool, mixed_populated, "icudtl.dat", data=asset.read_bytes(), profile=mixed)
+    assert sha(mixed_populated) == digest
     check_read(tool, valid, "../index.html", diagnostic=b"invalid asset name")
     check_read(tool, large, "index.html", diagnostic=b"cannot mount")
     assert sha(valid) == before
