@@ -17,6 +17,13 @@ namespace gtos { namespace memory {
             const int page = space.IndexedLayoutPage(address);
             return page >= 0 && space.IndexedLayoutPage(space.pages[page].frameNumber, true) == page;
         }
+        static bool MapShared(ProcessAddressSpace& space, uint32_t physical, uint32_t bytes,
+                              bool writable, uint32_t& base, uint32_t& handle) {
+            return space.MapSharedFrames(physical, bytes, writable, base, handle);
+        }
+        static bool UnmapShared(ProcessAddressSpace& space, uint32_t handle) {
+            return space.UnmapSharedFrames(handle);
+        }
         static bool FullLayout(const ProcessAddressSpace& space) {
             return space.contentLayout == ProcessAddressSpace::LayoutFullyChecked;
         }
@@ -1281,6 +1288,61 @@ namespace {
         CHECK(first.Release(firstHandle) && first.Release(secondHandle));
         CHECK(first.Destroy() && used() == prior);
     }
+    void contentSharedMappingIndex() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        const uint32_t stack = ProcessAddressSpace::DynamicBase + 2 * 4096;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewPage(UserBase, false));
+        uint32_t backing = 0;
+        CHECK(frames.allocateContiguous(3, backing));
+        CHECK(first.MapNewPage(stack, true) && first.Seal());
+        CHECK(ProcessMemoryTest::DataFrame(first, UserBase) < backing &&
+              backing + 2 * 4096 < ProcessMemoryTest::DataFrame(first, stack));
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first) && ProcessMemoryTest::DirectFrameIndex(first));
+        const uint32_t resident = used();
+        uint32_t base = 0, handle = 0, adjacent = 0, adjacentHandle = 0;
+        CHECK(!ProcessMemoryTest::MapShared(first, ProcessMemoryTest::DataFrame(first, stack),
+                                            4096, true, base, handle));
+        CHECK(first.GetLastError() == ProcessMemoryBadAlias && !base && !handle && used() == resident);
+        CHECK(ProcessMemoryTest::MapShared(first, backing, 8192, true, base, handle));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, base) && ProcessMemoryTest::IndexedFrame(first, base + 4096));
+        CHECK(ProcessMemoryTest::MapShared(first, backing + 8192, 4096, false, adjacent, adjacentHandle));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(!first.ValidateUserRange(adjacent, 1, true));
+        fill(input, 64, 0x5a);
+        CHECK(first.CopyToUser(base + 4096, input, 64));
+
+        const uint32_t outside = UserBase + 4096;
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0x20) == 0);
+        CHECK(!ProcessMemoryTest::UnmapShared(first, handle));
+        CHECK(first.GetLastError() == ProcessMemoryBadMapping && used() == resident);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, outside, 0) == 0x20);
+        CHECK(first.CopyFromUser(output, base + 4096, 64) && all(output, 64, 0x5a));
+        ProcessAddressSpace::RemoteExecution execution;
+        CHECK(first.RetainRemoteExecution(execution, UserBase, stack + 4096));
+        CHECK(!ProcessMemoryTest::UnmapShared(first, handle) && first.GetLastError() == ProcessMemoryActive);
+        CHECK(first.ReleaseRemoteExecution(execution));
+        CHECK(ProcessMemoryTest::UnmapShared(first, handle) && used() == resident);
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(!ProcessMemoryTest::IndexedFrame(first, base));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, adjacent));
+
+        CHECK(ProcessMemoryTest::MapShared(first, backing, 8192, true, base, handle));
+        uint32_t alias = 0, aliasHandle = 0;
+        CHECK(ProcessMemoryTest::MapShared(first, backing + 4096, 4096, false, alias, aliasHandle));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(ProcessMemoryTest::UnmapShared(first, handle) && used() == resident);
+        // Removing a partially overlapping mapping must retain the alias.
+        CHECK(!ProcessMemoryTest::FullLayout(first));
+        CHECK(first.CopyFromUser(output, alias, 64) && all(output, 64, 0x5a));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, alias));
+        CHECK(ProcessMemoryTest::UnmapShared(first, aliasHandle)
+              && ProcessMemoryTest::UnmapShared(first, adjacentHandle));
+        CHECK(ProcessMemoryTest::FullLayout(first) && used() == resident);
+        CHECK(!ProcessMemoryTest::UnmapShared(first, aliasHandle));
+        CHECK(first.Destroy() && frames.freeContiguous(backing, 3) && used() == prior);
+    }
     void dynamicVirtualMemory() {
         dynamicRegionsAndPermissions(); dynamicQuotaAndOwnership(); dynamicInvalidationsAndContext();
         dynamicAllocationRollback(false); dynamicAllocationRollback(true); dynamicAllocationRollback(false, true);
@@ -1365,6 +1427,7 @@ namespace {
         contentAddressIndex(paeKernel, true);
         contentCommitIndex();
         contentDecommitIndex();
+        contentSharedMappingIndex();
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
         sharedPdpt[0] |= 0x20;

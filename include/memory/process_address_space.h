@@ -150,7 +150,7 @@ namespace gtos { namespace memory {
         void ReadCheckedUserBytes(void* destination, uint32_t source, uint32_t length) const;
         bool Mutable() const;
         bool RuntimeMutable(bool* unreservedDynamicPages = nullptr) const;
-        bool IndexCommittedPages(uint32_t first) const;
+        bool IndexAppendedPages(uint32_t first) const;
         bool PrepareWithLimit(KernelPaging& sharedKernel, PhysicalMemoryManager& allocator,
                               uint32_t capacityPages, uint32_t dynamicEnd,
                               uint32_t maximumPages, uint32_t maximumRegions);
@@ -185,7 +185,7 @@ namespace gtos { namespace memory {
         void RemovePage(uint32_t index);
         void RollbackPending();
         void InvalidatePage(uint32_t address) const;
-        void RemoveRegionPages(uint32_t handle, uint32_t base, uint32_t bytes, bool releaseFrames = true);
+        void RemoveRegionPages(uint32_t handle, uint32_t base, uint32_t bytes, uint32_t sharedFrames = 0);
         // The endpoint owns the supplied frames until unmap or Destroy().
         // A nonzero result address must already be checked writable under the
         // caller's interrupt guard. The result is published with the mapping.

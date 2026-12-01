@@ -1125,6 +1125,8 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     // pages have not moved. After allocation there is no failure path. Write
     // the result before appending leaves invalidates these checked indexes.
     if (checkedResult) WriteCheckedUserBytes(checkedResult, &base, sizeof(base));
+    const bool audited = contentLayout == LayoutCopyChecked;
+    const uint32_t firstPage = pageCount;
     contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pendingTableCount; ++i) {
         const PendingTable& pending = pendingTables[i];
@@ -1139,6 +1141,7 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     for (uint32_t i = 0; i < pendingTableCount; ++i) pendingTables[i] = {};
     pendingTableCount = 0;
     region.sharedFrames = firstFrame;
+    if (audited && IndexAppendedPages(firstPage)) contentLayout = LayoutFullyChecked;
     outBase = base; outHandle = handle;
     error = ProcessMemoryOk;
     return true;
@@ -1149,7 +1152,7 @@ bool ProcessAddressSpace::UnmapSharedFrames(uint32_t handle) {
     const int index = FindRegion(handle);
     if (index < 0 || !regions[index].sharedFrames) return Fail(ProcessMemoryBadState);
     Region& region = regions[index];
-    RemoveRegionPages(handle, region.base, region.bytes, false);
+    RemoveRegionPages(handle, region.base, region.bytes, region.sharedFrames);
     region = {};
     error = ProcessMemoryOk;
     return true;
@@ -1175,14 +1178,14 @@ void ProcessAddressSpace::RollbackPending() {
     }
     pendingPageCount = pendingTableCount = 0;
 }
-bool ProcessAddressSpace::IndexCommittedPages(uint32_t first) const {
+bool ProcessAddressSpace::IndexAppendedPages(uint32_t first) const {
     if (!kernel->pae || !denseLayoutAddresses || layoutSlots != IndexSlots(pageCount)
         || !(frameIndexRanges[0].count || frameIndexRanges[1].count))
         return false;
 
-    // The commit only appended freshly allocated frames to empty leaves.
-    // Keep the previous audit when the new entries fit the existing tables
-    // and the reverse index can grow without moving its old entries.
+    // The caller appended checked frames to empty leaves. Shared frames
+    // may already have a reverse entry, which can name either mapping.
+    // Keep the audit if both indexes can grow in place.
     uint32_t* const addresses = LayoutIndex(false);
     FrameIndexRange ranges[2] = {frameIndexRanges[0], frameIndexRanges[1]};
     for (uint32_t i = first; i < pageCount; ++i) {
@@ -1289,7 +1292,7 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
             InvalidatePage(page.address);
         }
     }
-    if (audited && (pageCount == previousPages || IndexCommittedPages(previousPages)))
+    if (audited && (pageCount == previousPages || IndexAppendedPages(previousPages)))
         contentLayout = LayoutFullyChecked;
     error = ProcessMemoryOk;
     return true;
@@ -1319,12 +1322,26 @@ bool ProcessAddressSpace::SetDataReadOnly(uint32_t address, uint32_t bytes) {
     return true;
 }
 void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint32_t bytes,
-                                            bool releaseFrames) {
+                                            uint32_t sharedFrames) {
     if (!bytes) return;
+    const bool releaseFrames = !sharedFrames;
     const uint32_t end = base + bytes;
     const uint32_t firstTable = kernel->directoryIndex(base), lastTable = kernel->directoryIndex(end - 1);
-    const bool keepIndex = releaseFrames && contentLayout == LayoutCopyChecked &&
-        kernel->pae && denseLayoutAddresses && (frameIndexRanges[0].count || frameIndexRanges[1].count);
+    bool keepIndex = contentLayout == LayoutCopyChecked && kernel->pae && denseLayoutAddresses &&
+        (frameIndexRanges[0].count || frameIndexRanges[1].count);
+    if (keepIndex && sharedFrames) {
+        // The reverse index names one owner per frame. Rebuild if another
+        // mapping of the removed span can still own one of these frames.
+        for (uint32_t i = 0; i < regionLimit; ++i) {
+            const Region& other = regions[i];
+            if (other.sharedFrames && other.handle != handle
+                && other.sharedFrames < (uint64_t)sharedFrames + bytes
+                && sharedFrames < (uint64_t)other.sharedFrames + other.bytes) {
+                keepIndex = false;
+                break;
+            }
+        }
+    }
     uint32_t* const addresses = keepIndex ? LayoutIndex(false) : nullptr;
     uint32_t* const framesByOwner = keepIndex ? LayoutIndex(true) : nullptr;
     const auto addressSlot = [addresses](uint32_t address) -> uint32_t& {
@@ -1354,7 +1371,7 @@ void ProcessAddressSpace::RemoveRegionPages(uint32_t handle, uint32_t base, uint
         WriteLeaf(address, 0);
         --pageCount;
         if (keepIndex) {
-            // The frame being released has no other owner. The moved record
+            // The removed frame has no other mapping. The moved record
             // may describe shared memory, whose index can name another owner.
             addressSlot(address) = 0;
             frameSlot(number) = 0;
