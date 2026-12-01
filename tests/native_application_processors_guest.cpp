@@ -40,6 +40,8 @@ asm(R"(
     .global ApplicationProbeEnd
 ApplicationProbeStart:
     movl $0x40001000, %esi
+    cmpl $0x177acced, (%esi)
+    je 2f
 1:
     movl $0x4718, %eax
     int $0x80
@@ -66,6 +68,8 @@ ApplicationProbeStart:
     andl $31, %ebx
     btsl %ebx, 4(%esi)
     incl 8(%esi)
+    cmpl $0x177acced, (%esi)
+    je 2b
     testl $0xfffff, 8(%esi)
     jnz 2b
     jmp 1b
@@ -248,23 +252,48 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     // A CPU mask records dispatch, which can precede the first timer trap.
     auto ap = runtime.ApplicationProcessorStatistics();
     const uint32_t preemptionDeadline = tasks.Ticks() + 30;
-    while (!(ap.entered && ap.systemCalls && ap.preemptions) && !ap.failures && !ap.faults
+    while (!(ap.entered && ap.systemCalls) && !ap.failures && !ap.faults
            && (int32_t)(tasks.Ticks() - preemptionDeadline) < 0) {
         WaitTicks(tasks, 1);
         ap = runtime.ApplicationProcessorStatistics();
     }
+    Require(ap.entered && ap.systemCalls && !ap.failures && !ap.faults,
+            "real AP syscall relay without failure");
+    Require(runtime.RequestExit(ids[1], 12) && runtime.Reap() == 1, "recall and reap one live root");
+    Require(runtime.RequestExit(ids[2], 13) && runtime.RequestExit(ids[0], 11) && runtime.Reap() == 2 &&
+            !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
+            "all process mappings and leases reclaimed");
+
+    // Keep one root for each lane. Once in user mode these two probes do
+    // not trap on their own, so a fresh preemption must come from the kernel.
+    const auto beforeCompute = runtime.ApplicationProcessorStatistics();
+    const uint32_t compute = 0x177acced;
+    ids[0] = AdmitApplication(runtime, compute);
+    ids[1] = AdmitApplication(runtime, compute);
+    const uint32_t computeDeadline = tasks.Ticks() + 150;
+    do {
+        WaitTicks(tasks, 1);
+        ap = runtime.ApplicationProcessorStatistics();
+    } while (ap.preemptions == beforeCompute.preemptions && !ap.failures && !ap.faults
+            && (int32_t)(tasks.Ticks() - computeDeadline) < 0);
+    Require(ap.preemptions > beforeCompute.preemptions && ap.entered > beforeCompute.entered &&
+            ap.systemCalls == beforeCompute.systemCalls && !ap.failures && !ap.faults,
+            "real AP clock preempts a user process that has not trapped");
+    const auto firstCompute = ReadApplication(runtime, ids[0], compute);
+    const auto secondCompute = ReadApplication(runtime, ids[1], compute);
+    Require((firstCompute.cpus | secondCompute.cpus) & ~1U, "compute-only root ran on an AP");
+    Require(runtime.RequestExit(ids[0], 14) && runtime.RequestExit(ids[1], 15) &&
+            runtime.Reap() == 2 && !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
+            "compute-only roots release all mappings and leases");
+    printf((char*)"APPLICATION CPU-ONLY PREEMPTION PASS ");
+    printfHex32(ap.preemptions - beforeCompute.preemptions);
+    printf((char*)"\n");
     printf((char*)"APPLICATION COMPUTE COUNTERS ");
     printfHex32(ap.entered); printf((char*)" ");
     printfHex32(ap.systemCalls); printf((char*)" ");
     printfHex32(ap.preemptions); printf((char*)" ");
     printfHex32(ap.faults); printf((char*)" ");
     printfHex32(ap.failures); printf((char*)"\n");
-    Require(ap.entered && ap.systemCalls && ap.preemptions && !ap.failures && !ap.faults,
-            "real AP traps and preemption without failure");
-    Require(runtime.RequestExit(ids[1], 12) && runtime.Reap() == 1, "recall and reap one live root");
-    Require(runtime.RequestExit(ids[2], 13) && runtime.RequestExit(ids[0], 11) && runtime.Reap() == 2 &&
-            !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
-            "all process mappings and leases reclaimed");
     printf((char*)"APPLICATION PROCESSORS CROSS ROOT PASS\n");
     Finish(true);
 }
