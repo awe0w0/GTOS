@@ -558,8 +558,18 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
             if (!frames->isAllocatedLocked(table) || !KernelPageAlias(table, true)
                 || (own & ~Accessed) != (table | Present | Writable | User))
                 return Fail(ProcessMemoryBadMapping);
-            if (nonzeroLeaves)
-                for (uint32_t ti = 0; ti < count; ++ti) *nonzeroLeaves += kernel->entry(table, ti) != 0;
+            if (nonzeroLeaves) {
+                const uint32_t* leaves = (const uint32_t*)table;
+                uint32_t used = 0;
+                if (pae) {
+                    for (uint32_t ti = 0; ti < count; ++ti)
+                        used += (leaves[2 * ti] | leaves[2 * ti + 1]) != 0;
+                } else {
+                    for (uint32_t ti = 0; ti < count; ++ti)
+                        used += leaves[ti] != 0;
+                }
+                *nonzeroLeaves += used;
+            }
         }
         return sharedMatches(end, count) || Fail(ProcessMemoryBadMapping);
     };
