@@ -166,16 +166,21 @@ void Framebuffer::BlitRgba(int32_t x, int32_t y, int32_t w, int32_t h, const uin
         const uint16_t* horizontal = horizontalOffsets;
         for (int32_t column = left; column < endX; ++column) {
             const uint8_t* rgba = sourceRow + *horizontal++;
-            uint32_t color = (uint32_t)rgba[0] << 16 | (uint32_t)rgba[1] << 8 | rgba[2];
-            if (rgba[3] != 255) {
-                const uint32_t background = output[column], inverseAlpha = 255 - rgba[3];
-                color = 0;
-                for (uint32_t channel = 0; channel < 3; ++channel) {
-                    const uint32_t shift = 16 - channel * 8;
-                    const uint32_t value = rgba[channel] +
-                        (((background >> shift) & 255) * inverseAlpha + 127) / 255;
-                    color |= value << shift;
-                }
+            // One unaligned-safe load gives AABBGGRR on x86. Opaque window
+            // pixels need only a byte swap and a shift into the RGB buffer.
+            uint32_t pixel;
+            __builtin_memcpy(&pixel, rgba, sizeof(pixel));
+            if (pixel >= 0xff000000U) {
+                output[column] = __builtin_bswap32(pixel) >> 8;
+                continue;
+            }
+            const uint32_t background = output[column], inverseAlpha = 255 - (pixel >> 24);
+            uint32_t color = 0;
+            for (uint32_t channel = 0; channel < 3; ++channel) {
+                const uint32_t shift = 16 - channel * 8;
+                const uint32_t value = rgba[channel] +
+                    (((background >> shift) & 255) * inverseAlpha + 127) / 255;
+                color |= value << shift;
             }
             output[column] = color;
         }

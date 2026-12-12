@@ -134,6 +134,29 @@ static void CheckRgbaScaling(drivers::Framebuffer& f) {
     }
     f.ResetClip();
 }
+static void CheckUnalignedRgba(drivers::Framebuffer& f) {
+    const uint32_t background = 0x3e78dc;
+    alignas(4) uint8_t storage[1 + 256 * 4];
+    uint8_t* source = storage + 1;
+    for (uint32_t a = 0; a < 256; ++a) {
+        source[a * 4] = a;
+        source[a * 4 + 1] = a / 3;
+        source[a * 4 + 2] = a / 7;
+        source[a * 4 + 3] = a;
+    }
+    f.Clear(background);
+    f.BlitRgba(5, 7, 16, 16, source, 16, 16);
+    f.Present();
+    for (uint32_t a = 0; a < 256; ++a) {
+        const uint32_t red = a + (0x3e * (255 - a) + 127) / 255;
+        const uint32_t green = a / 3 + (0x78 * (255 - a) + 127) / 255;
+        const uint32_t blue = a / 7 + (0xdc * (255 - a) + 127) / 255;
+        const uint32_t expected = red * 65536 + green * 256 + blue;
+        const uint32_t x = 5 + a % 16, y = 7 + a / 16;
+        Check(f.ReadPixel(x, y) == expected && video[16 + y * 72 + x] == expected,
+              "unaligned RGBA conversion and premultiplied alpha");
+    }
+}
 static void FramebufferTests() {
     drivers::Framebuffer f;
     drivers::FramebufferMode m = Mode();
@@ -186,6 +209,7 @@ static void FramebufferTests() {
     f.Blend(20, 20, 0xFFFFFF, 7);
     Check(f.ReadPixel(20, 20) == 0x777777, "4-bit alpha blend");
     CheckRgbaScaling(f);
+    CheckUnalignedRgba(f);
     ModernPainter p(f);
     p.Text(-20, -8, "Text clip !?", 0xFFFFFF);
     p.Text(0x7FFFFFFF, 0x7FFFFFFF, "Invisible", 0xFFFFFF, 3);
