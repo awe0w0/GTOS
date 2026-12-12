@@ -97,7 +97,8 @@ bool Task::UserMode() const { return userMode; }
 
 TaskManager::TaskManager() : readySlots{}, numTasks(0), currentTask(-1), bootContext(0),
     ticks(0), clock(), clockPage(0), bootTicks(0), switches(0), nativeGdt(0), kernelDirectory(0), kernelCr0(0),
-    nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0), applicationProcessorCount(0) {
+    nativeFpEnabled(false), applicationDispatcher(0), dispatchApplication(0), applicationReturnReady(0),
+    applicationProcessorCount(0) {
     for (int i = 0; i < MaxTaskCount; ++i) tasks[i] = 0;
 }
 TaskManager::~TaskManager() {}
@@ -210,7 +211,9 @@ void TaskManager::ExitCurrent() {
 CPUState* TaskManager::Schedule(CPUState* cpustate) { return Dispatch(cpustate, true); }
 CPUState* TaskManager::Reschedule(CPUState* cpustate) { return Dispatch(cpustate, false); }
 bool TaskManager::BootHasReadyTask() const {
-    return currentTask < 0 && FirstReady(0, numTasks) >= 0;
+    if (currentTask >= 0) return false;
+    if (FirstReady(0, numTasks) >= 0) return true;
+    return applicationReturnReady && applicationReturnReady(*applicationDispatcher);
 }
 CPUState* TaskManager::SelectContext(Task* task, CPUState* frame) {
 #ifndef GTOS_CPU_TEST

@@ -47,7 +47,7 @@ namespace gtos { namespace process {
         struct Processor {
             uint32_t apicId, entered;
         };
-        uint32_t entered, systemCalls, faults, preemptions, recalls, failures;
+        uint32_t entered, systemCalls, faults, preemptions, recalls, failures, idleReturns;
         uint32_t executedCpuMask, processorCount;
         Processor processors[MaximumProcessors];
     };

@@ -863,6 +863,13 @@ bool CpuWorkPool::InterruptUser(uint32_t apicId) {
     return SendWake(shared, apicId, 0xF1);
 }
 
+bool CpuWorkPool::UserResultReady(uint32_t apicId) const {
+    const int index = FindWorker(apicId);
+    if (index < 0) return false;
+    const UserExecution* user = shared->workers[index]->user;
+    return user && __atomic_load_n(&user->state, __ATOMIC_ACQUIRE) == UserReturned;
+}
+
 CpuWorkCollectStatus CpuWorkPool::CollectUser(uint32_t apicId, CpuWorkUserResult& result,
                                              bool useKernelDirectoryForLease) {
     Guard guard;

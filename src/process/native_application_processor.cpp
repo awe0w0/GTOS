@@ -54,6 +54,19 @@ uint32_t NativeRuntime::EnableApplicationProcessors(CpuWorkPool& pool, uint32_t 
     ap.recall = &RecallApplicationProcessor;
     scheduler->applicationDispatcher = this;
     scheduler->dispatchApplication = &ScheduleApplicationProcessor;
+    // A trapped thread stays off the ready list until the BSP handles
+    // the trap. Check once before HLT without spinning on running users.
+    scheduler->applicationReturnReady = [](NativeRuntime& runtime) {
+        ApplicationProcessorState& ap = runtime.applicationProcessor;
+        for (uint32_t i = 0; i < ap.count; ++i) {
+            const ApplicationProcessorLane& lane = ap.lanes[i];
+            if (lane.pending || (lane.running && !lane.limited && ap.pool->UserResultReady(lane.apicId))) {
+                ++ap.statistics.idleReturns;
+                return true;
+            }
+        }
+        return false;
+    };
     scheduler->applicationProcessorCount = ap.count;
     const uint32_t affinity = (1U << scheduler->OnlineProcessors()) - 1;
     for (uint32_t i = 0; i < slotCount; ++i)

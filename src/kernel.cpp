@@ -1563,6 +1563,7 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT AP FAULTS ", application.faults);
         LogValue("CONTENT AP PREEMPTIONS ", application.preemptions);
         LogValue("CONTENT AP RECALLS ", application.recalls);
+        LogValue("CONTENT AP IDLE RETURNS ", application.idleReturns);
         LogValue("CONTENT AP FAILURES ", application.failures);
         LogValue("CONTENT AP EXECUTED CPU MASK ", application.executedCpuMask);
         for (uint32_t index = 0; index < application.processorCount; ++index) {

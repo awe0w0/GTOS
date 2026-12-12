@@ -152,6 +152,9 @@ namespace gtos { namespace hardwarecommunication {
         CpuWorkSubmitStatus SubmitUser(uint32_t apicId, memory::ProcessAddressSpace&,
                                       const CpuWorkUserRequest&);
         bool InterruptUser(uint32_t apicId);
+        // A non-consuming observation for the BSP idle check. Only
+        // CollectUser can release the address-space lease.
+        bool UserResultReady(uint32_t apicId) const;
         // A completed result is published only after the AP has left the
         // process CR3. Collecting releases the lease and frees the slot.
         // The scheduler can release a returned lease from the kernel
