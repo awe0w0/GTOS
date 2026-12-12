@@ -196,11 +196,13 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
                 scheduler.SetTaskState(thread.task, TaskReady);
                 scheduler.currentTask = interruptedSlot;
                 relayed = &thread.task;
-                // Leave the returning thread to the ordinary BSP rotation.
-                // Other threads may use lanes that were already idle.
+                // Handling a syscall can release the returning lane and
+                // recall other workers. Use the resulting state for this
+                // dispatch, keeping the relayed thread in the BSP rotation.
+                idle = 0;
                 for (uint32_t i = 0; i < ap.count; ++i) {
                     const ApplicationProcessorLane& spare = ap.lanes[i];
-                    if (spare.running || spare.pending || spare.limited) idle &= ~(1U << (i + 1));
+                    if (!spare.running && !spare.pending && !spare.limited) idle |= 1U << (i + 1);
                 }
                 break;
             }
