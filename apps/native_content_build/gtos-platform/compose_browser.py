@@ -1138,6 +1138,7 @@ if platform:
                         'build/config/gtos/include/process/thread_abi.h',
                         'build/config/gtos/include/process/file_abi.h',
                         'build/config/gtos/runtime/BUILD.gn',
+                        'build/config/gtos/runtime/ffmpeg/pthread.cc',
                         'build/config/gtos/runtime/posix_file.cpp',
                         'build/config/gtos/runtime/time_gtos.cc',
                         'content/browser/child_process_launcher_helper_gtos.cc',
@@ -1167,7 +1168,10 @@ if platform:
                 with target.open('xb') as stream:
                     stream.write(data)
                 print('BROWSER_SDK_INPUT', rel, hashlib.sha256(data).hexdigest(), flush=True)
-            for name in ('clock_abi.h', 'clock_page_abi.h', 'monotonic_clock_page.h',
+            # The inherited runtime may predate the thread identity fast path.
+            # Keep the qualified TLS header when that pair was supplied above.
+            identity_headers = () if matched_tls else ('identity_abi.h',)
+            for name in (*identity_headers, 'clock_abi.h', 'clock_page_abi.h', 'monotonic_clock_page.h',
                          'content_launch_abi.h', 'loopback_abi.h', 'scheduling_abi.h',
                          'thread_slot_abi.h'):
                 rel = 'build/config/gtos/include/process/' + name
