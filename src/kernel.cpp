@@ -1396,6 +1396,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         "GTOS_CONTENT_ARG_07=--proxy-server=http://10.0.2.100:8080\0"
         "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
 #undef GTOS_CONTENT_LAUNCH_PARAMETERS
+// GTOS has no system default-browser manager for the prompt on subsequent launches.
 #define GTOS_CHROMIUM_LAUNCH_PARAMETERS(argc) \
     "GTOS_CONTENT_ASSET_DIR=" GTOS_CONTENT_ASSET_DIRECTORY "\0" \
     "GTOS_CONTENT_ARG_COUNT=" #argc "\0" \
@@ -1403,17 +1404,18 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     "GTOS_CONTENT_ARG_02=--disable-gpu\0" \
     "GTOS_CONTENT_ARG_03=--js-flags=--jitless\0" \
     "GTOS_CONTENT_ARG_04=--user-data-dir=" GTOS_CHROMIUM_PROFILE_DIRECTORY "\0" \
-    "GTOS_CONTENT_ARG_05=--in-process-gpu\0"
+    "GTOS_CONTENT_ARG_05=--in-process-gpu\0" \
+    "GTOS_CONTENT_ARG_06=--no-default-browser-check\0"
     // Ozone handles remain owned by the browser and its software Viz threads.
-    static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(6)
-        "GTOS_CONTENT_ARG_06=about:blank\0";
-    // The local start page uses the same renderer process model as a normal browser launch.
-    static const char chromiumLocalLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
-        "GTOS_CONTENT_ARG_06=--disable-background-networking\0"
-        "GTOS_CONTENT_ARG_07=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
-    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
-        "GTOS_CONTENT_ARG_06=--proxy-server=http://10.0.2.100:8080\0"
+    static const char chromiumLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(7)
         "GTOS_CONTENT_ARG_07=about:blank\0";
+    // The local start page uses the same renderer process model as a normal browser launch.
+    static const char chromiumLocalLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
+        "GTOS_CONTENT_ARG_07=--disable-background-networking\0"
+        "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
+    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
+        "GTOS_CONTENT_ARG_07=--proxy-server=http://10.0.2.100:8080\0"
+        "GTOS_CONTENT_ARG_08=about:blank\0";
 #undef GTOS_CHROMIUM_LAUNCH_PARAMETERS
     const uint32_t runtimePages = 64 * 1024;
     const uint32_t stackPages = 128;
