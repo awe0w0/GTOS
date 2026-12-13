@@ -55,7 +55,7 @@ ModernDesktop::ModernDesktop(gtos::drivers::Framebuffer *f, gtos::storage::AppSt
       imageTraceBounds(), imageSeenGeneration(0), imageTraceGeneration(0), imageX(0), imageY(0), imageScale(0),
       imageTraceX(0), imageTraceY(0), imageTraceScale(0), imageTraceVisible(false),
       store(s), vm(this), preferences(settings),
-      locale(gtos::i18n::English), pinyinInput(false), preferencesPersisted(false),
+      locale(gtos::i18n::SimplifiedChinese), pinyinInput(true), preferencesPersisted(false),
       settingsConfirmed(false), bundledGame(false), liveSession(live), installer(0), installerSize(0), eventRead(0),
       eventWrite(0), overflow(false), keyboardModifiers(0),
       mouseX(f->Width() - 30), mouseY(16), leftDown(false),
@@ -63,7 +63,7 @@ ModernDesktop::ModernDesktop(gtos::drivers::Framebuffer *f, gtos::storage::AppSt
       dragKind(-1),
       dragX(0), dragY(0), dragWidth(0), dragHeight(0), resizing(false), selected(0), lastFrame(0),
       lastStep(0), lastMonitor(0), noticeAt(0), lastTitleClick(0), bootLogFirst(0), titleClickKind(-1),
-      launcherSelected(0), queryLength(0), queryCursor(0), notice("Welcome to GTOS") {
+      launcherSelected(0), queryLength(0), queryCursor(0), notice(0) {
     for (uint32_t i = 0; i < 256; ++i)
         keys[i] = false;
     uint8_t *p = (uint8_t *)&state;
@@ -84,8 +84,8 @@ ModernDesktop::ModernDesktop(gtos::drivers::Framebuffer *f, gtos::storage::AppSt
     Trace(lightTheme ? "UI THEME light\n" : "UI THEME dark\n");
 }
 ModernDesktop::Theme ModernDesktop::Colors() const {
-    Theme dark = {0x18232F, 0x22313F, 0xF1F5F9, 0xA3B6C8, 0x354655, 0x6EDFC0, 0x092E29};
-    Theme light = {0xF2F5F7, 0xE2E9EF, 0x172E3C, 0x4A6374, 0xC1CFD8, 0x067F70, 0xFFFFFF};
+    Theme dark = {0x182338, 0x263550, 0xF6F9FF, 0xABBDD6, 0x354663, 0x80DCCF, 0x0D3238};
+    Theme light = {0xF8FAFF, 0xE6EEF8, 0x172C47, 0x49617D, 0xD3DEEA, 0x006D72, 0xFFFFFF};
     return lightTheme ? light : dark;
 }
 const char *ModernDesktop::Label(const char *english) const {
@@ -114,9 +114,9 @@ void ModernDesktop::SavePreferences() {
     bool saved = preferences && preferences->Writable() && preferences->Save(values);
     preferencesPersisted = !liveSession && saved && preferences->HasPersistedSettings();
     settingsConfirmed = saved;
-    Notice(liveSession ? "Live settings stay in RAM until reboot"
-                       : (saved ? (preferencesPersisted ? "Settings saved" : "Using default settings")
-                                : "Changes apply to this session only"));
+    // The settings pane already shows durability and session-only status.
+    notice = 0;
+    needsDraw = true;
 }
 void ModernDesktop::ApplyLocale(gtos::i18n::Locale next) {
     if (locale == next)
@@ -170,7 +170,7 @@ ModernRect ModernDesktop::CandidatePanel() const {
     int32_t y = (int32_t)fb.Height() - ModernWindowManager::Bottom - 368 - 144;
     if (y < ModernWindowManager::Top + 4)
         y = ModernWindowManager::Top + 4;
-    ModernRect r = {14, y, 510, 138};
+    ModernRect r = {wm.DockItem(-1).x - 6, y, 510, 138};
     return r;
 }
 ModernRect ModernDesktop::CandidateBox(uint32_t index) const {
@@ -253,7 +253,8 @@ void ModernDesktop::Open(ModernWindowKind k) {
     // on some later update.
     SyncNativeFocus();
     launcher = false;
-    Notice(windowTitles[k]);
+    notice = 0;
+    needsDraw = true;
     if (k == ModernMonitor) {
         bootLogView = false;
         Trace("UI HARDWARE\n");
@@ -292,7 +293,8 @@ void ModernDesktop::Close(ModernWindowKind k) {
     }
     dragKind = -1;
     leftDown = false;
-    Notice("Window closed");
+    notice = 0;
+    needsDraw = true;
 }
 // Bind the four native slots to whatever the provider currently holds. Runs on
 // the deferred desktop path only: the bank never calls into the GUI.
@@ -923,7 +925,7 @@ void ModernDesktop::Pointer(const Input &e) {
         return;
     }
     if (y >= (int32_t)fb.Height() - ModernWindowManager::Bottom) {
-        if (x < 60) {
+        if (wm.DockItem(-1).Contains(x, y)) {
             CancelCapture();
             CancelComposition();
             launcher = !launcher;
@@ -933,10 +935,9 @@ void ModernDesktop::Pointer(const Input &e) {
             launcherSelected = 0;
             return;
         }
-        int32_t index = (x - 68) / 118;
-        if (x >= 68 && index >= 0 && index < ModernWindowManager::DockCount &&
-            (x - 68) % 118 < 110 &&
-            y >= (int32_t)fb.Height() - 44 && y < (int32_t)fb.Height() - 8) {
+        for (int32_t index = 0; index < ModernWindowManager::DockCount; ++index) {
+            if (!wm.DockItem(index).Contains(x, y))
+                continue;
             CancelComposition();
             launcher = false;
             ModernWindowKind k = (ModernWindowKind)index;
@@ -951,6 +952,7 @@ void ModernDesktop::Pointer(const Input &e) {
             } else {
                 Open(k);
             }
+            return;
         }
         return;
     }
@@ -974,8 +976,8 @@ void ModernDesktop::Pointer(const Input &e) {
                 return;
         }
         int32_t ly = fb.Height() - ModernWindowManager::Bottom - 368;
-        ModernRect menu = {14, ly, 330, 354};
-        ModernRect inputToggle = {14 + 268, ly + 18, 42, 27};
+        ModernRect menu = {wm.DockItem(-1).x - 6, ly, 330, 354};
+        ModernRect inputToggle = {menu.x + 268, ly + 18, 42, 27};
         if (inputToggle.Contains(x, y)) {
             ToggleInput();
             return;
@@ -1069,12 +1071,11 @@ void ModernDesktop::Pointer(const Input &e) {
         return;
     }
     if (k == ModernWelcome) {
-        ModernRect apps = {r.x + 28, r.y + r.h - 78, 170, 36},
-                   monitor = {r.x + 211, r.y + r.h - 78, 166, 36};
-        if (apps.Contains(x, y))
-            Open(ModernApplications);
-        else if (monitor.Contains(x, y))
-            Open(ModernMonitor);
+        for (int32_t i = 0; i < 4; ++i)
+            if (wm.WelcomeItem(i).Contains(x, y)) {
+                Open(wm.WelcomeTarget(i));
+                return;
+            }
     } else if (k == ModernApplications) {
         int32_t by = r.y + r.h - 68;
         ModernRect reload = {r.x + r.w - 142, r.y + 44, 120, 34};

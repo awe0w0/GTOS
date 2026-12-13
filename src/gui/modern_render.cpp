@@ -8,10 +8,103 @@ static const char *dockTitles[] = {"Home", "Apps", "Monitor", "Settings", "Catch
 static const uint32_t gamePalette[] = {0x101923, 0x182633, 0x243744, 0x354D5A, 0x517080, 0x809BA9,
                                        0xBCD1D5, 0xEAF1ED, 0xEEDF83, 0x81CB9B, 0x86C5D5, 0xB7B1DA,
                                        0xEDAA79, 0xDD8290, 0xCF9CBB, 0xFFFFFF};
+namespace {
+uint32_t Gradient(uint32_t a, uint32_t b, int32_t at, int32_t length) {
+    uint32_t color = 0;
+    for (int shift = 0; shift <= 16; shift += 8)
+        color |= (((a >> shift & 255) * (length - at) + (b >> shift & 255) * at) / length) << shift;
+    return color;
+}
+
+// A scanline sky and lake, with three folded ridges. Coordinates are in
+// thousandths of the display so the peaks stay in frame on widescreen modes.
+void Landscape(gtos::drivers::Framebuffer &fb, bool day) {
+    const int32_t w = fb.Width(), h = fb.Height(), horizon = h * 68 / 100;
+    const uint32_t zenith = day ? 0x70BCEF : 0x14234B, dusk = day ? 0xD6F0FC : 0x5866A0;
+    const uint32_t shore = day ? 0xFFF1CF : 0xF4AF9D;
+    for (int32_t y = 0; y < horizon; ++y) {
+        int32_t split = horizon * 2 / 3;
+        fb.Rect(0, y, w, 1, y < split ? Gradient(zenith, dusk, y, split)
+                                      : Gradient(dusk, shore, y - split, horizon - split));
+    }
+    const int32_t cx = w * 81 / 100, cy = h * 19 / 100, radius = h / 21;
+    if (!day) {
+        for (int32_t i = 0; i < 92; ++i) {
+            int32_t x = (i * 733 + 113) % 997 * w / 997;
+            int32_t y = (i * i * 71 + 83) % 991 * h / 2600;
+            fb.Blend(x, y, 0xFEFBDF, 4 + i % 10);
+            if (i % 9 == 0) {
+                fb.Blend(x - 1, y, 0xD2EBFF, 4);
+                fb.Blend(x + 1, y, 0xD2EBFF, 4);
+                fb.Blend(x, y - 1, 0xD2EBFF, 6);
+                fb.Blend(x, y + 1, 0xD2EBFF, 6);
+            }
+        }
+    }
+    for (int32_t y = -radius; y <= radius; ++y) {
+        int32_t dx = 0;
+        while ((dx + 1) * (dx + 1) + y * y <= radius * radius)
+            ++dx;
+        fb.Rect(cx - dx, cy + y, 2 * dx + 1, 1, day ? 0xFFF2BC : 0xFFF1DB);
+    }
+    static const int32_t ridges[][17] = {
+        {413, 326, 451, 373, 460, 506, 442, 416, 492, 536, 471, 503, 395, 457, 352, 416, 362},
+        {420, 468, 428, 497, 536, 519, 585, 510, 569, 598, 573, 509, 553, 492, 535, 459, 492},
+        {498, 546, 572, 612, 600, 636, 661, 680, 680, 669, 644, 651, 616, 607, 579, 558, 511}};
+    const uint32_t ridge[] = {day ? 0x88B5D1u : 0x535D91u, day ? 0x568EA6u : 0x334772u,
+                              day ? 0x266E79u : 0x1B3357u};
+    for (int32_t i = 0; i < 3; ++i) {
+        for (int32_t j = 0; j < 16; ++j) {
+            int32_t x0 = w * j / 16, x1 = w * (j + 1) / 16;
+            int32_t y0 = h * ridges[i][j] / 1000, y1 = h * ridges[i][j + 1] / 1000;
+            for (int32_t x = x0; x < x1; ++x) {
+                int32_t top = y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+                fb.Rect(x, top, 1, horizon - top, ridge[i]);
+                if (i == 0 && y1 < y0)
+                    fb.Rect(x, top, 1, (x1 - x) * (y0 - y1) / (x1 - x0),
+                            day ? 0xACCADB : 0x777BA6);
+            }
+        }
+    }
+    for (int32_t y = horizon; y < h; ++y)
+        fb.Rect(0, y, w, 1, Gradient(day ? 0x98DDDF : 0x657FA2, day ? 0x327F99 : 0x102541,
+                                     y - horizon, h - horizon));
+    for (int32_t i = 0; i < 45; ++i) {
+        int32_t y = horizon + i * h / 180;
+        fb.Rect(cx + (i * 31 % 45 - 22) * radius / 28, y, radius * (1 + i * 13 % 9) / 7,
+                1, day ? 0xD1ECEA : 0x95ACCA);
+    }
+    // Near banks and fir silhouettes frame the water, leaving the centre still.
+    uint32_t ink = day ? 0x154F60 : 0x0E1F39;
+    for (int32_t side = 0; side < 2; ++side) {
+        for (int32_t y = h * 72 / 100; y < h; ++y) {
+            int32_t reach = (y - h * 72 / 100) * w / h;
+            fb.Rect(side ? w - reach : 0, y, reach, 1, ink);
+        }
+        for (int32_t i = 0; i < 24; ++i) {
+            int32_t x = i * w / 120, base = h * (720 + i * 9) / 1000;
+            int32_t size = h * (30 + (i * 41 + side * 67) % 106) * (26 - i) / 26000;
+            for (int32_t y = 0; y < size; ++y) {
+                int32_t span = y / 6 + y % (size / 4 + 1) / 4;
+                fb.Rect((side ? w - x : x) - span, base - size + y, 2 * span + 1, 1, ink);
+            }
+        }
+    }
+}
+
+uint32_t IconColor(int32_t kind) {
+    static const uint32_t colors[] = {0x3D7BF4, 0x7961DF, 0x098579, 0x4363A1, 0xBD5A28,
+                                      0xA44C98, 0x36435E};
+    return colors[kind <= ModernTerminal ? kind : ModernApplications];
+}
+} // namespace
+
 void ModernDesktop::Button(int32_t x, int32_t y, int32_t w, const char *t, bool primary,
                            bool danger) {
     Theme c = Colors();
-    paint.Rounded(x, y, w, 34, 6, danger ? 0x803D4D : (primary ? c.accent : c.raised));
+    bool hover = ModernRect{x, y, w, 34}.Contains(mouseX, mouseY);
+    uint32_t fill = danger ? (lightTheme ? 0xB93850 : 0x953B50) : (primary ? c.accent : c.raised);
+    paint.Rounded(x, y, w, 34, 9, hover ? Gradient(fill, c.text, 1, 8) : fill);
     paint.Text(x + (w - paint.TextWidth(t)) / 2, y + 8, t,
                danger ? 0xFFFFFF : (primary ? c.accentText : c.text));
 }
@@ -20,33 +113,27 @@ void ModernDesktop::Draw() {
     imageScale = 0;
     fb.ResetClip();
     int32_t width = fb.Width(), height = fb.Height();
-    // Procedural wallpaper: no opaque image asset and no pretend live widgets.
-    for (int32_t y = 0; y < height; ++y) {
-        uint32_t t = (uint32_t)y * 60 / height;
-        uint32_t color = lightTheme ? ((160 + t / 2) << 16) | ((188 + t / 3) << 8) | (204 + t / 3)
-                                    : ((12 + t / 7) << 16) | ((27 + t / 3) << 8) | (42 + t / 2);
-        fb.Rect(0, y, width, 1, color);
-        int32_t start = width * 3 / 5 - y / 2, end = start + width / 3;
-        if (start < 0)
-            start = 0;
-        if (end > width)
-            end = width;
-        uint32_t band = lightTheme ? 0xAFCED0 : 0x173F49;
-        fb.Rect(start, y, end - start, 1, band);
+    Landscape(fb, lightTheme);
+    fb.Rect(0, 0, width, ModernWindowManager::Top, lightTheme ? 0xEEF6FF : 0x101B30);
+    paint.Icon(15, 6, 0, c.accent);
+    paint.Text(42, 6, "GTOS", c.text);
+    fb.Rect(94, 8, 1, 14, c.line);
+    paint.Text(108, 6, Label("Workspace"), c.muted);
+    const char *input = pinyinInput ? Label("Pinyin") : "EN";
+    const uint32_t minutes = state.ticks / 6000;
+    int32_t at = width - 32 - paint.TextWidth(Label("min"));
+    paint.Text(at, 6, Label("min"), c.muted);
+    at -= 6;
+    for (uint32_t n = minutes; ; n /= 10) {
+        at -= 9;
+        if (n < 10)
+            break;
     }
-    paint.Text(width - 213, height - 154, "GTOS", lightTheme ? 0x52757F : 0x43636E, 3);
-    paint.Text(width - 210, height - 95, Label("Built one layer at a time"),
-               lightTheme ? 0x52757F : 0x6E8F99);
-    fb.Rect(0, 0, width, 30, lightTheme ? 0xDBE8EC : 0x11202A);
-    paint.Icon(14, 7, 0, c.accent);
-    paint.Text(43, 6, "GTOS", c.text);
-    paint.Text(99, 6, Label("Workspace"), c.muted);
-    paint.Text(width - 230, 6, Label("Up"), c.muted);
-    uint32_t seconds = state.ticks / 100;
-    paint.Number(width - 187, 6, seconds / 60, c.text);
-    paint.Text(width - 136, 6, Label("min"), c.muted);
-    paint.Text(width - 83, 6, "BSP", c.muted);
-    paint.Number(width - 46, 6, state.onlineCPUs, c.accent);
+    paint.Number(at, 6, minutes, c.text);
+    at -= 6 + paint.TextWidth(Label("Up"));
+    paint.Text(at, 6, Label("Up"), c.muted);
+    fb.Rect(at - 16, 8, 1, 14, c.line);
+    paint.Text(at - 32 - paint.TextWidth(input), 6, input, c.text);
     for (uint32_t z = 0; z < ModernWindowCount; ++z) {
         ModernWindowKind k = wm.At(z);
         if (wm.Window(k).open && !wm.Window(k).minimized)
@@ -54,24 +141,23 @@ void ModernDesktop::Draw() {
     }
     fb.ResetClip();
     int32_t dy = height - ModernWindowManager::Bottom;
-    fb.Rect(0, dy, width, 52, c.panel);
-    fb.Rect(0, dy, width, 1, c.line);
-    paint.Rounded(10, dy + 8, 42, 36, 8, launcher ? c.accent : c.raised);
-    paint.Icon(23, dy + 18, 0, launcher ? c.accentText : c.text);
-    for (uint32_t i = 0; i < ModernWindowManager::DockCount; ++i) {
-        int32_t x = 68 + i * 118;
-        bool focused = wm.Focused() == (int32_t)i && !launcher;
-        if (focused)
-            paint.Rounded(x, dy + 8, 110, 36, 7, c.raised);
-        paint.Icon(x + 9, dy + 17, i, focused ? c.accent : c.muted);
-        paint.Text(x + 35, dy + 17, Label(dockTitles[i]), focused ? c.text : c.muted);
+    ModernRect menu = wm.DockItem(-1);
+    paint.Rounded(menu.x - 6, dy + 1, 590, 46, 12, c.panel);
+    bool highlighted = launcher || menu.Contains(mouseX, mouseY);
+    paint.Rounded(menu.x, menu.y, menu.w, menu.h, 9, highlighted ? c.raised : c.accent);
+    paint.Icon(menu.x + 11, menu.y + 8, ModernApplications, highlighted ? c.text : c.accentText);
+    fb.Rect(menu.x + 46, dy + 13, 1, 22, c.line);
+    for (int32_t i = 0; i < ModernWindowManager::DockCount; ++i) {
+        ModernRect cell = wm.DockItem(i);
+        bool focused = wm.Focused() == i && !launcher;
+        if (focused || cell.Contains(mouseX, mouseY))
+            paint.Rounded(cell.x, cell.y, cell.w, cell.h, 8, c.raised);
+        paint.Rounded(cell.x + 5, cell.y + 4, 26, 26, 7, IconColor(i));
+        paint.Icon(cell.x + 9, cell.y + 8, i, 0xFFFFFF);
+        paint.Text(cell.x + 38, cell.y + 8, Label(dockTitles[i]), focused ? c.text : c.muted);
         if (wm.Window((ModernWindowKind)i).open)
-            fb.Rect(x + 46, dy + 46, 18, 2,
-                    wm.Window((ModernWindowKind)i).minimized ? c.muted : c.accent);
-    }
-    if (width >= 800) {
-        fb.Rect(width - 125, dy + 15, 1, 22, c.line);
-        paint.Text(width - 112, dy + 18, Label("Experimental"), c.muted);
+            paint.Rounded(cell.x + 42, dy + 42, 18, 3, 1,
+                          wm.Window((ModernWindowKind)i).minimized ? c.muted : c.accent);
     }
     if (notice && state.ticks - noticeAt < 450) {
         int32_t nw = paint.TextWidth(Label(notice)) + 26;
@@ -104,15 +190,21 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
     ModernRect r = window.bounds;
     bool focus = wm.Focused() == k && !launcher;
     fb.ResetClip();
-    paint.Rounded(r.x + 4, r.y + 7, r.w, r.h, 9, lightTheme ? 0x6B8895 : 0x08121B);
-    paint.Rounded(r.x, r.y, r.w, r.h, 9, c.panel);
-    paint.Rounded(r.x, r.y, r.w, 42, 8, focus ? c.raised : c.panel);
-    fb.Rect(r.x, r.y + 30, r.w, 8, focus ? c.raised : c.panel);
+    if (!window.maximized)
+        paint.Rounded(r.x + 3, r.y + 5, r.w, r.h, 11, lightTheme ? 0x557A91 : 0x08121B);
+    paint.Rounded(r.x, r.y, r.w, r.h, window.maximized ? 0 : 11, c.panel);
     fb.Rect(r.x, r.y + 38, r.w, 1, c.line);
     paint.Icon(r.x + 14, r.y + 11, k, focus ? c.accent : c.muted);
     paint.Text(r.x + 42, r.y + 11, k == ModernGame ? GameTitle() : Label(titles[k]),
                focus ? c.text : c.muted);
     int32_t bx = r.x + r.w - 98;
+    if (focus && mouseY >= r.y && mouseY < r.y + ModernWindowManager::Title &&
+        mouseX >= bx - 14 && mouseX < r.x + r.w) {
+        int32_t control = (mouseX - bx + 14) / 36;
+        if (control > 2) control = 2;
+        paint.Rounded(bx - 10 + 36 * control, r.y + 6, 30, 26, 7,
+                      control == 2 ? 0xC73D54 : c.raised);
+    }
     fb.Rect(bx, r.y + 21, 11, 2, c.muted);
     paint.Outline(bx + 36, r.y + 14, 10, 10, c.muted);
     for (int32_t i = 0; i < 10; ++i) {
@@ -138,7 +230,7 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
         DrawNativeSlot(r, (uint32_t)(k - ModernNative0));
     fb.ResetClip();
     if (focus) {
-        fb.Rect(r.x + 9, r.y, r.w - 18, 1, c.accent);
+        fb.Rect(r.x + 11, r.y, 40, 2, c.accent);
         if (!window.maximized)
             for (int32_t i = 0; i < 3; ++i)
                 fb.Rect(r.x + r.w - 6 - i * 4, r.y + r.h - 5 - i * 4, 2, 2, c.muted);
@@ -146,33 +238,31 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
 }
 void ModernDesktop::DrawWelcome(const ModernRect &r) {
     Theme c = Colors();
-    int32_t x = r.x + 28, y = r.y + 60;
-    paint.Text(x, y, Label("YOUR DESKTOP, TAKING SHAPE"), c.accent);
-    paint.Text(x, y + 34, Label("A quieter place"), c.text, 2);
-    paint.Text(x, y + 72, Label("to build."), c.text, 2);
-    paint.Text(x, y + 128,
-               Label(liveSession ? "LIVE SESSION: apps and settings stay in RAM."
-                                 : "A real kernel. A working app store. Room to grow."), c.muted);
-    paint.Text(x, y + 151, Label("Explore your hardware, install Catch, and make it yours."),
-               c.muted);
-    if (r.h >= 390) {
-        int32_t sy = r.y + r.h - 127;
-        paint.Rounded(x, sy, r.w - 56, 32, 6, c.raised);
-        fb.Rect(x + 12, sy + 12, 6, 6, state.memoryOK ? c.accent : 0xE89696);
-        paint.Text(x + 27, sy + 7,
-                   state.memoryOK ? Label("Memory checked") : Label("Memory needs attention"),
-                   c.text);
-        paint.Text(x + r.w - 222, sy + 7, "32-bit x86  /  GTOS", c.muted);
+    const int32_t center = r.x + r.w / 2, top = wm.WelcomeItem(0).y;
+    const char *heading = Label("Welcome to GTOS");
+    paint.Text(center - paint.TextWidth(heading, 2) / 2, top - 66, heading, c.text, 2);
+    for (int32_t i = 0; i < 4; ++i) {
+        ModernRect item = wm.WelcomeItem(i);
+        ModernWindowKind kind = wm.WelcomeTarget(i);
+        bool hover = wm.Focused() == ModernWelcome && !launcher && item.Contains(mouseX, mouseY);
+        if (hover)
+            paint.Rounded(item.x, item.y, item.w, item.h, 11, c.raised);
+        const int32_t mid = item.x + item.w / 2;
+        paint.Rounded(mid - 25, item.y + 7, 50, 50, 12, IconColor(kind));
+        paint.Icon(mid - 18, item.y + 14, kind, 0xFFFFFF, 2);
+        const char *name = kind == ModernTerminal ? titles[kind] : Label(dockTitles[kind]);
+        paint.Text(mid - paint.TextWidth(name) / 2, item.y + 66, name, hover ? c.accent : c.text);
     }
-    Button(x, r.y + r.h - 78, 170, Label("Open applications"), true);
-    Button(x + 183, r.y + r.h - 78, 166, Label("View hardware"));
-    paint.Text(x, r.y + r.h - 30,
-               Label("1 Home    2 Monitor    3 Apps    4 Settings    L Launcher"), c.muted);
+    if (liveSession || !state.memoryOK) {
+        const char *status = Label(!state.memoryOK ? "Memory needs attention"
+                                                   : "LIVE SESSION: apps and settings stay in RAM.");
+        paint.Text(center - paint.TextWidth(status) / 2, top + 99, status, c.muted);
+    }
 }
 void ModernDesktop::DrawApplications(const ModernRect &r) {
     Theme c = Colors();
     int32_t x = r.x + 22;
-    paint.Text(x, r.y + 58, Label("Your applications"), c.text);
+    paint.Text(x, r.y + 53, Label("Your applications"), c.text);
     Button(r.x + r.w - 142, r.y + 44, 120, Label(liveSession ? "Reload RAM" : "Reload disk"));
     paint.Text(x, r.y + 80,
                liveSession ? Label("Live RAM apps reset at reboot. Internal disks are untouched.")
@@ -343,19 +433,19 @@ void ModernDesktop::DrawMonitor(const ModernRect &r) {
 void ModernDesktop::DrawSettings(const ModernRect &r) {
     Theme c = Colors();
     int32_t x = r.x + 24;
-    paint.Text(x, r.y + 58, Label("Make this space yours"), c.text);
+    paint.Text(x, r.y + 58, Label("Choose an appearance. Changes apply immediately."), c.text);
     paint.Text(x, r.y + 90, Label("Display language"), c.muted);
     Button(x, r.y + 114, 196, gtos::i18n::Text(locale, gtos::i18n::EnglishName),
            locale == gtos::i18n::English);
     Button(x + 210, r.y + 114, 196, gtos::i18n::Text(locale, gtos::i18n::SimplifiedChineseName),
            locale == gtos::i18n::SimplifiedChinese);
     paint.Text(x, r.y + 164, Label("Appearance"), c.muted);
-    uint32_t backgrounds[] = {0x172B39, 0xB4D2DA}, surfaces[] = {0x243541, 0xF5F7F9};
+    uint32_t backgrounds[] = {0x5866A0, 0x98DDDF}, surfaces[] = {0x182338, 0xF8FAFF};
     for (uint32_t i = 0; i < 2; ++i) {
         int32_t px = x + i * 210;
         paint.Rounded(px, r.y + 188, 196, 70, 8, backgrounds[i]);
         paint.Rounded(px + 16, r.y + 200, 122, 45, 5, surfaces[i]);
-        fb.Rect(px + 27, r.y + 213, 66, 4, i ? 0x7D98A7 : 0x6EDFC0);
+        fb.Rect(px + 27, r.y + 213, 66, 4, i ? 0x006D72 : 0x80DCCF);
         fb.Rect(px + 27, r.y + 224, 85, 3, i ? 0xBBC9D0 : 0x516877);
         if (lightTheme == (i == 1))
             paint.Outline(px - 2, r.y + 186, 200, 74, c.accent);
@@ -553,10 +643,10 @@ void ModernDesktop::DrawShell(const ModernRect &r) {
 
 void ModernDesktop::DrawLauncher() {
     Theme c = Colors();
-    int32_t x = 14, y = fb.Height() - ModernWindowManager::Bottom - 368;
-    paint.Rounded(x + 4, y + 6, 330, 354, 9, 0x08131A);
-    paint.Rounded(x, y, 330, 354, 9, c.panel);
-    paint.Rounded(x + 12, y + 13, 306, 37, 6, c.raised);
+    int32_t x = wm.DockItem(-1).x - 6, y = fb.Height() - ModernWindowManager::Bottom - 368;
+    paint.Rounded(x + 3, y + 5, 330, 354, 12, lightTheme ? 0x557A91 : 0x08121B);
+    paint.Rounded(x, y, 330, 354, 12, c.panel);
+    paint.Rounded(x + 12, y + 13, 306, 37, 10, c.raised);
     char entry[192], beforeCursor[192];
     for (uint32_t i = 0; i < queryCursor; ++i)
         entry[i] = query[i];
@@ -594,9 +684,14 @@ void ModernDesktop::DrawLauncher() {
             break;
         uint8_t item = items[index];
         int32_t ry = y + 62 + row * 42;
-        if (index == (uint32_t)launcherSelected)
-            paint.Rounded(x + 10, ry, 310, 38, 5, c.raised);
-        paint.Icon(x + 22, ry + 11, item < 4 ? item : 4, c.accent);
+        bool active = index == (uint32_t)launcherSelected;
+        if (active || ModernRect{x + 10, ry, 310, 38}.Contains(mouseX, mouseY))
+            paint.Rounded(x + 10, ry, 310, 38, 9, c.raised);
+        if (active)
+            paint.Rounded(x + 10, ry + 9, 3, 20, 1, c.accent);
+        int32_t kind = item == LauncherShell ? (int32_t)ModernTerminal : (item < 4 ? item : 4);
+        paint.Rounded(x + 20, ry + 6, 26, 26, 7, IconColor(kind));
+        paint.Icon(x + 24, ry + 10, kind, 0xFFFFFF);
         const char *title = item < 4 ? Label(titles[item]) :
                             item == LauncherShell ? titles[ModernTerminal] : AppTitle(store->Get(item - 4));
         fb.SetClip(x + 57, ry + 4, 251, 31);
@@ -604,7 +699,9 @@ void ModernDesktop::DrawLauncher() {
         fb.ResetClip();
     }
     fb.Rect(x + 14, y + 322, 302, 1, c.line);
-    paint.Text(x + 20, y + 330, Label("Up / Down to choose    Enter to open"), c.muted);
+    paint.Text(x + 20, y + 330, Label(locale == gtos::i18n::SimplifiedChinese
+                                         ? "` Switch input mode"
+                                         : "Up / Down to choose    Enter to open"), c.muted);
 }
 void ModernDesktop::DrawComposition() {
     Theme c = Colors();

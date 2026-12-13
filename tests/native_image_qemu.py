@@ -389,10 +389,9 @@ def main():
             image = disktool.Image(disk, writable=True)
             try:
                 image.install((ROOT / 'apps/catch.gtapp').read_bytes())
-                if memory == 32:
-                    image.stream.seek(FIRST_SETTINGS_SECTOR * 512)
-                    image.stream.write(settings_record(1, 1, 0) * 2)
-                    image.sync()
+                image.stream.seek(FIRST_SETTINGS_SECTOR * 512)
+                image.stream.write(settings_record(1, int(memory == 32), 0) * 2)
+                image.sync()
             finally:
                 image.close()
             disk_before = digest(disk)

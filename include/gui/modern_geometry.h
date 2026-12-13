@@ -39,9 +39,12 @@ class ModernWindowManager {
     void Refocus();
 
   public:
-    // Keep the existing five dock cells and their hit targets.
+    // Use the same geometry for painting and hit testing. Index -1 opens the launcher.
     enum { DockCount = 5, Top = 30, Bottom = 52, Title = 38, MinWidth = 430, MinHeight = 300 };
     ModernWindowManager(int32_t width, int32_t height);
+    ModernRect DockItem(int32_t index) const;
+    ModernRect WelcomeItem(int32_t index) const;
+    static ModernWindowKind WelcomeTarget(int32_t index);
     void Open(ModernWindowKind kind);
     void Close(ModernWindowKind kind);
     void Minimize(ModernWindowKind kind);

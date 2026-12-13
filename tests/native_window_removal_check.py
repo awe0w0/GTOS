@@ -34,9 +34,7 @@ DEFAULT_R6 = pathlib.Path(
 WINDOW = (208, 158, 480, 360)
 CONTENT = (400, 310, 96, 96)
 SCALE = CONTENT[2] // 16
-# A wallpaper-only strip of that rectangle: below the Welcome window and its
-# shadow (which reach y=475), above the dock (which starts at y=548), left of the
-# wallpaper lettering (which starts at x=587), and clear of the pointer.
+# Clear of the welcome window, the dock and the shoreline in both generations.
 STRIP = (208, 480, 372, 36)
 
 # The payload frames, recomputed the same way the runner does.
@@ -70,17 +68,26 @@ def mismatches(image, expected):
     return removal.blend_mismatches(image, expected, CONTENT, SCALE)
 
 
-def decide(image):
+def r6_wallpaper(x, y, width, height, light_theme):
+    """Historical dark wallpaper, only for the two archived r6 frames."""
+    start = width * 3 // 5 - y // 2
+    if start <= x < start + width // 3:
+        return (0x17, 0x3F, 0x49)
+    t = y * 60 // height
+    return (12 + t // 7, 27 + t // 3, 42 + t // 2)
+
+
+def decide(image, pixel=removal.wallpaper_pixel):
     return removal.native_window_removed(
-        image, STRIP, CONTENT, [('fault', FAULT), ('peer', PEER)], mismatches)
+        image, STRIP, CONTENT, [('fault', FAULT), ('peer', PEER)], mismatches, pixel=pixel)
 
 
 def synthetic(size=(800, 600)):
     """A frame with the desktop wallpaper painted exactly where it belongs."""
     from PIL import Image
     image = Image.new('RGB', size)
-    for y in range(size[1]):
-        for x in range(size[0]):
+    for y in range(STRIP[1], STRIP[1] + STRIP[3]):
+        for x in range(STRIP[0], STRIP[0] + STRIP[2]):
             image.putpixel((x, y), removal.wallpaper_pixel(x, y, size[0], size[1]))
     return image
 
@@ -98,8 +105,8 @@ def main():
     problems = []
     r6 = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_R6
 
-    def expect(name, ok_wanted, image, why=''):
-        ok, detail = decide(image)
+    def expect(name, ok_wanted, image, pixel=removal.wallpaper_pixel):
+        ok, detail = decide(image, pixel)
         if ok != ok_wanted:
             problems.append('%s: expected ok=%s, got %s (%s)'
                             % (name, ok_wanted, ok, detail.get('reason')))
@@ -110,7 +117,7 @@ def main():
     fault_path = r6 / 'fault-window.ppm'
     if after_path.is_file():
         detail = expect('real after-reap frame', True,
-                        removal.load_image(after_path))
+                        removal.load_image(after_path), r6_wallpaper)
         if detail.get('strip_changed_pixels'):
             problems.append('real after-reap strip changed %d pixels'
                             % detail['strip_changed_pixels'])
@@ -118,7 +125,7 @@ def main():
         problems.append('missing real control frame: %s' % after_path)
     if fault_path.is_file():
         detail = expect('real fault frame', False,
-                        removal.load_image(fault_path))
+                        removal.load_image(fault_path), r6_wallpaper)
         if not detail.get('strip_changed_pixels'):
             problems.append('real fault frame did not disturb the strip')
     else:

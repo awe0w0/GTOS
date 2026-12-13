@@ -5,23 +5,41 @@ ModernWindowManager::ModernWindowManager(int32_t w, int32_t h) : width(w), heigh
         width = 640;
     if (height < 480)
         height = 480;
-    const int32_t widths[] = {602, 570, 590, 510, 594, 360, 740, 480, 480, 480, 480},
-                  heights[] = {400, 412, 424, 430, 396, 300, 560, 360, 360, 360, 360};
+    const int32_t widths[] = {496, 570, 590, 510, 594, 360, 740, 480, 480, 480, 480},
+                  heights[] = {262, 412, 424, 430, 396, 300, 560, 360, 360, 360, 360};
     for (uint32_t i = 0; i < ModernWindowCount; ++i) {
         order[i] = i;
         // The shell has its own window kind. Preserve each native slot's cascade offset.
         const int32_t cascade = i >= ModernNative0 ? i - 1 : i;
         ModernRect r = {(width - widths[i]) / 2 + cascade * 12 - 24, Top + 38 + cascade * 15,
                         widths[i], heights[i]};
+        if (i == ModernWelcome) {
+            r.x = (width - r.w) / 2;
+            r.y = Top + (WorkArea().h - r.h) / 2;
+        }
         Clamp(r, (ModernWindowKind)i);
         windows[i].bounds = windows[i].restore = r;
         windows[i].open = windows[i].minimized = windows[i].maximized = false;
     }
 }
+ModernRect ModernWindowManager::DockItem(int32_t index) const {
+    const int32_t left = (width - 590) / 2;
+    return {index < 0 ? left + 6 : left + 58 + index * 106, height - 45,
+            index < 0 ? 40 : 102, 34};
+}
+ModernRect ModernWindowManager::WelcomeItem(int32_t index) const {
+    const ModernRect &r = windows[ModernWelcome].bounds;
+    return {r.x + (r.w - 432) / 2 + index * 108, r.y + r.h / 2 - 6, 102, 94};
+}
+ModernWindowKind ModernWindowManager::WelcomeTarget(int32_t index) {
+    static const ModernWindowKind targets[] = {ModernApplications, ModernMonitor,
+                                                ModernSettings, ModernTerminal};
+    return targets[index];
+}
 void ModernWindowManager::Clamp(ModernRect &r, ModernWindowKind kind) const {
     ModernRect a = WorkArea();
-    const int32_t minimumWidths[] = {500, 500, 540, 480, 592, 320, 464, 320, 320, 320, 320},
-                  minimumHeights[] = {360, 350, 398, 398, 380, 240, 320, 240, 240, 240, 240};
+    const int32_t minimumWidths[] = {460, 500, 540, 480, 592, 320, 464, 320, 320, 320, 320},
+                  minimumHeights[] = {248, 350, 398, 398, 380, 240, 320, 240, 240, 240, 240};
     int32_t mw = minimumWidths[kind], mh = minimumHeights[kind];
     if (r.w < mw)
         r.w = mw;

@@ -11,10 +11,10 @@ This module states the removal as a positive expectation instead, and it needs n
 fault payload opens its window immediately at process start):
 
   1. A strip of the native window's rectangle that lies below every other window,
-     above the dock, clear of the wallpaper's own lettering and clear of the
+     above the dock, clear of the shoreline and reflections and clear of the
      pointer must show EXACTLY the wallpaper the desktop computes for those rows.
      The expectation is recomputed here with the same integer arithmetic as
-     ModernDesktop::Render, so it is independent of any captured image.
+     Landscape, so it is independent of any captured image.
   2. No pixel of the composited payload frame may survive in the content
      rectangle.
   3. The window manager must report the slot closed (checked by the caller).
@@ -29,32 +29,20 @@ fails. One changed pixel fails (1) as well.
 """
 import pathlib
 
-# ModernDesktop::Render wallpaper, exactly as modern_render.cpp draws it.
-WALLPAPER_BAND = (0x17, 0x3F, 0x49)
-
-
+# The sampled strip lies in open water, clear of the shoreline and reflections.
 def wallpaper_pixel(x, y, width=800, height=600, light_theme=False):
-    """The colour the desktop paints at (x, y) when no window covers it."""
-    t = (y * 60) // height
-    if light_theme:
-        colour = (((160 + t // 2) << 16) | ((188 + t // 3) << 8) | (204 + t // 3))
-    else:
-        colour = (((12 + t // 7) << 16) | ((27 + t // 3) << 8) | (42 + t // 2))
-    start = width * 3 // 5 - y // 2
-    end = start + width // 3
-    if start < 0:
-        start = 0
-    if end > width:
-        end = width
-    if start <= x < end:
-        return WALLPAPER_BAND
-    return ((colour >> 16) & 0xFF, (colour >> 8) & 0xFF, colour & 0xFF)
+    """Expected lake gradient in the window-removal strip."""
+    horizon = height * 68 // 100
+    start, end = (0x98DDDF, 0x327F99) if light_theme else (0x657FA2, 0x102541)
+    return tuple((((start >> shift) & 255) * (height - y) +
+                  ((end >> shift) & 255) * (y - horizon)) // (height - horizon)
+                 for shift in (16, 8, 0))
 
 
-def wallpaper_region(rect, width=800, height=600, light_theme=False):
+def wallpaper_region(rect, width=800, height=600, light_theme=False, pixel=wallpaper_pixel):
     """Expected wallpaper rows for rect, as rows of RGB triples."""
     x0, y0, w, h = rect
-    return [[wallpaper_pixel(x0 + column, y0 + row, width, height, light_theme)
+    return [[pixel(x0 + column, y0 + row, width, height, light_theme)
              for column in range(w)] for row in range(h)]
 
 
@@ -109,7 +97,7 @@ def blend_mismatches(image, expected, rect, scale):
 
 
 def native_window_removed(after, strip, content, blends, blend_mismatches_fn,
-                          width=800, height=600, light_theme=False):
+                          width=800, height=600, light_theme=False, pixel=wallpaper_pixel):
     """Decide whether the native window has really been removed.
 
     after               frame captured after Reap and the desktop's next Update
@@ -122,7 +110,7 @@ def native_window_removed(after, strip, content, blends, blend_mismatches_fn,
     """
     detail = {'strip': list(strip), 'content': list(content),
               'strip_pixels': strip[2] * strip[3]}
-    expected = wallpaper_region(strip, width, height, light_theme)
+    expected = wallpaper_region(strip, width, height, light_theme, pixel)
     detail['strip_colours'] = distinct_colours(expected)
     changed, examples = differences(expected, region(after, strip))
     detail['strip_changed_pixels'] = changed

@@ -56,7 +56,7 @@ void Encode(uint8_t* data,const Settings& settings,uint32_t generation) {
 
 SettingsStore::SettingsStore(BlockDevice* device):disk(device),state(Unloaded),
     error(NotLoaded),active(0),generation(0),hasRecord(false),durabilityKnown(false) {
-    current.locale=English; current.theme=Dark;
+    current.locale=SimplifiedChinese; current.theme=Dark;
     Zero((uint8_t*)copies,sizeof(copies));
 }
 
@@ -83,7 +83,7 @@ bool SettingsStore::CheckOwner() {
 }
 
 bool SettingsStore::Load() {
-    current.locale=English; current.theme=Dark;
+    current.locale=SimplifiedChinese; current.theme=Dark;
     active=generation=0; hasRecord=false; durabilityKnown=false;
     state=Unloaded; error=NotLoaded;
     Zero((uint8_t*)copies,sizeof(copies));

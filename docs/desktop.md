@@ -1,11 +1,14 @@
 # High-resolution desktop milestone
 
-This is a real graphical shell running in the GTOS kernel, not a mock-up or a
-browser UI. It is a foundation toward the modern-desktop roadmap, not a complete
-modern operating system. Only the Applications store, monitor, appearance panel,
-Welcome panel and external bytecode application are present. No terminal, file
-manager, network service, account system or native userspace application is
-represented by a nonfunctional icon.
+GTOS draws its desktop directly in the kernel framebuffer. New sessions start
+in Simplified Chinese with Pinyin enabled and a dark lake landscape. Saved
+language and theme choices take precedence. In Appearance (`4`), use `C` to
+change language and `T` to switch between daylight and moonlight.
+
+Welcome offers four shortcuts: Applications, System monitor, Appearance and
+GTOS Shell. Click the grid at the left of the floating taskbar or press `L`
+to search. Click the input indicator inside the search box to switch between
+Pinyin and direct typing. The small bar under each open task indicates its state.
 
 ## Display contract
 

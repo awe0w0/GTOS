@@ -52,7 +52,7 @@ static void RamContract() {
     Check(store.Mount() && store.Count()==0 && store.Generation()==0,"real validator accepts RAM format");
     SettingsStore preferences(&disk);
     Check(preferences.Load() && preferences.Writable() && !preferences.HasPersistedSettings()
-          && preferences.Current().locale==English && preferences.Current().theme==Dark,
+          && preferences.Current().locale==SimplifiedChinese && preferences.Current().theme==Dark,
           "real settings loads blank RAM extension");
     uint8_t package[136], retrieved[136], before[512], after[512];
     Package(package);
@@ -81,7 +81,7 @@ static void RamContract() {
     LiveBlockDevice reboot;
     AppStore fresh(&reboot); SettingsStore defaults(&reboot);
     Check(fresh.Mount() && fresh.Count()==0 && fresh.Generation()==0 && defaults.Load()
-          && defaults.Current().locale==English && defaults.Current().theme==Dark
+          && defaults.Current().locale==SimplifiedChinese && defaults.Current().theme==Dark
           && !defaults.HasPersistedSettings(),"fresh boot forgets apps and settings");
     // Exhaust every legal sector; exactly 512 bytes change/read, no prefix/suffix.
     for (uint32_t sector=0;sector<261;++sector) {

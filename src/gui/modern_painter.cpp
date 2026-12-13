@@ -137,14 +137,14 @@ void ModernPainter::Icon(int32_t x, int32_t y, uint32_t k, uint32_t c, uint32_t 
         (int64_t)x + 18 * s <= 0 || (int64_t)y + 18 * s <= 0)
         return;
     if (k == 0) {
-        for (uint32_t i = 0; i < 4; ++i)
-            fb.Rect(x + (i % 2) * 9 * s, y + (i / 2) * 9 * s, 6 * s, 6 * s, c);
+        for (int32_t i = 0; i < 8; ++i)
+            fb.Rect(x + (8 - i) * s, y + (1 + i) * s, (2 + i * 2) * s, s, c);
+        fb.Rect(x + 3 * s, y + 9 * s, 12 * s, 2 * s, c);
+        fb.Rect(x + 3 * s, y + 11 * s, 4 * s, 6 * s, c);
+        fb.Rect(x + 11 * s, y + 11 * s, 4 * s, 6 * s, c);
     } else if (k == 1) {
-        Outline(x, y + 2 * s, 18 * s, 14 * s, c);
-        fb.Rect(x + 3 * s, y + 5 * s, 4 * s, 4 * s, c);
-        fb.Rect(x + 9 * s, y + 5 * s, 6 * s, s, c);
-        fb.Rect(x + 9 * s, y + 8 * s, 5 * s, s, c);
-        fb.Rect(x + 3 * s, y + 12 * s, 12 * s, s, c);
+        for (uint32_t i = 0; i < 4; ++i)
+            Rounded(x + (1 + i % 2 * 9) * s, y + (1 + i / 2 * 9) * s, 7 * s, 7 * s, 2 * s, c);
     } else if (k == 2) {
         Outline(x, y, 18 * s, 14 * s, c);
         fb.Rect(x + 8 * s, y + 14 * s, 2 * s, 3 * s, c);
@@ -152,12 +152,19 @@ void ModernPainter::Icon(int32_t x, int32_t y, uint32_t k, uint32_t c, uint32_t 
         for (uint32_t i = 0; i < 4; ++i)
             fb.Rect(x + (3 + i * 3) * s, y + (9 - i * 2) * s, 2 * s, (3 + i * 2) * s, c);
     } else if (k == 3) {
-        Outline(x + 3 * s, y + 3 * s, 12 * s, 12 * s, c);
-        Outline(x + 7 * s, y + 7 * s, 4 * s, 4 * s, c);
-        fb.Rect(x + 7 * s, y, 4 * s, 3 * s, c);
-        fb.Rect(x + 7 * s, y + 15 * s, 4 * s, 3 * s, c);
-        fb.Rect(x, y + 7 * s, 3 * s, 4 * s, c);
-        fb.Rect(x + 15 * s, y + 7 * s, 3 * s, 4 * s, c);
+        for (int32_t i = 0; i < 3; ++i) {
+            fb.Rect(x + s, y + (3 + i * 5) * s, 16 * s, 2 * s, c);
+            Rounded(x + (i == 1 ? 10 : 3) * s, y + (2 + i * 5) * s, 5 * s, 4 * s, s, c);
+        }
+    } else if (k == 6) {
+        for (int32_t i = 0; i < 5; ++i) {
+            fb.Rect(x + (2 + i) * s, y + (4 + i) * s, 2 * s, 2 * s, c);
+            fb.Rect(x + (2 + i) * s, y + (12 - i) * s, 2 * s, 2 * s, c);
+        }
+        fb.Rect(x + 9 * s, y + 12 * s, 7 * s, 2 * s, c);
+    } else if (k >= 5) {
+        Outline(x + s, y + 2 * s, 16 * s, 14 * s, c);
+        fb.Rect(x + s, y + 5 * s, 16 * s, s, c);
     } else {
         Rounded(x, y + 3 * s, 18 * s, 12 * s, 3 * s, c);
         fb.Rect(x + 3 * s, y + 8 * s, 6 * s, s, 0x142534);

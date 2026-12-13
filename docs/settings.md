@@ -4,7 +4,7 @@
 extension of a dedicated `GTSTOR1` application image. It is not a new filesystem,
 partition format, disk formatter, or general configuration database. The first
 supported locales are English and Simplified Chinese; themes are dark and light.
-Defaults are English/dark. No disk is needed to use those settings for a session.
+Defaults are Simplified Chinese/dark. No disk is needed to use those settings for a session.
 
 ## Image reservation and compatibility
 
@@ -71,7 +71,7 @@ the session settings without a successful persistent save.
 
 ## Commit, recovery and generation rules
 
-Loading is read-only. Two blank sectors yield writable English/dark defaults.
+Loading is read-only. Two blank sectors yield writable Simplified Chinese/dark defaults.
 Saving those unchanged defaults does not allocate a record. Supported changed
 values write the inactive copy at the next generation, flush the device, and
 compare a complete readback byte-for-byte. Only then do `Current()` and the
@@ -169,7 +169,7 @@ loaded or acknowledged value, not the failed save's UI choice.
 
 - `Load()` returns true precisely when the result is writable. Always consult
   `Current()`, even if false: it may contain a valid read-only persisted copy
-- `Current()` supplies English/dark defaults whenever no unambiguous supported
+- `Current()` supplies Simplified Chinese/dark defaults whenever no unambiguous supported
   record can be recovered
 - `HasPersistedSettings()` distinguishes an accepted disk record from defaults;
   a read can come from device cache, so it does not replace the recovery barrier

@@ -373,7 +373,7 @@ def main():
                 require(len(selected) == 1, 'QMP must report stats for the writable sentinel disk')
                 return selected[0]
 
-        def new_disk(path, unknown=False, preinstalled=False, chinese=False):
+        def new_disk(path, unknown=False, preinstalled=False, light=False):
             require(not path.exists(), 'Refuse to replace any existing disk')
             if unknown:
                 data = bytearray((bytes((i * 73 + 19) & 255 for i in range(256))) * 4096)
@@ -390,7 +390,7 @@ def main():
                     if preinstalled:
                         image.install(package)
                     image.stream.seek(259 * 512)
-                    image.stream.write(settings_record(1, int(chinese), int(chinese)) * 2)
+                    image.stream.write(settings_record(1, 0, int(light)) * 2)
                     image.sync()
                 finally:
                     image.close()
@@ -516,12 +516,16 @@ def main():
 
         def desktop_operations(live):
             guest.key('4')
+            if live:
+                fresh_count('UI LANGUAGE CHANGED', lambda: guest.key('c'))
+            require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('en\n'),
+                    'Live English selector or ordinary persisted English setting')
             fresh_count('UI LANGUAGE CHANGED', lambda: guest.key('c'))
             require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('zh-CN\n'), 'Actual locale switch must select Chinese')
             fresh_count('UI THEME CHANGED', lambda: guest.key('t'))
             require(guest.text().rsplit('UI THEME ', 1)[1].startswith('light\n'), 'Actual theme switch must select light')
             appearance = guest.screenshot('chinese-light-appearance')
-            require(appearance.getpixel((175, 300)) == (242, 245, 247), 'Theme must change real framebuffer pixels')
+            require(appearance.getpixel((175, 300)) == (248, 250, 255), 'Theme must change real framebuffer pixels')
             guest.key('esc')
             guest.key('3')
             guest.wait('UI APPS', 10)
@@ -559,7 +563,7 @@ def main():
             case = runtime / name
             case.mkdir()
             disk = case / 'sentinel.img'
-            disk_before = new_disk(disk, unknown=unknown, preinstalled=True, chinese=True)
+            disk_before = new_disk(disk, unknown=unknown, preinstalled=True, light=True)
             shutil.copyfile(disk, case / 'sentinel-before.img')
             variables = case / 'OVMF_VARS.private.fd'
             if efi_boot:
@@ -567,7 +571,7 @@ def main():
                 require(digest(variables) == firmware_hashes[str(vars_template)], 'Private VARS copy differs')
             item = dict(name=name, firmware='UEFI x64 OVMF' if efi_boot else 'BIOS', machine=machine,
                         memory_mib=memory, vcpus=cpus, live=True, writable_disk=True,
-                        disk_kind='unknown MBR/GPT-like sentinel' if unknown else 'valid GTOS Catch and Chinese/light settings',
+                        disk_kind='unknown MBR/GPT-like sentinel' if unknown else 'valid GTOS Catch and English/light settings',
                         disk_sha256_before=disk_before, guest_pass=False)
             state['cases'].append(item)
             state.update(stage='guest-running', current_case=name)
@@ -579,9 +583,9 @@ def main():
             guest.disk = disk
             first_proof = boot_baseline(True, efi_boot, cpus, 1)
             item['first_boot_qualification'] = first_proof
-            require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('en\n') and
+            require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('zh-CN\n') and
                     guest.text().rsplit('UI THEME ', 1)[1].startswith('dark\n'),
-                    'Live RAM defaults must ignore any physical Chinese/light settings')
+                    'Live RAM defaults must ignore any physical English/light settings')
             initial_stats = guest.disk_stats('sentinel-stats-after-boot')
             before_x, after_x = desktop_operations(True)
             verify_runtime_current(first_proof)
@@ -599,7 +603,7 @@ def main():
             guest.disk = disk
             second_proof = boot_baseline(True, efi_boot, cpus, 1)
             item['second_boot_qualification'] = second_proof
-            require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('en\n') and
+            require(guest.text().rsplit('UI LOCALE ', 1)[1].startswith('zh-CN\n') and
                     guest.text().rsplit('UI THEME ', 1)[1].startswith('dark\n'),
                     'Full reboot must discard live RAM locale/theme changes')
             guest.key('3')

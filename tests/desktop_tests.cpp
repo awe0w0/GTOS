@@ -368,6 +368,8 @@ static void DesktopTests() {
     snapshot.heapUsedKiB = 128;
     Pump(d);
     Check(d.Windows().Focused() == ModernWelcome, "desktop starts on welcome");
+    Check(d.CurrentLocale() == i18n::SimplifiedChinese && d.PinyinInput(),
+          "desktop without a settings disk starts in Chinese with Pinyin");
     Key(d, '2');
     Check(d.Windows().Focused() == ModernMonitor, "monitor keyboard shortcut");
     Key(d, '3');
@@ -391,6 +393,7 @@ static void DesktopTests() {
     Check(!d.Windows().Window(ModernSettings).maximized, "keyboard restores geometry");
     Key(d, 'l');
     Check(d.LauncherOpen(), "launcher opens");
+    Key(d, '`'); // Direct input for an ASCII launcher query.
     Key(d, 'a');
     Key(d, 'p');
     Key(d, 'p');
@@ -418,12 +421,12 @@ static void DesktopTests() {
     uint32_t outsideQuery[250 * 20];
     for (uint32_t y = 0; y < 20; ++y)
         for (uint32_t x = 0; x < 250; ++x)
-            outsideQuery[y * 250 + x] = display[(200 + y) * 800 + 350 + x];
+            outsideQuery[y * 250 + x] = display[(200 + y) * 800 + 441 + x];
     for (uint32_t i = 0; i < 31; ++i)
         Key(d, 'w');
     for (uint32_t y = 0; y < 20; ++y)
         for (uint32_t x = 0; x < 250; ++x)
-            Check(outsideQuery[y * 250 + x] == display[(200 + y) * 800 + 350 + x],
+            Check(outsideQuery[y * 250 + x] == display[(200 + y) * 800 + 441 + x],
                   "maximum-length launcher query cannot paint outside its panel");
     Key(d, 27);
     // Real VM Host primitives use wide clipping and cannot leave their canvas.
@@ -548,6 +551,14 @@ static void ApplicationTests() {
     pointerY = 16;
     d.SetInstaller(desktop_catch_start, desktop_catch_end - desktop_catch_start);
     Pump(d);
+    const ModernWindowKind shortcuts[] = {ModernApplications, ModernMonitor, ModernSettings,
+                                          ModernTerminal};
+    for (int32_t i = 0; i < 4; ++i) {
+        ModernRect target = d.Windows().WelcomeItem(i);
+        Click(d, target.x + target.w / 2, target.y + 35);
+        Check(d.Windows().Focused() == shortcuts[i], "welcome icon opens the selected window");
+        Key(d, 27);
+    }
     Key(d, 'i');
     Check(store.Count() == 1, "UI installs real Catch package");
     // A modal or launcher opened while the mouse is held must cancel capture.
@@ -612,7 +623,7 @@ static void ApplicationTests() {
     ModernRect game = d.Windows().Window(ModernGame).bounds;
     Click(d, game.x + game.w - 95, game.y + 18);
     Check(d.Windows().Window(ModernGame).minimized, "titlebar minimizes game");
-    Click(d, 68 + 4 * 118 + 50, 574);
+    Click(d, 638, 574);
     Check(!d.Windows().Window(ModernGame).minimized && d.Windows().Focused() == ModernGame,
           "taskbar restores game");
     game = d.Windows().Window(ModernGame).bounds;
@@ -677,7 +688,7 @@ static void ApplicationTests() {
     uint32_t outsideTitle[250 * 20];
     for (uint32_t y = 0; y < 20; ++y)
         for (uint32_t x = 0; x < 250; ++x)
-            outsideTitle[y * 250 + x] = display[(249 + y) * 800 + 350 + x];
+            outsideTitle[y * 250 + x] = display[(249 + y) * 800 + 441 + x];
     package[32] = 'c'; // Replace the original Catch ID; preserve all eight slots.
     for (uint32_t i = 56; i < 79; ++i)
         package[i] = 'W';
@@ -688,7 +699,7 @@ static void ApplicationTests() {
     Key(d, 'w');
     for (uint32_t y = 0; y < 20; ++y)
         for (uint32_t x = 0; x < 250; ++x)
-            Check(outsideTitle[y * 250 + x] == display[(249 + y) * 800 + 350 + x],
+            Check(outsideTitle[y * 250 + x] == display[(249 + y) * 800 + 441 + x],
                   "maximum-length launcher title cannot paint outside its panel");
     Key(d, 27);
 }
@@ -747,6 +758,10 @@ static void LocalizationTests() {
     d.SetInstaller(desktop_catch_start, desktop_catch_end - desktop_catch_start);
     Pump(d);
     Key(d, '4');
+    Check(!settings.HasPersistedSettings() && d.CurrentLocale() == i18n::SimplifiedChinese,
+          "blank settings start in Chinese without writing a record");
+    Key(d, 'c');
+    Check(d.CurrentLocale() == i18n::English && !d.PinyinInput(), "English enables direct input");
     Key(d, 'c');
     Check(d.CurrentLocale() == i18n::SimplifiedChinese && d.PinyinInput(),
           "language selector enables Chinese and pinyin");
@@ -788,15 +803,15 @@ static void LocalizationTests() {
         Check(d.Composition().CandidateCount() == 9, "all nine pinyin choices available");
         const char *expected = d.Composition().Candidate(choice - 1);
         // All candidate cells are within the framebuffer and visibly painted.
-        int32_t bx = 26 + (choice - 1) % 3 * 162, by = 73 + (choice - 1) / 3 * 26;
-        Check(display[(by + 1) * 800 + bx + 2] == 0xE2E9EFu, "numbered candidate cell is rendered");
+        int32_t bx = 117 + (choice - 1) % 3 * 162, by = 73 + (choice - 1) / 3 * 26;
+        Check(display[(by + 1) * 800 + bx + 2] == 0xE6EEF8u, "numbered candidate cell is rendered");
         Key(d, '0' + choice);
         Check(Same(d.SearchQuery(), expected), "number key selects exact candidate");
         Key(d, 27);
     }
     Key(d, 'l');
     Type(d, "shi");
-    Click(d, 26 + 2 * 162 + 50, 73 + 2 * 26 + 12);
+    Click(d, 117 + 2 * 162 + 50, 73 + 2 * 26 + 12);
     Check(Same(d.SearchQuery(), "世") && !d.Composition().Active(),
           "mouse selects ninth visible candidate");
     Type(d, "ying");
@@ -805,7 +820,7 @@ static void LocalizationTests() {
     Key(d, 27);
     Key(d, 'l');
     Type(d, "ying");
-    Click(d, 600, 50);
+    Click(d, 700, 50);
     Check(!d.LauncherOpen() && !d.Composition().Active(),
           "outside click cancels preedit without committing");
     Key(d, 'l');
@@ -860,7 +875,7 @@ static void LocalizationTests() {
     Key(d, 'l');
     Type(d, "shi");
     disk.failReads = true;
-    Click(d, 100, 428);
+    Click(d, 191, 428);
     Check(!d.LauncherOpen() && !d.Composition().Active(),
           "failed app activation cancels hidden preedit");
     disk.failReads = false;
@@ -963,6 +978,7 @@ static void DiskReloadTests() {
     Check(d.RemovalPending() && disk.reads == reads, "removal modal consumes R without disk access");
     Key(d, 27);
     Key(d, 'l');
+    Key(d, '`'); // Direct input for an ASCII launcher query.
     Key(d, 'r');
     Check(d.LauncherOpen() && Same(d.SearchQuery(), "r") && disk.reads == reads,
           "launcher R stays search input");
@@ -985,7 +1001,6 @@ static void DiskReloadTests() {
     Key(d, '4');
     Key(d, 'r');
     Check(disk.reads == reads, "settings R does not reload disk");
-    Key(d, 'c');
     Key(d, '3');
     Click(d, r.x + r.w - 82, r.y + 61);
     Check(d.CurrentLocale() == i18n::SimplifiedChinese && store.Mounted(),
@@ -1157,6 +1172,7 @@ static void NativeImageTests() {
     CheckImagePixels(d, saved);
     Key(d, '4');
     Key(d, 'c');
+    Key(d, 'c');
     Key(d, '5');
     Check(d.CurrentLocale() == i18n::SimplifiedChinese,
           "native image keeps live desktop language selection");
@@ -1173,8 +1189,8 @@ static void NativeImageTests() {
             uint32_t alpha = at & 1 ? glyph.pixels[at / 2] & 15 : glyph.pixels[at / 2] >> 4;
             uint32_t expected = 0;
             for (uint32_t shift = 0; shift <= 16; shift += 8)
-                expected |= ((((0xA3B6C8u >> shift) & 255) * alpha +
-                              ((0x18232Fu >> shift) & 255) * (15 - alpha) + 7) / 15) << shift;
+                expected |= ((((0xABBDD6u >> shift) & 255) * alpha +
+                              ((0x182338u >> shift) & 255) * (15 - alpha) + 7) / 15) << shift;
             Check(display[(r.y + 54 + y) * 800 + r.x + 24 + x] == expected,
                   "Chinese native image header draws its real atlas glyph");
         }
@@ -2372,6 +2388,7 @@ static void ShellTests() {
     ModernDesktop desktop(&f, 0);
     Pump(desktop);
     Key(desktop, 'l');
+    Key(desktop, '`'); // Direct input for an ASCII launcher query.
     Type(desktop, "shell");
     Key(desktop, '\n');
     Check(desktop.Windows().Focused() == ModernTerminal && !desktop.LauncherOpen(),

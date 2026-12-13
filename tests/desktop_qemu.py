@@ -15,8 +15,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from qemu_smoke import Guest, check
 
-ACCENT = (110, 223, 192)
-PANEL = (24, 35, 47)
+ACCENT = (128, 220, 207)
+PANEL = (24, 35, 56)
 
 class DesktopGuest(Guest):
     def __init__(self, out, image, memory=64, cpus=4):
@@ -103,12 +103,13 @@ def main():
         g.click(620, 88)
         im = g.screenshot('monitor-minimized')
         check(im.getpixel((85, 70)) != ACCENT, 'minimize hides the window')
-        g.click(354, 574)
+        g.click(426, 574)
         im = g.screenshot('monitor-taskbar-restore')
         check(im.getpixel((85, 70)) == ACCENT, 'taskbar restores the minimized window')
 
-        g.click(30, 574)
+        g.click(130, 574)
         g.screenshot('launcher')
+        g.click(393, 210)  # Switch from Pinyin to direct input.
         for key in ['a', 'p', 'p']:
             g.key(key)
         g.screenshot('launcher-search')
@@ -123,14 +124,14 @@ def main():
         empty = g.screenshot('launcher-empty-result')
         g.key('esc')
         dismissed = g.screenshot('launcher-dismissed')
-        check(empty.getpixel((26, 200)) != dismissed.getpixel((26, 200)),
+        check(empty.getpixel((117, 200)) != dismissed.getpixel((117, 200)),
               'empty launcher result is safe and Esc dismisses it')
 
         g.key('4')
         g.key('t')
         g.wait('UI THEME CHANGED')
         im = g.screenshot('light-appearance')
-        check(im.getpixel((175, 300)) == (242, 245, 247), 'light theme changes actual pixels')
+        check(im.getpixel((175, 300)) == (248, 250, 255), 'light theme changes actual pixels')
         g.key('t')
         g.key('esc')
         g.key('3')
@@ -156,7 +157,7 @@ def main():
                 g.button(False)
                 im = g.screenshot(f'interrupted-{operation}-{overlay}-dismissed')
                 check(im.getpixel((123, 83)) == ACCENT and
-                      im.getpixel((667, 490)) == (163, 182, 200),
+                      im.getpixel((667, 490)) == (171, 189, 214),
                       f'dismissing {overlay} does not restart the old {operation}')
         g.key('ret')
         g.wait('APP LAUNCH OK')
@@ -172,7 +173,7 @@ def main():
         g.screenshot('catch-restarted')
         g.click(626, 146)
         g.screenshot('catch-minimized')
-        g.click(590, 574)
+        g.click(638, 574)
         im = g.screenshot('catch-taskbar-restore')
         check(im.getpixel((147, 128)) == ACCENT, 'running app restores from taskbar')
         g.key('esc')

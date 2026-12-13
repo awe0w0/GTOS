@@ -28,23 +28,25 @@ def main():
                     '--size-mib', '8'], check=True)
     g = DesktopGuest(out / 'choose-chinese', disk)
     try:
-        check('UI LOCALE en' in g.text(), 'new settings default to English')
+        check('UI LOCALE zh-CN' in g.text(), 'new settings default to Simplified Chinese')
         g.key('4')
+        g.key('c')
+        g.wait('UI LOCALE en')
         g.screenshot('english-language-selector')
         g.click(489, 244)
-        g.wait('UI LOCALE zh-CN')
+        check(g.text().rsplit('UI LOCALE ', 1)[-1].startswith('zh-CN\n'), 'mouse selects Chinese')
         g.screenshot('chinese-language-selector')
         g.click(489, 336)
         g.wait('UI THEME light')
         im = g.screenshot('chinese-light-theme')
-        check(im.getpixel((175, 300)) == (242, 245, 247), 'theme applies alongside Chinese locale')
+        check(im.getpixel((175, 300)) == (248, 250, 255), 'theme applies alongside Chinese locale')
         g.key('l')
         type_keys(g, 'shi')
         im = g.screenshot('nine-pinyin-candidates')
         for index in range(9):
-            x, y = 28 + (index % 3) * 162, 74 + (index // 3) * 26
-            check(im.getpixel((x, y)) == (226, 233, 239), f'candidate {index + 1} is visibly inside its cell')
-        g.click(400, 137)
+            x, y = 119 + (index % 3) * 162, 74 + (index // 3) * 26
+            check(im.getpixel((x, y)) == (230, 238, 248), f'candidate {index + 1} is visibly inside its cell')
+        g.click(491, 137)
         g.screenshot('ninth-candidate-selected')
         g.key('backspace')
         type_keys(g, 'yingyong')
@@ -125,16 +127,16 @@ def main():
     try:
         g.key('4')
         g.key('c')
-        g.wait('UI LOCALE zh-CN')
+        g.wait('UI LOCALE en')
         g.key('t')
-        g.screenshot('session-only-chinese')
+        g.screenshot('session-only-english')
     finally:
         g.close()
     check(hashlib.sha256(invalid.read_bytes()).digest() == before,
           'session language/theme changes never write or format an unowned disk')
     g = DesktopGuest(out / 'session-does-not-persist', invalid)
     try:
-        check('UI LOCALE en' in g.text() and 'UI THEME dark' in g.text(),
+        check('UI LOCALE zh-CN' in g.text() and 'UI THEME dark' in g.text(),
               'unsaved session changes are truthfully absent after reboot')
     finally:
         g.close()

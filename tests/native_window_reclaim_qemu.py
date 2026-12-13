@@ -128,12 +128,8 @@ WINDOW = window_bounds(NATIVE_SLOT0)
 CONTENT = content_rect(WINDOW)
 SCALE = CONTENT[2] // 16
 CENTRE = (CONTENT[0] + CONTENT[2] // 2, CONTENT[1] + CONTENT[3] // 2)
-# A wallpaper-only strip of the native window's rectangle, with independent
-# geometric basis for every edge: it starts below the Welcome window and its
-# shadow (which reach y=475), ends above the dock (which starts at y=548), stops
-# left of the wallpaper lettering (which starts at x=587), and never contains the
-# pointer. If the native window is still composited, its own panel covers this
-# strip, so the strip is the positive screen evidence for removal.
+# Open water below Welcome and above the dock, away from the two shores,
+# the moon reflection and the pointer. A stale native panel covers this area.
 STRIP = (WINDOW[0], 480, 372, 36)
 # The strip is only evidence if it really lies inside the native window's
 # rectangle, below the composited frame, and clear of the pointer. A geometry

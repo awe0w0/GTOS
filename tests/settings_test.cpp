@@ -18,7 +18,7 @@ bool Equal(const uint8_t* a,const uint8_t* b,uint32_t n) {
 bool Same(const Settings& a,const Settings& b) {
     return a.locale==b.locale&&a.theme==b.theme;
 }
-const Settings Defaults={English,Dark}, ChineseLight={SimplifiedChinese,Light},
+const Settings Defaults={SimplifiedChinese,Dark}, ChineseLight={SimplifiedChinese,Light},
     ChineseDark={SimplifiedChinese,Dark}, EnglishLight={English,Light};
 
 typedef gtos_test::CachedDisk MemoryDisk;
@@ -134,7 +134,7 @@ void CorruptionAndGeneration(MemoryDisk& disk) {
     disk.data[260][508]^=1; SettingsStore fallback(&disk);
     Check(fallback.Load()&&Same(fallback.Current(),Defaults)&&fallback.Generation()==30,
         "CRC failure falls back to valid older copy");
-    Check(fallback.Save(ChineseDark)&&fallback.Generation()==31&&disk.lastSector==260,
+    Check(fallback.Save(EnglishLight)&&fallback.Generation()==31&&disk.lastSector==260,
         "known damaged inactive copy may be safely replaced");
     disk.data[259][508]^=1; disk.data[260][508]^=1; SettingsStore both(&disk);
     int writes=disk.writes;

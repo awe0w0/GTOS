@@ -148,7 +148,7 @@ CLOSE = (WINDOW[0] + WINDOW[2] - 20, WINDOW[1] + 19)
 CLOSE_VISIBLE = (WINDOW[0] + WINDOW[2] - 8, WINDOW[1] + 12)
 # Dock entry 1 is Applications; pressing it opens and focuses it, which takes the
 # focus away from the native window through the real window manager.
-DOCK_APPS = (68 + 118 + 14, SCREEN[1] - 30)
+DOCK_APPS = (320, SCREEN[1] - 30)
 WALLPAPER = (40, 560)
 
 # The last frame the probe publishes before it waits for input.

@@ -33,7 +33,7 @@ private:
 
 public:
     explicit SettingsStore(BlockDevice* disk);
-    // Read only: always initializes Current(), defaulting to English/Dark.
+    // Read only: always initializes Current(), defaulting to Simplified Chinese/Dark.
     // True means writable. False may still leave a valid read-only Current().
     bool Load();
     // Writes only changed, supported values; failure requires checking Status().

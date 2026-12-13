@@ -13,7 +13,7 @@ Open Settings with `4` or its taskbar button. Click English / 简体中文, or p
 while Settings is focused. Click the Dark/Light previews, or press `T`.
 
 The optional `storage::SettingsStore` is loaded by the kernel and passed as the
-third `ModernDesktop` constructor argument. Defaults are English/Dark. A change
+third `ModernDesktop` constructor argument. Defaults are Simplified Chinese/Dark. A change
 applies immediately, then attempts a checked save to the existing dedicated GTOS
 app disk. There is no implicit formatting. Read-only, missing, undersized, foreign
 or faulted media keeps the UI change for the current session and reports that it
@@ -93,5 +93,5 @@ GRUB/QEMU desktop through keyboard and mouse input. It records native-resolution
 screenshots for language selection, nine candidates, UTF-8 editing/search, playable
 Chinese Catch, repeated switching, persisted Chinese/light then English/dark boots,
 and a foreign disk whose bytes must remain unchanged. Host previews alone do not
-establish guest boot/input correctness. The separate English and legacy desktop
+establish guest boot/input correctness. The separate graphical and legacy desktop
 acceptance scripts remain regression gates.
