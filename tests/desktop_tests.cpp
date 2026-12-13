@@ -295,6 +295,26 @@ static void FramebufferTests() {
     Check(!drivers::Framebuffer::ReadMode(&mbi, m), "video range crossing 4GiB rejected");
     mbi.framebufferAddress = 0x100000000ULL;
     Check(!drivers::Framebuffer::ReadMode(&mbi, m), "64-bit-only video address rejected");
+    Check(drivers::Framebuffer::ReadPhysicalMode(&mbi, m), "high GOP allowed only for mapping");
+    mbi.framebufferAddress = (1ULL << 52) - 4096;
+    Check(!drivers::Framebuffer::ReadPhysicalMode(&mbi, m), "high GOP end outside physical width");
+    mbi.framebufferAddress = 0x100000001ULL;
+    Check(!drivers::Framebuffer::ReadPhysicalMode(&mbi, m), "unaligned high GOP rejected");
+    mbi.framebufferAddress = 0x800000000ULL;
+    mbi.framebufferWidth = 64;
+    mbi.framebufferHeight = 48;
+    mbi.framebufferPitch = 72 * 4;
+    Check(drivers::Framebuffer::ReadPhysicalMode(&mbi, m) &&
+              f.Prepare(m, back.pixels, 64 * 48), "prepare high GOP before PAE");
+    video[16] = Guard;
+    f.Pixel(0, 0, 0x123456);
+    f.Present();
+    Check(video[16] == Guard && !f.AttachVideo((uint8_t *)back.pixels),
+          "no writes before mapping; never alias backing");
+    Check(f.AttachVideo((uint8_t *)(video + 16)), "attach the mapped display");
+    f.Pixel(0, 0, 0x123456);
+    f.Present();
+    Check(video[16] == 0x123456, "present through mapped window");
 }
 static void GeometryTests() {
     ModernRect huge = {(int32_t)0x80000000u, 0, 0x7FFFFFFF, 1};

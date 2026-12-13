@@ -331,7 +331,8 @@ static memory::PagingConfig BuildPagingConfig(const memory::MultibootInfo *mbi,
                                               memory::PagingDeviceRange *devices,
                                               uint32_t &deviceCount,
                                               const FramebufferMode *framebufferMode,
-                                              uint32_t localApicAddress) {
+                                              uint32_t localApicAddress,
+                                              uint32_t *videoWindow = 0) {
     deviceCount = 0;
     devices[deviceCount].address = 0xA0000;
     devices[deviceCount++].length = 0x20000;
@@ -340,10 +341,10 @@ static memory::PagingConfig BuildPagingConfig(const memory::MultibootInfo *mbi,
         uint64_t begin = mbi->framebufferAddress & ~4095ULL;
         uint64_t end =
             (mbi->framebufferAddress + (uint64_t)mode.pitch * mode.height + 4095) & ~4095ULL;
-        if (end > 0x100000000ULL || end <= begin || end - begin > 0xFFFFFFFFULL)
+        if ((end > 0x100000000ULL && (!videoWindow || begin < 0x100000000ULL)) ||
+            end <= begin || end - begin > 0xFFFFFFFFULL)
             Panic("FRAMEBUFFER MAPPING RANGE", "E11");
-        devices[deviceCount].address = (uint32_t)begin;
-        devices[deviceCount++].length = (uint32_t)(end - begin);
+        devices[deviceCount++] = {begin, (uint32_t)(end - begin), videoWindow};
     }
     if (localApicAddress) {
         devices[deviceCount].address = localApicAddress;
@@ -1743,6 +1744,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         magic = memory::MultibootBootMagic;
         printf(efiHandoff ? "MULTIBOOT2 EFI HANDOFF\n" : "MULTIBOOT2 HANDOFF\n");
     }
+    // A bad memory map must not hide E01 on a valid low EFI console.
+    if (efiHandoff) RegisterBootScreen(handoff.bootInfo(), false);
     if (!frames.initialize(multiboot, magic, (uint32_t)&kernel_start, (uint32_t)&kernel_end,
                            0, 0, 32, efiHandoff))
         Panic("INVALID MEMORY MAP", "E01");
@@ -3571,6 +3574,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     gui::DesktopShell desktop(&store, liveBoot);
     LogValue("MB FLAGS ", mbi->flags);
     LogValue("FB ADDRESS ", (uint32_t)mbi->framebufferAddress);
+    LogSectorNumber("FB PHYSICAL ", mbi->framebufferAddress);
     LogValue("FB PITCH ", mbi->framebufferPitch);
     LogValue("FB WIDTH ", mbi->framebufferWidth);
     LogValue("FB HEIGHT ", mbi->framebufferHeight);
@@ -3584,12 +3588,16 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     gui::ModernDesktop *modern = 0;
     unsigned char* largeWindowBacking = 0;
     uint32_t backbuffer = 0, backbufferPages = 0;
-    if (!BootOption(mbi, "legacy") && Framebuffer::ReadMode(mbi, mode) && mode.width >= 640 &&
+    const bool highVideo = mbi->framebufferAddress >= 0x100000000ULL;
+    uint32_t videoWindow = 0;
+    if (!BootOption(mbi, "legacy") && (!highVideo || (efiHandoff && usePae)) &&
+        Framebuffer::ReadPhysicalMode(mbi, mode) && mode.width >= 640 &&
         mode.height >= 480) {
         backbufferPages = (mode.width * mode.height * 4 + 4095) / 4096;
         if (frames.allocateContiguous(backbufferPages, backbuffer) &&
-            framebuffer.Configure(mbi, (uint32_t *)backbuffer, backbufferPages * 1024)) {
-            printf("FB CONFIGURED\n");
+            (highVideo ? framebuffer.Prepare(mode, (uint32_t *)backbuffer, backbufferPages * 1024)
+                       : framebuffer.Configure(mbi, (uint32_t *)backbuffer, backbufferPages * 1024))) {
+            if (!highVideo) printf("FB CONFIGURED\n");
             if (contentBoot && (contentAssetsReady || contentNvme))
                 largeWindowBacking = new unsigned char[3 * GTOS_WINDOW_LARGE_BYTES];
             modern = new gui::ModernDesktop(&framebuffer, &store, &settings, liveBoot,
@@ -3624,7 +3632,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     }
     KeyboardEventHandler *keyEvents = modern ? (KeyboardEventHandler *)modern : &desktop;
     MouseEventHandler *mouseEvents = modern ? (MouseEventHandler *)modern : &desktop;
-    BootDiagnosticKeyboard bootKeys(keyEvents, diagnosticBoot && bootScreenReady && modern);
+    BootDiagnosticKeyboard bootKeys(keyEvents, diagnosticBoot && (bootScreenReady || highVideo) && modern);
     KeyboardDriver keyboard(&interrupts, &bootKeys);
     MouseDriver mouse(&interrupts, mouseEvents);
     VideoGraphicsArray vga;
@@ -3647,7 +3655,8 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     // firmware inventory and hardware identity, so only a validated address is mapped here.
     memory::PagingConfig pagingConfig =
         BuildPagingConfig(mbi, devices, deviceCount, modern ? &mode : 0,
-                          (apsPrepared && apReport.localApicAddress) ? apReport.localApicAddress : 0);
+                          (apsPrepared && apReport.localApicAddress) ? apReport.localApicAddress : 0,
+                          highVideo ? &videoWindow : 0);
     if (nvmeFound) {
         devices[deviceCount++] = {nvmeController.physicalAddress, nvmeController.bytes,
                                   &nvmeController.address};
@@ -3714,6 +3723,22 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
 
     if (!paging.enable())
         Panic(memory::KernelPaging::ErrorName(paging.getLastError()), "E13");
+    if (modern && highVideo) {
+        // The physical address must never be truncated into a pointer. Wait
+        // for the final supervisor mapping, not the temporary PAE probe.
+        const uint32_t offset = mbi->framebufferAddress & 4095;
+        memory::PagingMapping videoMapping;
+        if (!videoWindow || !paging.query(videoWindow + offset, videoMapping) ||
+            videoMapping.physicalAddress != mbi->framebufferAddress ||
+            videoMapping.userAccessible || !videoMapping.writable || !videoMapping.cacheDisabled ||
+            !framebuffer.AttachVideo((volatile uint8_t *)(videoWindow + offset)))
+            Panic("EFI GOP PAE WINDOW", "E09");
+        memory::MultibootInfo mapped = *mbi;
+        mapped.framebufferAddress = videoWindow + offset;
+        RegisterBootScreen(&mapped, diagnosticBoot);
+        LogValue("FB PAE WINDOW ", videoWindow);
+        printf("FB CONFIGURED\n");
+    }
     uint32_t cr0;
     asm volatile("mov %%cr0,%0" : "=r"(cr0));
     memory::PagingMapping mapping;

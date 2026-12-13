@@ -23,6 +23,10 @@ class Framebuffer {
     Framebuffer();
     static bool Validate(const FramebufferMode &mode);
     static bool ReadMode(const memory::MultibootInfo *info, FramebufferMode &mode);
+    // Validate a physical GOP descriptor without creating a 32-bit pointer.
+    static bool ReadPhysicalMode(const memory::MultibootInfo *info, FramebufferMode &mode);
+    bool Prepare(const FramebufferMode &mode, uint32_t *backing, uint32_t backingPixels);
+    bool AttachVideo(volatile uint8_t *target);
     bool Configure(const memory::MultibootInfo *info, uint32_t *backing, uint32_t backingPixels);
     // Explicit memory binding is also used by host regression tests.
     bool Bind(const FramebufferMode &mode, volatile uint8_t *video, uint32_t *backing,

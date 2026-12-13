@@ -1,5 +1,8 @@
 # GTOS
 
+现代电脑可使用[原生 x64 UEFI 启动](docs/direct-uefi.md)。通过 `make direct-efi` 生成独立的
+`EFI/BOOT/BOOTX64.EFI` 和 GPT 镜像，支持 Q35、OVMF 与 NVMe 虚拟机，无需 GRUB。
+
 桌面默认使用简体中文和拼音输入，可在外观设置中切换到 English，语言和主题会保存在专用磁盘镜像中。
 启动器支持按字符编辑 UTF-8 文本和有范围限制的拼音候选词；这还不是通用输入法。
 详见[语言支持范围](docs/desktop-localization.md)。

@@ -206,6 +206,13 @@ test-kernel-integer:
 -include $(wildcard obj/native-fp-desktop/*.d)
 
 -include $(wildcard $(FP_DIAGNOSTIC_OBJDIR)/*.d)
+# Native x64 UEFI, without GRUB. Each output directory must be fresh.
+DIRECT_EFI_OUT ?= out/direct-efi
+DIRECT_EFI_PROFILE ?= live
+.PHONY: direct-efi
+direct-efi: GTOS.bin apps/catch.gtapp obj/native/fault.elf obj/native/peer.elf obj/browser-probe/browser-probe.elf
+	$(PYTHON) tools/build-direct-uefi.py --profile "$(DIRECT_EFI_PROFILE)" --output "$(DIRECT_EFI_OUT)"
+
 # Explicit opt-in live image: original BIOS recipes and runtime wrapper stay intact.
 # UEFI_LIVE_BUILD_ARGS accepts helper/module paths for an extracted toolchain.
 UEFI_LIVE_BUILD_ARGS ?=

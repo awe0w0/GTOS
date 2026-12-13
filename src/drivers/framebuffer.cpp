@@ -21,6 +21,9 @@ bool Framebuffer::Validate(const FramebufferMode &m) {
     return true;
 }
 bool Framebuffer::ReadMode(const gtos::memory::MultibootInfo *info, FramebufferMode &m) {
+    return ReadPhysicalMode(info, m) && info->framebufferAddress < 0x100000000ULL;
+}
+bool Framebuffer::ReadPhysicalMode(const gtos::memory::MultibootInfo *info, FramebufferMode &m) {
     if (!info || !(info->flags & (1u << 12)) || info->framebufferType != 1 ||
         info->framebufferBitsPerPixel != 32 || !info->framebufferAddress)
         return false;
@@ -33,9 +36,12 @@ bool Framebuffer::ReadMode(const gtos::memory::MultibootInfo *info, FramebufferM
     m.greenSize = info->framebufferColorInfo[3];
     m.bluePosition = info->framebufferColorInfo[4];
     m.blueSize = info->framebufferColorInfo[5];
-    if (!Validate(m) || info->framebufferAddress > 0xFFFFFFFFu || (info->framebufferAddress & 3))
+    if (!Validate(m) || (info->framebufferAddress & 3))
         return false;
-    return info->framebufferAddress + (uint64_t)m.pitch * m.height <= 0x100000000ULL;
+    const uint64_t base = info->framebufferAddress;
+    const uint64_t bytes = (uint64_t)m.pitch * m.height;
+    return base < 0x100000000ULL ? bytes <= 0x100000000ULL - base
+                                 : base < (1ULL << 52) && bytes <= (1ULL << 52) - base;
 }
 bool Framebuffer::Configure(const gtos::memory::MultibootInfo *info, uint32_t *backing,
                             uint32_t capacity) {
@@ -48,17 +54,21 @@ bool Framebuffer::Configure(const gtos::memory::MultibootInfo *info, uint32_t *b
 }
 bool Framebuffer::Bind(const FramebufferMode &m, volatile uint8_t *target, uint32_t *backing,
                        uint32_t capacity) {
-    ready = false;
-    if (!Validate(m) || !target || !backing || capacity < m.width * m.height ||
-        ((unsigned long)target & 3) || ((unsigned long)backing & 3))
+    if (!Prepare(m, backing, capacity) || !AttachVideo(target)) {
+        ready = false;
         return false;
-    unsigned long t = (unsigned long)target, b = (unsigned long)backing;
-    unsigned long te = t + (unsigned long)m.pitch * m.height,
-                  be = b + (unsigned long)m.width * m.height * 4;
-    if (te < t || be < b || (t < be && b < te))
+    }
+    return true;
+}
+bool Framebuffer::Prepare(const FramebufferMode &m, uint32_t *backing, uint32_t capacity) {
+    ready = false;
+    if (!Validate(m) || !backing || capacity < m.width * m.height || ((unsigned long)backing & 3))
+        return false;
+    const unsigned long b = (unsigned long)backing;
+    if (b + (unsigned long)m.width * m.height * 4 < b)
         return false;
     mode = m;
-    video = target;
+    video = 0;
     pixels = backing;
     ready = true;
     nativeRGB = m.redPosition == 16 && m.redSize == 8 && m.greenPosition == 8 && m.greenSize == 8 &&
@@ -67,6 +77,17 @@ bool Framebuffer::Bind(const FramebufferMode &m, volatile uint8_t *target, uint3
     dirtyX = mode.width;
     dirtyY = mode.height;
     dirtyR = dirtyB = 0;
+    return true;
+}
+bool Framebuffer::AttachVideo(volatile uint8_t *target) {
+    if (!ready || !target || ((unsigned long)target & 3))
+        return false;
+    unsigned long t = (unsigned long)target, b = (unsigned long)pixels;
+    unsigned long te = t + (unsigned long)mode.pitch * mode.height,
+                  be = b + (unsigned long)mode.width * mode.height * 4;
+    if (te < t || (t < be && b < te))
+        return false;
+    video = target;
     Clear(0);
     return true;
 }
@@ -188,7 +209,7 @@ void Framebuffer::BlitRgba(int32_t x, int32_t y, int32_t w, int32_t h, const uin
     Damage(left, top, endX, endY);
 }
 void Framebuffer::Present() {
-    if (!ready || dirtyX >= dirtyR || dirtyY >= dirtyB)
+    if (!ready || !video || dirtyX >= dirtyR || dirtyY >= dirtyB)
         return;
     for (int32_t y = dirtyY; y < dirtyB; ++y) {
         volatile uint32_t *dst = (volatile uint32_t *)(video + y * mode.pitch) + dirtyX;
