@@ -8,6 +8,7 @@ KeyboardDriver::KeyboardDriver(InterruptsManager *manager, KeyboardEventHandler 
     : InterruptHandler(manager, 0x21), dataport(0x60), commandport(0x64), handler(h) {}
 KeyboardDriver::~KeyboardDriver() {}
 void KeyboardDriver::Activate() {
+    if (commandport.Read() == 0xFF) return; // No i8042 on USB-only systems.
     for (uint32_t n = 0; n < 100000 && (commandport.Read() & 1); ++n)
         dataport.Read();
     for (uint32_t n = 0; n < 100000 && (commandport.Read() & 2); ++n) {

@@ -95,13 +95,55 @@ def verify(command, memory, record, work):
             assert 'PANIC' not in lines and 'CPU DETECTED 00000008' in lines
             pci = call('query-pci')
             (work/'pci.json').write_text(json.dumps(pci, indent=2))
-            devices = [d['class_info']['class'] for bus in pci for d in bus['devices']]
+            def classes(devices):
+                for d in devices:
+                    yield d['class_info']['class']
+                    yield from classes(d.get('pci_bridge',{}).get('devices',[]))
+            devices = [c for bus in pci for c in classes(bus['devices'])]
             assert 0x108 in devices and 0x106 in devices and 0xc03 in devices
             assert sum(c>>8==3 for c in devices)==(2 if 'GTOS UEFI - issue8' in command else 1)
             time.sleep(1)
             dimensions, first = screen('desktop')
             assert dimensions == (1920,1080), dimensions
             assert len(first)==1920*1080*3 and len(set(first[::211]))>32
+            if any('usb-kbd,' in arg for arg in command):
+                assert 'USB KEYBOARD ' in lines and 'USB MOUSE ' in lines
+                assert 'i8042=off' in ' '.join(command)
+                if 'usb-kbd,id=keyboard,bus=hc1.0,port=1' in command:
+                    assert lines.count('USB XHCI READY ') == 2 and lines.count(' PORT 09') >= 2
+                    call('device_del', id='keyboard')
+                    time.sleep(.7)
+                    call('device_add', driver='usb-kbd', id='replacement', bus='hc1.0', port='1')
+                    for _ in range(60):
+                        if read().count('USB KEYBOARD ') >= 2:
+                            break
+                        time.sleep(.1)
+                    assert read().count('USB KEYBOARD ') == 2
+                    # Exercise producer link TRBs and event cycle wrap, then prove
+                    # the mouse and keyboard still operate on both controllers.
+                    for i in range(360):
+                        call('input-send-event', events=[
+                            dict(type='rel',data=dict(axis='x',value=1 if i%2 else -1))])
+                        time.sleep(.015)
+                        if i%10 == 0 and 'USB EVENT RING WRAP' in read():
+                            break
+                    assert 'USB EVENT RING WRAP' in read()
+                    time.sleep(.3)
+                    _, first = screen('after-wrap')
+                call('input-send-event', events=[
+                    dict(type='rel',data=dict(axis='x',value=-105)),
+                    dict(type='rel',data=dict(axis='y',value=104))])
+                time.sleep(.4)
+                _, moved = screen('pointer')
+                assert 'USB MOUSE MOTION' in read() and first != moved
+                for down in (True,False):
+                    call('input-send-event', events=[dict(type='btn',data=dict(button='right',down=down))])
+                    time.sleep(.25)
+                assert 'USB BUTTON DOWN' in read() and 'USB BUTTON UP' in read()
+                _, menu = screen('context-menu')
+                assert sum(a!=b for a,b in zip(moved,menu)) > 3000
+                call('send-key', keys=[dict(type='qcode',data='esc')], **{'hold-time':80})
+                time.sleep(.35)
             call('send-key', keys=[dict(type='qcode',data='m')], **{'hold-time':80})
             for _ in range(50):
                 if 'UI HARDWARE' in read():

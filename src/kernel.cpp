@@ -19,6 +19,7 @@
 #include <drivers/mouse.h>
 #include <drivers/ata.h>
 #include <drivers/nvme.h>
+#include <drivers/xhci.h>
 #include <drivers/amd_am79c973.h>
 #include <storage/settings.h>
 #include <storage/gpt.h>
@@ -188,7 +189,7 @@ void ReplayBootSerial() {
         BootSerialPut('\n');
     }
 }
-// The diagnostic menu keeps the real GOP log visible until a real PS/2 key.
+// The diagnostic menu keeps the real GOP log visible until a PS/2 or USB key.
 // That key is consumed; it cannot accidentally launch or edit an application.
 class BootDiagnosticKeyboard : public KeyboardEventHandler {
     KeyboardEventHandler* target;
@@ -3727,7 +3728,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     const bool nvmeFound = nvmeRequested && NvmeDisk::Find(nvmePci, nvmeController, usePae);
     if (nvmeRequested && !nvmeFound)
         printf("NVME CONTROLLER UNAVAILABLE\n");
-    memory::PagingDeviceRange devices[4];
+    memory::PagingDeviceRange devices[4 + usb::MaxControllers];
     uint32_t deviceCount = 0;
     // Never guess a LAPIC address: Prepare validated this page against the executing BSP's APIC-base MSR,
     // firmware inventory and hardware identity, so only a validated address is mapped here.
@@ -3740,10 +3741,18 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
                                   &nvmeController.address};
         pagingConfig.deviceCount = deviceCount;
     }
+    unsigned usbCount = uefiBoot && !BootOption(mbi, "no-usb")
+        ? usb::Discover(nvmePci, devices, deviceCount, usePae) : 0;
     if (paeProbe)
         RunPaeProbe(pagingConfig);
-    if (!paging.prepareIdentity(frames, pagingConfig, usePae))
-        Panic(memory::KernelPaging::ErrorName(paging.getLastError()), "E12");
+    pagingConfig.deviceCount += usbCount;
+    if (!paging.prepareIdentity(frames, pagingConfig, usePae)) {
+        pagingConfig.deviceCount = deviceCount;
+        if (!usbCount || !paging.prepareIdentity(frames, pagingConfig, usePae))
+            Panic(memory::KernelPaging::ErrorName(paging.getLastError()), "E12");
+        printf("USB MMIO UNAVAILABLE\n");
+        usbCount = 0;
+    }
     if (nvmeFound) {
         LogSectorNumber("NVME BAR PHYSICAL ", nvmeController.physicalAddress);
         LogValue("NVME BAR VIRTUAL ", nvmeController.address);
@@ -3879,7 +3888,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
                 printf("NATIVE RUNTIME LIMITED\n");
         }
     };
-    if (!shellDisk)
+    if (!shellDisk && !usbCount)
         startPrograms();
     BootStage("B07", "PS2 PIT IRQ");
     keyboard.Activate();
@@ -3902,8 +3911,10 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
             printf("NVME FILES UNAVAILABLE\n");
         }
     }
-    if (shellDisk) {
-        // Account for the disk's long-lived DMA pages before the native
+    if (usbCount)
+        usb::Start(nvmePci, frames, DiskWaitTicks, &bootKeys, mouseEvents);
+    if (shellDisk || usbCount) {
+        // Account for long-lived disk and USB DMA pages before the native
         // runtime captures its free-frame baseline.
         memory::InterruptGuard guard;
         startPrograms();
@@ -3911,7 +3922,10 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     BootStage("B08", "DESKTOP");
     if (diagnosticBoot && bootScreenReady && modern) {
         printf("BOOT LOG PAUSED - PRESS ANY KEY FOR DESKTOP\n");
-        while (bootKeys.Waiting()) asm volatile("sti; hlt");
+        while (bootKeys.Waiting()) {
+            usb::Poll();
+            asm volatile("sti; hlt");
+        }
         printf("BOOT LOG RESUME\n");
     }
     bootScreenEnabled = false;
@@ -3934,6 +3948,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     bool runtimeChecked = false;
     InitializeWorkerDemo(workers);
     for (;;) {
+        usb::Poll();
         ServiceWorkerDemo(workers, tasks.Ticks());
         ServiceNativeDemo(tasks);
         const bool hadBrowser = contentShellId != 0;

@@ -31,18 +31,31 @@ def machine(args, work):
         qemu.extend(['-L', args.data])
     # Q35 provides PCIe, AHCI and ACPI. The BootOrder contains only NVMe.
     # Expose the whole address map without reserving 64 GiB of host swap.
-    qemu += ['-name', 'GTOS UEFI - '+args.profile, '-machine', 'q35,memory-backend=ram',
+    inputs = getattr(args, 'input', 'usb')
+    machine_type = 'q35,memory-backend=ram' + ('' if inputs=='ps2' else ',i8042=off')
+    qemu += ['-name', 'GTOS UEFI - '+args.profile, '-machine', machine_type,
              '-object', 'memory-backend-ram,id=ram,size=%dM,reserve=off' % memory,
              '-accel', 'tcg,thread=multi',
              '-cpu', cpu, '-smp', '8,sockets=1,cores=8,threads=1', '-m', str(memory),
              '-nodefaults', '-nic', 'none', '-monitor', 'none', '-no-reboot',
-             '-device', 'qemu-xhci', '-device', 'VGA,vgamem_mb=32',
+             '-device', 'VGA,vgamem_mb=32',
              '-drive', 'if=pflash,unit=0,format=raw,readonly=on,file='+str(fw/'OVMF_CODE.fd'),
              '-drive', 'if=pflash,unit=1,format=raw,file='+str(work/'vars.fd'),
              '-drive', 'if=none,id=os,format=raw,readonly=on,file='+str(disk),
              '-device', 'nvme,drive=os,serial=GTOSUEFI,bootindex=1',
              '-debugcon', 'file:'+str(work/'debugcon.log'), '-global', 'isa-debugcon.iobase=0xe9',
              '-serial', 'file:'+str(work/'serial.log'), '-display', args.display]
+    if inputs == 'split':
+        # Separate PCI functions behind bridges, USB2 root port 9 on each.
+        for index, (device, name) in enumerate([('kbd','keyboard'), ('mouse','mouse')], 1):
+            qemu += ['-device', 'pcie-root-port,id=rp%d,chassis=%d' % (index,index),
+                     '-device', 'qemu-xhci,id=hc%d,bus=rp%d,p2=8,p3=8' % (index,index),
+                     '-device', 'usb-%s,id=%s,bus=hc%d.0,port=1' % (device,name,index)]
+    else:
+        qemu += ['-device', 'qemu-xhci,id=xhci']
+        if inputs == 'usb':
+            qemu += ['-device', 'usb-kbd,id=keyboard,bus=xhci.0,port=1',
+                     '-device', 'usb-mouse,id=mouse,bus=xhci.0,port=2']
     if 'chromium.img' in record['sha256']:
         # Keep firmware boot and app data on distinct controllers. The guest
         # can write the private profile, never the packaged volume.
@@ -98,6 +111,7 @@ if __name__ == '__main__':
     parser.add_argument('--loader')
     parser.add_argument('--library-path')
     parser.add_argument('--data')
+    parser.add_argument('--input', choices=('usb','split','ps2'), default='usb')
     parser.add_argument('--test', type=Path)
     parser.add_argument('--user-profile', type=Path)
     args = parser.parse_args()

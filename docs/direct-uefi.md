@@ -30,7 +30,11 @@ python3 tools/modern-pc.py out/efi-vm/GTOS-UEFI.raw --profile issue8 --display n
 ```
 
 自动验证从 QMP 核对处理器、内存和 PCI 设备，检查交接与运行日志，获取 1920×1080
-桌面，发送 M 键打开硬件监视器并比较画面。超时、仅有固件活动或仅看到加载器文字都算失败。
+桌面，移动鼠标并右击弹出菜单，发送 M 键打开硬件监视器并比较画面。
+默认 `--input usb` 关闭 i8042，键盘和鼠标均接在 xHCI 上。
+`--input split` 把键鼠分别接到两个 PCIe 桥后的独立控制器，经各自的第 9 号根端口
+启动，拔插键盘并连续移动鼠标至事件环回绕，再验证菜单与键盘操作。
+`--input ps2` 用于旧键盘回归。超时、仅有固件活动或仅看到加载器文字都算失败。
 `qemu` 专用参数还启用 NVMe 读取、PAE 高页读写回收与 TCG 的 MTRR 兼容配置。
 BSP 执行通用调度，另七核运行内核工作队列。
 
@@ -48,11 +52,21 @@ make direct-efi DIRECT_EFI_PROFILE=log DIRECT_EFI_OUT=out/efi-log
   真机包不启用虚拟机专用的 MTRR 重设或 NVMe 扫描。不要把 `qemu` 或 `test-high` 用于真机。
 - 如遇黑屏，换用 **log** 单独试启动。交接前保留约 6 秒以拍摄 GOP 完整基址、行跨度、
   分辨率和内核入口。内核日志显示 `BOOT LOG PAUSED` 后按空格继续。
-  当前键盘路径依赖 PS/2 或固件兼容支持，固件菜单能用 USB 键盘不保证内核也能用。
+  查找 `USB XHCI READY`、`USB KEYBOARD`、`USB MOUSE`。进入桌面后按 M 再按 B
+  也能翻看启动日志，PCI NET、SATA、NVME、VIDEO 只表示在总线上发现设备。
   有可用的 COM1 时可另收 115200 8N1。无串口时以屏幕照片和阶段号为准。
 - 若没有画面，记录主板型号、BIOS、显卡、显示器所接端口、最后可见阶段、
   Above 4G Decoding 和 ReBAR 的当前值，以及同目录 `identity.json` 中的镜像摘要。
   可分别试独显和主板已有的视频输出，不必先更改固件设置。
+
+## USB 键盘和鼠标
+
+UEFI 交接后由内核管理 xHCI。支持主板直连、符合 USB HID Boot 协议的键盘、相对鼠标和
+USB 无线接收器，可在桌面或日志暂停页拔插。每个控制器最多同时启用 8 台设备，
+每台使用至多 2 个启动接口。普通 PS/2 输入仍可用。纯蓝牙配对、外接 USB 集线器、
+仅有厂商自定义报告的设备及 USB 存储均不在此驱动范围内。
+若未检测到设备，请优先使用主板背面的 USB 口并重新插入。诊断时请拍下
+`USB XHCI`、`USB HID` 和带设备 ID、端口号的几行。日志不记录具体键入字符。
 
 ## 定位黑屏
 

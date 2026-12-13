@@ -22,6 +22,7 @@ gtos::drivers::MouseDriver::MouseDriver(InterruptsManager *manager, MouseEventHa
 gtos::drivers::MouseDriver::~MouseDriver() {}
 
 void gtos::drivers::MouseDriver::Activate() {
+    if (commandport.Read() == 0xFF) return; // No i8042 on USB-only systems.
     offset = 0;
     buttons = 0;
     for (uint32_t n = 0; n < 100000 && (commandport.Read() & 2); ++n) {
