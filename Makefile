@@ -211,7 +211,7 @@ DIRECT_EFI_OUT ?= out/direct-efi
 DIRECT_EFI_PROFILE ?= live
 .PHONY: direct-efi
 direct-efi: GTOS.bin apps/catch.gtapp obj/native/fault.elf obj/native/peer.elf obj/browser-probe/browser-probe.elf
-	$(PYTHON) tools/build-direct-uefi.py --profile "$(DIRECT_EFI_PROFILE)" --output "$(DIRECT_EFI_OUT)"
+	$(PYTHON) tools/build-direct-uefi.py --profile "$(DIRECT_EFI_PROFILE)" --output "$(DIRECT_EFI_OUT)" $(if $(DIRECT_EFI_BROWSER),--browser-package "$(DIRECT_EFI_BROWSER)")
 
 # Explicit opt-in live image: original BIOS recipes and runtime wrapper stay intact.
 # UEFI_LIVE_BUILD_ARGS accepts helper/module paths for an extracted toolchain.

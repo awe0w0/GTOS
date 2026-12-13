@@ -43,11 +43,49 @@ def machine(args, work):
              '-device', 'nvme,drive=os,serial=GTOSUEFI,bootindex=1',
              '-debugcon', 'file:'+str(work/'debugcon.log'), '-global', 'isa-debugcon.iobase=0xe9',
              '-serial', 'file:'+str(work/'serial.log'), '-display', args.display]
+    if 'chromium.img' in record['sha256']:
+        # Keep firmware boot and app data on distinct controllers. The guest
+        # can write the private profile, never the packaged volume.
+        image = disk.with_name('chromium.img')
+        sha = hashlib.sha256()
+        with image.open('rb') as source:
+            for chunk in iter(lambda: source.read(1024*1024), b''):
+                sha.update(chunk)
+        if sha.hexdigest() != record['sha256'][image.name]:
+            raise ValueError('GTOS Chromium image mismatch')
+        qemu[qemu.index('nvme,drive=os,serial=GTOSUEFI,bootindex=1')] = 'virtio-blk-pci,drive=os,bootindex=1'
+        private = work/'desktop.img'
+        with image.open('rb') as source, private.open('xb') as target:
+            shutil.copyfileobj(source, target)
+        # Restore only the writable LittleFS tail. An old profile cannot
+        # substitute a different Chromium ELF or change the packaged resources.
+        profile = getattr(args, 'user_profile', None)
+        if profile and profile.exists():
+            if not profile.is_file() or profile.is_symlink() or profile.stat().st_size != 64*1024*1024:
+                raise ValueError('invalid GTOS desktop profile')
+            with private.open('r+b') as target, profile.open('rb') as source:
+                target.seek(-64*1024*1024, 2)
+                shutil.copyfileobj(source, target)
+        qemu += ['-drive', 'if=none,id=apps,format=raw,file='+str(private),
+                 '-device', 'nvme,drive=apps,serial=GTOSCHROME',
+                 '-chardev', 'socket,id=files,path='+str(work/'hostfs.sock')+',server=on,wait=off'
+                 + (',logfile='+str(work/'hostfs.log') if args.test else ''),
+                 '-device', 'isa-serial,chardev=files,index=1']
     if args.profile == 'issue8':
         qemu += ['-device', 'secondary-vga,vgamem_mb=16']
     if args.test:
         qemu += ['-qmp', 'unix:'+str(work/'qmp.sock')+',server=on,wait=off']
     return qemu, memory, record
+
+
+def export_profile(work, target):
+    """Publish just the 64 MiB LittleFS partition after QEMU has stopped."""
+    source = work/'desktop.img'
+    if source.stat().st_size != 320868352 or target.is_symlink():
+        raise ValueError('unexpected GTOS profile or source')
+    with source.open('rb') as disk, target.open('xb') as volume:
+        disk.seek(-64*1024*1024, 2)
+        shutil.copyfileobj(disk, volume)
 
 
 if __name__ == '__main__':
@@ -61,6 +99,7 @@ if __name__ == '__main__':
     parser.add_argument('--library-path')
     parser.add_argument('--data')
     parser.add_argument('--test', type=Path)
+    parser.add_argument('--user-profile', type=Path)
     args = parser.parse_args()
     if args.test:
         import sys
@@ -68,8 +107,16 @@ if __name__ == '__main__':
         from direct_uefi_qemu import verify
         work = args.test.resolve()
         work.mkdir()
-        verify(*machine(args, work), work)
+        command, memory, record = machine(args, work)
+        record['restore'] = bool(args.user_profile and args.user_profile.exists())
+        verify(command, memory, record, work)
+        if 'chromium.img' in record['sha256']:
+            export_profile(work, work/'profile.bin')
     else:
         work = Path(tempfile.mkdtemp(prefix='gtos-uefi-'))
         print('Firmware variables and logs:', work, flush=True)
-        raise SystemExit(subprocess.call(machine(args, work)[0]))
+        command, _, record = machine(args, work)
+        status = subprocess.call(command)
+        if not status and 'chromium.img' in record['sha256']:
+            export_profile(work, work/'profile.bin')
+        raise SystemExit(status)

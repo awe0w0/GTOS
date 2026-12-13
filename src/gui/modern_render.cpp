@@ -2,7 +2,8 @@
 #include <gui/modern_desktop.h>
 using namespace gtos::gui;
 static const char *titles[] = {"Welcome", "Applications", "System monitor", "Appearance",
-                               "Catch", "Native image", "GTOS Shell", "Native window 1", "Native window 2",
+                               "Catch", "Native image", "GTOS Shell", "Files", "Notes", "Calculator",
+                               "Native window 1", "Native window 2",
                                "Native window 3", "Native window 4"};
 static const char *dockTitles[] = {"Home", "Apps", "Monitor", "Settings", "Catch"};
 static const uint32_t gamePalette[] = {0x101923, 0x182633, 0x243744, 0x354D5A, 0x517080, 0x809BA9,
@@ -94,8 +95,8 @@ void Landscape(gtos::drivers::Framebuffer &fb, bool day) {
 
 uint32_t IconColor(int32_t kind) {
     static const uint32_t colors[] = {0x3D7BF4, 0x7961DF, 0x098579, 0x4363A1, 0xBD5A28,
-                                      0xA44C98, 0x36435E};
-    return colors[kind <= ModernTerminal ? kind : ModernApplications];
+                                      0xA44C98, 0x36435E, 0xD59229, 0x15897D, 0x7861D2};
+    return kind == 24 ? 0x2675E8 : colors[kind <= ModernCalculator ? kind : ModernApplications];
 }
 } // namespace
 
@@ -113,7 +114,30 @@ void ModernDesktop::Draw() {
     imageScale = 0;
     fb.ResetClip();
     int32_t width = fb.Width(), height = fb.Height();
-    Landscape(fb, lightTheme);
+    if (!desk.saved.wallpaper)
+        Landscape(fb, lightTheme);
+    else {
+        bool sea = desk.saved.wallpaper == 1;
+        for (int y = 0; y < height; ++y)
+            fb.Rect(0, y, width, 1, Gradient(sea ? 0x103657 : 0x472956,
+                                           sea ? 0x77D8C1 : 0xFFAE82, y, height));
+        const uint32_t waves[] = {0x298A96, 0x17697C, 0x174D68, 0x11364E};
+        const uint32_t hills[] = {0xC86B78, 0x98496A, 0x623768, 0x372653};
+        int radius = height / 13;
+        for (int row = -radius; row <= radius; ++row) {
+            int dx = 0;
+            while ((dx+1)*(dx+1) + row*row <= radius*radius) ++dx;
+            fb.Rect(width*3/4-dx, height/4+row, 2*dx+1, 1, sea ? 0xB6F4DE : 0xFFDDAC);
+        }
+        for (int row = 0; row < 4; ++row)
+            for (int x = 0; x < width; ++x) {
+                int t = ((x * 1240 / width + row * 311) % 1400) - 700;
+                int arc = (t*t / 1000 - 245) * (row & 1 ? -1 : 1);
+                int top = height * (500 + 106*row + arc/2) / 1000;
+                fb.Rect(x, top, 1, height-top, sea ? waves[row] : hills[row]);
+            }
+    }
+    DrawWorkspace();
     fb.Rect(0, 0, width, ModernWindowManager::Top, lightTheme ? 0xEEF6FF : 0x101B30);
     paint.Icon(15, 6, 0, c.accent);
     paint.Text(42, 6, "GTOS", c.text);
@@ -173,6 +197,19 @@ void ModernDesktop::Draw() {
         if (composer.Active())
             DrawComposition();
     }
+    if (desk.moving >= 0 && (mouseX != desk.startX || mouseY != desk.startY))
+        DrawShortcut(desk.moving, mouseX-46, mouseY-28);
+    if (desk.menu) {
+        const char *actions[] = {"New file", "Files", "Wallpaper", "Arrange icons"};
+        paint.Rounded(desk.menuX, desk.menuY, 180, 136, 10, c.panel);
+        for (int i = 0; i < 4; ++i) {
+            int y = desk.menuY + i * 34;
+            if (ModernRect{desk.menuX,y,180,34}.Contains(mouseX,mouseY))
+                paint.Rounded(desk.menuX + 4, y + 2, 172, 30, 7, c.raised);
+            paint.Text(desk.menuX + 18, y + 8, Label(actions[i]), c.text);
+        }
+    }
+    if (wm.Focused() == ModernNotes && !launcher && composer.Active()) DrawComposition();
     if (confirmRemove)
         DrawModal();
     int32_t mx = mouseX, my = mouseY;
@@ -195,7 +232,8 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
     paint.Rounded(r.x, r.y, r.w, r.h, window.maximized ? 0 : 11, c.panel);
     fb.Rect(r.x, r.y + 38, r.w, 1, c.line);
     paint.Icon(r.x + 14, r.y + 11, k, focus ? c.accent : c.muted);
-    paint.Text(r.x + 42, r.y + 11, k == ModernGame ? GameTitle() : Label(titles[k]),
+    paint.Text(r.x + 42, r.y + 11, k == ModernGame ? GameTitle() :
+               k >= ModernNative0 && windowViews[k - ModernNative0].large ? "Chromium" : Label(titles[k]),
                focus ? c.text : c.muted);
     int32_t bx = r.x + r.w - 98;
     if (focus && mouseY >= r.y && mouseY < r.y + ModernWindowManager::Title &&
@@ -226,6 +264,8 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
         DrawNativeImage(r);
     else if (k == ModernTerminal)
         DrawShell(r);
+    else if (k >= ModernFiles && k <= ModernCalculator)
+        DrawWorkspaceApp(k, r);
     else if (k >= ModernNative0 && k < ModernWindowCount)
         DrawNativeSlot(r, (uint32_t)(k - ModernNative0));
     fb.ResetClip();
@@ -264,18 +304,20 @@ void ModernDesktop::DrawApplications(const ModernRect &r) {
     int32_t x = r.x + 22;
     paint.Text(x, r.y + 53, Label("Your applications"), c.text);
     Button(r.x + r.w - 142, r.y + 44, 120, Label(liveSession ? "Reload RAM" : "Reload disk"));
-    paint.Text(x, r.y + 80,
-               liveSession ? Label("Live RAM apps reset at reboot. Internal disks are untouched.")
-                   : (store && store->Mounted()
-                          ? Label("Installed packages are saved on your dedicated app disk.")
-                          : Label("App disk unavailable. Nothing will be formatted automatically.")),
-               c.muted);
-    uint32_t count = store ? store->Count() : 0, visible = (r.h - 193) / 42;
+    for (int i = 0; i < Workspace::Tools; ++i) {
+        int start = x + (r.w - 44) * i / 4, w = (r.w - 44) / 4 - 5;
+        int kind = i ? ModernFiles + i - 1 : 24;
+        paint.Rounded(start, r.y + 82, w, 42, 8, c.raised);
+        paint.Icon(start + 8, r.y + 94, kind, !i && !browserEnabled ? c.muted : IconColor(kind));
+        paint.Text(start + 32, r.y + 94, !i && !browserEnabled ? Label("Unavailable") : ToolName(i),
+                   !i && !browserEnabled ? c.muted : c.text);
+    }
+    uint32_t count = store ? store->Count() : 0, visible = (r.h - 224) / 42;
     if (!visible)
         visible = 1;
     uint32_t first = selected >= visible ? selected - visible + 1 : 0;
     if (!count) {
-        paint.Rounded(x, r.y + 114, r.w - 44, r.h - 222, 8, c.raised);
+        paint.Rounded(x, r.y + 134, r.w - 44, r.h - 242, 8, c.raised);
         paint.Icon(x + 19, r.y + 135, 4, c.accent, 2);
         paint.Text(x + 72, r.y + 129, Label("Start with a little play"), c.text);
         paint.Text(x + 72, r.y + 154, Label("Install the Catch package from your boot media."),
@@ -286,7 +328,7 @@ void ModernDesktop::DrawApplications(const ModernRect &r) {
             const gtos::storage::AppInfo *a = store->Get(i);
             if (!a)
                 break;
-            int32_t y = r.y + 105 + row * 42;
+            int32_t y = r.y + 136 + row * 42;
             paint.Rounded(x, y, r.w - 44, 38, 5, i == selected ? c.raised : c.panel);
             if (i == selected)
                 fb.Rect(x, y + 7, 3, 24, c.accent);
@@ -451,8 +493,10 @@ void ModernDesktop::DrawSettings(const ModernRect &r) {
             paint.Outline(px - 2, r.y + 186, 200, 74, c.accent);
         paint.Text(px, r.y + 266, Label(i ? "Light" : "Dark"), c.text);
     }
-    paint.Text(x, r.y + 302, Label("C Language    T Theme"), c.muted);
-    paint.Text(x, r.y + 326, Label("Tab Switch windows    [ Minimize    ] Maximize"), c.muted);
+    paint.Text(x, r.y + 284, Label("Wallpaper"), c.muted);
+    const char *scenes[] = {"Mountains", "Ocean", "Sunset"};
+    for (unsigned i = 0; i < 3; ++i)
+        Button(x + 136*i, r.y + 308, 130, Label(scenes[i]), desk.saved.wallpaper == i);
     const char *status = liveSession ? "Live settings stay in RAM until reboot" :
         preferencesPersisted
             ? (settingsConfirmed ? "Settings saved" : "Settings loaded")
@@ -542,6 +586,10 @@ ModernRect ModernDesktop::NativeContentRect(const ModernRect &r,
         const int32_t availableWidth = r.w - 16, availableHeight = r.h - 56;
         if (availableWidth <= 0 || availableHeight <= 0) return out;
         int32_t width = view.width, height = view.height;
+        if (browserEnabled && availableWidth > width && availableHeight > height) {
+            height = height * availableWidth / width;
+            width = availableWidth;
+        }
         if (width > availableWidth) {
             height = height * availableWidth / width;
             width = availableWidth;
@@ -689,11 +737,14 @@ void ModernDesktop::DrawLauncher() {
             paint.Rounded(x + 10, ry, 310, 38, 9, c.raised);
         if (active)
             paint.Rounded(x + 10, ry + 9, 3, 20, 1, c.accent);
-        int32_t kind = item == LauncherShell ? (int32_t)ModernTerminal : (item < 4 ? item : 4);
+        int32_t kind = item == LauncherShell ? (int32_t)ModernTerminal :
+            item >= LauncherTool ? (item == LauncherTool ? 24 : ModernFiles + item - LauncherTool - 1)
+                                 : (item < 4 ? item : 4);
         paint.Rounded(x + 20, ry + 6, 26, 26, 7, IconColor(kind));
         paint.Icon(x + 24, ry + 10, kind, 0xFFFFFF);
         const char *title = item < 4 ? Label(titles[item]) :
-                            item == LauncherShell ? titles[ModernTerminal] : AppTitle(store->Get(item - 4));
+                            item == LauncherShell ? titles[ModernTerminal] :
+                            item >= LauncherTool ? ToolName(item - LauncherTool) : AppTitle(store->Get(item - 4));
         fb.SetClip(x + 57, ry + 4, 251, 31);
         paint.Text(x + 57, ry + 9, title, c.text);
         fb.ResetClip();

@@ -44,14 +44,31 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(tree, out, work, profile):
+def build(tree, out, work, profile, browser_package=None):
     def run(*args):
         subprocess.run(args, cwd=work, check=True)
 
     kernel = (tree/'GTOS.bin').read_bytes()
     entry, pages, segments = load_plan(kernel)
     options = 'GTOS live uefi pae'
-    if profile in ('qemu', 'test-high'):
+    browser = None
+    if browser_package:
+        if profile != 'qemu':
+            raise ValueError('the browser NVMe disk is only supported by the PC VM')
+        # This image contains the GTOS x86 ChromeMain executable, resources and a split profile.
+        digest_expected = 'dc2bdf1592c2422dfcb321c932d82c3c1d8a39d851c0e9b3307230554f29d9f8'
+        sha = hashlib.sha256()
+        with (browser_package/'assets.img').open('rb') as source, (out/'chromium.img').open('xb') as target:
+            for part in iter(lambda: source.read(1024*1024), b''):
+                sha.update(part)
+                target.write(part)
+        if sha.hexdigest() != digest_expected:
+            raise ValueError('GTOS Chromium package identity mismatch')
+        browser = sha.hexdigest()
+        options = ('GTOS uefi pae tcg-reset-mtrrs desktop-browser chromium-browser content-assets '
+                   'content-profile-write content-threads content-nvme content-image-file '
+                   'content-split-profile content-profile-small-blocks content-assets-large-blocks host-files')
+    elif profile in ('qemu', 'test-high'):
         options += ' tcg-reset-mtrrs nvme-files pae-probe'
     if profile == 'log':
         options += ' bootlog serial'
@@ -114,6 +131,8 @@ def build(tree, out, work, profile):
     manifest = dict(options=options, entry=hex(entry), kernel_pages=pages, profile=profile,
                     sha256={**{k: digest(v) for k, v in payload.items()},
                             efi.name: digest(pe), disk.name: digest(disk.read_bytes())})
+    if browser:
+        manifest['sha256']['chromium.img'] = browser
     (out/'identity.json').write_text(json.dumps(manifest, indent=2)+'\n')
     print(json.dumps(manifest))
 
@@ -123,8 +142,9 @@ if __name__ == '__main__':
     parser.add_argument('--tree', type=Path, default=ROOT)
     parser.add_argument('--profile', choices=('live', 'log', 'qemu', 'test-high'), default='live',
                         help='test-high is a headless QEMU physical readback fixture only')
+    parser.add_argument('--browser-package', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
-        build(args.tree.resolve(), args.output.resolve(), Path(tmp).resolve(), args.profile)
+        build(args.tree.resolve(), args.output.resolve(), Path(tmp).resolve(), args.profile, args.browser_package)

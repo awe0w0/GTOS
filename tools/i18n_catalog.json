@@ -963,5 +963,170 @@
     "id": "GTOSShell",
     "en": "GTOS Shell",
     "zh-CN": "GTOS Shell"
+  },
+  {
+    "id": "WorkspaceParentFolder",
+    "en": "Parent folder",
+    "zh-CN": "上一层"
+  },
+  {
+    "id": "WorkspaceChromium",
+    "en": "Chromium",
+    "zh-CN": "Chromium"
+  },
+  {
+    "id": "WorkspaceChrome",
+    "en": "Chrome",
+    "zh-CN": "Chrome"
+  },
+  {
+    "id": "WorkspaceFiles",
+    "en": "Files",
+    "zh-CN": "文件管理器"
+  },
+  {
+    "id": "WorkspaceNotes",
+    "en": "Notes",
+    "zh-CN": "记事本"
+  },
+  {
+    "id": "WorkspaceCalculator",
+    "en": "Calculator",
+    "zh-CN": "运算器"
+  },
+  {
+    "id": "WorkspaceNewfile",
+    "en": "New file",
+    "zh-CN": "新建文件"
+  },
+  {
+    "id": "WorkspaceWallpaper",
+    "en": "Wallpaper",
+    "zh-CN": "桌面图"
+  },
+  {
+    "id": "WorkspaceArrangeicons",
+    "en": "Arrange icons",
+    "zh-CN": "整理图标"
+  },
+  {
+    "id": "WorkspaceMountains",
+    "en": "Mountains",
+    "zh-CN": "星空"
+  },
+  {
+    "id": "WorkspaceOcean",
+    "en": "Ocean",
+    "zh-CN": "绿河"
+  },
+  {
+    "id": "WorkspaceSunset",
+    "en": "Sunset",
+    "zh-CN": "红日"
+  },
+  {
+    "id": "WorkspaceSavefailed",
+    "en": "Save failed",
+    "zh-CN": "保存失败"
+  },
+  {
+    "id": "WorkspaceSessiononly",
+    "en": "Session only",
+    "zh-CN": "内存中"
+  },
+  {
+    "id": "WorkspaceSaving",
+    "en": "Saving...",
+    "zh-CN": "保存中"
+  },
+  {
+    "id": "WorkspaceSaved",
+    "en": "Saved",
+    "zh-CN": "已保存"
+  },
+  {
+    "id": "WorkspaceInvalidinput",
+    "en": "Invalid input",
+    "zh-CN": "运算错误"
+  },
+  {
+    "id": "WorkspaceIntegermode",
+    "en": "Integer mode",
+    "zh-CN": "整数运算"
+  },
+  {
+    "id": "WorkspaceDelete",
+    "en": "Delete",
+    "zh-CN": "删除"
+  },
+  {
+    "id": "WorkspaceRename",
+    "en": "Rename",
+    "zh-CN": "改名"
+  },
+  {
+    "id": "WorkspaceDeletethisfile",
+    "en": "Delete this file?",
+    "zh-CN": "删除此文件？"
+  },
+  {
+    "id": "WorkspaceDesktop",
+    "en": "Desktop",
+    "zh-CN": "桌面"
+  },
+  {
+    "id": "WorkspaceThisPC",
+    "en": "This PC",
+    "zh-CN": "此电脑"
+  },
+  {
+    "id": "WorkspaceReadonly",
+    "en": "Read only",
+    "zh-CN": "只读"
+  },
+  {
+    "id": "WorkspaceStoragefull",
+    "en": "Storage full",
+    "zh-CN": "文件数已满"
+  },
+  {
+    "id": "WorkspaceDesktopfiles",
+    "en": "Desktop files",
+    "zh-CN": "桌面文件"
+  },
+  {
+    "id": "WorkspaceCopytext",
+    "en": "Copy text",
+    "zh-CN": "存到桌面"
+  },
+  {
+    "id": "WorkspaceVolumes",
+    "en": "Volumes",
+    "zh-CN": "磁盘分区"
+  },
+  {
+    "id": "WorkspaceReading",
+    "en": "Reading...",
+    "zh-CN": "读取中"
+  },
+  {
+    "id": "WorkspaceReadonlypreview",
+    "en": "Read only preview",
+    "zh-CN": "文本预读"
+  },
+  {
+    "id": "WorkspaceEmptyfolder",
+    "en": "Empty folder",
+    "zh-CN": "空文件夹"
+  },
+  {
+    "id": "WorkspaceBrowserunavailable",
+    "en": "Browser unavailable",
+    "zh-CN": "Chromium 无法启动"
+  },
+  {
+    "id": "WorkspaceStartingChromium",
+    "en": "Starting Chromium...",
+    "zh-CN": "正在启动 Chromium..."
   }
 ]

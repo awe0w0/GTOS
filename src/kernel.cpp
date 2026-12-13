@@ -598,6 +598,76 @@ static void ProbeNvme(PeripheralComponentInterconnectController& pci,
                ? "NVME DMA REAP PASS\n" : "NVME DMA REAP FAIL\n");
 }
 static storage::FileStore *contentVolume;
+static storage::FileStore *desktopVolume;
+
+static void LoadDesktop(gui::ModernDesktop &desktop, int height) {
+    if (!desktopVolume) return;
+    auto &desk = desktop.Files();
+    const uint32_t owner = 0xFFFFFFFEU;
+    int fd = desktopVolume->Open(owner, "/desktop.dat", storage::FileStore::Read);
+    if (fd == LFS_ERR_NOENT) {
+        desk.stored = true;
+        return;
+    }
+    if (fd < 0) {
+        desk.saveError = true;
+        return;
+    }
+    const int size = sizeof(desk.saved);
+    bool ok = desktopVolume->Size(owner, fd) == size &&
+              desktopVolume->ReadFile(owner, fd, &desk.saved, size) == size && desk.Valid();
+    if (desktopVolume->Close(owner, fd) || !ok) {
+        desk.Reset(height);
+        desk.saveError = true;
+        printf("UI DESKTOP PROFILE REJECTED\n");
+        return;
+    }
+    desk.stored = true;
+    printf("UI DESKTOP RESTORED\n");
+}
+
+static void SaveDesktop(gui::ModernDesktop &desktop, uint32_t now) {
+    auto &desk = desktop.Files();
+    if (!desktopVolume || !desk.stored || !desk.dirty || now - desk.changedAt < 35) return;
+    const uint32_t owner = 0xFFFFFFFEU;
+    const int size = sizeof(desk.saved);
+    int fd = desktopVolume->Open(owner, "/desktop.new", storage::FileStore::Write |
+                                 storage::FileStore::Create | storage::FileStore::Truncate);
+    bool ok = false;
+    if (fd >= 0) {
+        bool written = desktopVolume->WriteFile(owner, fd, &desk.saved, size) == size;
+        ok = !desktopVolume->Close(owner, fd) && written &&
+             !desktopVolume->Rename("/desktop.new", "/desktop.dat");
+    }
+    desk.dirty = false;
+    desk.saveError = !ok;
+    desktop.WorkspaceChanged();
+    printf(ok ? "UI DESKTOP SAVED\n" : "UI DESKTOP SAVE FAILED\n");
+}
+
+// Optional, polling-only VM channel. No host disk or filesystem driver gets
+// write access. Disconnects time out without blocking the desktop or IRQs.
+static void ServiceHostFiles(gui::ModernDesktop &desktop, uint32_t now) {
+    auto &desk = desktop.Files();
+    if (!desk.host || !desk.waiting) return;
+    const uint16_t port = 0x2F8;
+    for (unsigned n = 0; n < 128 && desk.request[desk.sent]; ++n) {
+        if (!(SerialRead(port+5) & 32)) break;
+        SerialWrite(port, desk.request[desk.sent++]);
+    }
+    for (unsigned n = 0; n < 256 && (SerialRead(port+5) & 1); ++n) {
+        if (desk.Receive(SerialRead(port))) {
+            desktop.WorkspaceChanged();
+            return;
+        }
+    }
+    if (now - desk.pendingSince > 600) {
+        LogValue("UI HOST TIMEOUT BYTES ", desk.received);
+        desk.waiting = false;
+        desk.failed = true;
+        desktop.WorkspaceChanged();
+    }
+}
 static process::NativeFiles *contentVolumeFiles;
 static bool AllocateContentCaches(storage::FileStore::BlockCaches& caches) {
     uint32_t address = 0;
@@ -701,6 +771,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         info.type == LFS_TYPE_DIR && nativeRuntime.AttachFiles(volume->files)) {
         contentVolume = &volume->store;
         contentVolumeFiles = &volume->files;
+        if (splitProfile && writable) desktopVolume = &profileStore;
         LogValue("CONTENT ASSET BLOCK BYTES ",blockBytes);
         LogValue("CONTENT ASSET CACHE PAGES ",volume->caches.length / 4096);
         if (splitProfile) {
@@ -1356,20 +1427,21 @@ int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t pare
 }
 static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &gdt,
                                      InterruptsManager& interrupts, const CpuInfo& cpu,
-                                     const memory::MultibootInfo *boot, bool chromium) {
+                                     const memory::MultibootInfo *boot, bool chromium, bool launchOnly = false) {
+    const bool deferred = chromium && BootOption(boot, "desktop-browser");
     const bool httpFixture = BootOption(boot, "content-http-fixture");
     const bool tcpFixture = BootOption(boot, "content-tcp-fixture");
     const bool webProxy = BootOption(boot, "content-web-proxy");
     const bool useTcp = tcpFixture || webProxy;
     const bool fileImage = BootOption(boot, "content-image-file");
-    const bool chromiumLocalHome = BootOption(boot, "chromium-local-home");
+    const bool chromiumLocalHome = deferred || BootOption(boot, "chromium-local-home");
     if (chromiumLocalHome && (!chromium || useTcp)) return false;
     if (chromium && (!fileImage || !BootOption(boot, "content-profile-write") ||
                      !BootOption(boot, "content-threads") || httpFixture || tcpFixture))
         return false;
     const uint32_t count = fileImage ? (httpFixture ? 1U : 0U) : (httpFixture ? 2U : 1U);
     const uint32_t moduleCount = boot->flags & (1u << 3) ? boot->moduleCount : 0;
-    if (moduleCount != count || (count && !boot->modules) ||
+    if (moduleCount != (deferred ? 4U : count) || (count && !boot->modules) ||
         (httpFixture && useTcp) || (tcpFixture && webProxy))
         return false;
     const auto *modules = (const memory::MultibootModule *)boot->modules;
@@ -1432,7 +1504,9 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         chromiumLocalHome ? sizeof(chromiumLocalLaunch) : sizeof(chromiumLaunch))
         : webProxy ? sizeof(proxyLaunch) : tcpFixture ? sizeof(tcpLaunch)
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
-    if (chromium) {
+    if (!environment.Assign(launchArguments, launchBytes - 1)) return false;
+    if (launchOnly && (!deferred || nativeRuntime.OccupiedSlots())) return false;
+    if (chromium && !launchOnly) {
         using BrowserSocketStorage = process::NativeLoopback::BrowserStorage;
         const uint32_t pages = (sizeof(BrowserSocketStorage) + 4095) / 4096;
         uint32_t address = 0;
@@ -1452,7 +1526,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         LogValue("CONTENT LOOPBACK SOCKET PAGES ", pages);
         LogValue("CONTENT LOOPBACK SOCKET LIMIT ", process::NativeLoopback::BrowserMaximumSockets);
     }
-    if (!environment.Assign(launchArguments, launchBytes - 1) ||
+    if (!launchOnly && (
         (chromium && (!contentVolumeFiles || !nativeLoopback.AttachFiles(*contentVolumeFiles))) ||
         ((chromium || httpFixture || useTcp || BootOption(boot, "content-loopback")) &&
          !nativeRuntime.AttachLoopback(nativeLoopback)) ||
@@ -1463,8 +1537,10 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         !nativeLoopback.AttachSharedMemory(nativeSharedMemory) ||
         !nativeRuntime.AttachEvents(nativeEvents) ||
         !nativeRuntime.AttachSharedMemory(nativeSharedMemory) ||
-        !nativeRuntime.Activate(tasks, gdt, paging, frames, process::NativeFpSse2, true))
+        !nativeRuntime.Activate(tasks, gdt, paging, frames, process::NativeFpSse2, true)))
         return false;
+    if (deferred && !launchOnly) return true;
+    contentShellEntered = false;
     contentShellFreeBeforeLaunch = frames.getStatistics().freeFrames;
     if (fileImage) {
         if (!contentVolume) return false;
@@ -1760,7 +1836,9 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
             Panic("PAE HIGH MEMORY MAP", "E27");
         LogValue("PAE PHYSICAL ADDRESS BITS ", addressBits);
     }
+    const bool desktopBrowser = BootOption(mbi, "desktop-browser") && BootOption(mbi, "chromium-browser");
     const bool liveBoot = BootOption(mbi, "live");
+    const bool ramSession = liveBoot || desktopBrowser;
     const bool uefiBoot = BootOption(mbi, "uefi");
     const bool diagnosticBoot = BootOption(mbi, "bootlog") || BootOption(mbi, "verbose");
     graphicsActive = uefiBoot;
@@ -1777,7 +1855,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         graphicsActive = true; // EFI has no guaranteed legacy text framebuffer.
         printf("BOOT FIRMWARE UEFI X64\n");
     }
-    if (liveBoot) {
+    if (ramSession) {
         AdvancedTechnologyAttachment::DisableWritesForLiveBoot();
         printf("LIVE ATA WRITES DISABLED\n");
     }
@@ -1802,7 +1880,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     bool physicalOK = memory::RunPhysicalMemorySelfTest(frames);
     printf(physicalOK ? "PHYSICAL SELFTEST PASS\n" : "PHYSICAL SELFTEST FAIL\n");
     uint32_t heapAddress = 0;
-    const uint32_t heapPages = 1024;
+    const uint32_t heapPages = desktopBrowser ? 2048 : 1024;
     if (!frames.allocateContiguous(heapPages, heapAddress))
         Panic("NO HEAP RAM", "E02");
     MemoryManager heap(heapAddress, heapPages * 4096);
@@ -3501,12 +3579,12 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     bool workersPrepared = apsPrepared && workers.Prepare(cpuStartup, frames,
         BootOption(mbi, "tcg-reset-mtrrs"), contentApplicationProcessor);
     CpuStartupReport apReport = cpuStartup.GetReport();
-    BootStage("B04", liveBoot ? "RAM STORAGE" : "STORAGE");
+    BootStage("B04", ramSession ? "RAM STORAGE" : "STORAGE");
     AdvancedTechnologyAttachment disk(0x1F0, true);
     // PIT below is 100 Hz. IF-clear boot uses finite polling; runtime gets 5 s.
     if (!disk.ConfigureWaitClock(DiskWaitTicks,500U)) Panic("ATA WAIT CLOCK", "E05");
     storage::BlockDevice *dataDisk = &disk;
-    if (liveBoot) {
+    if (ramSession) {
         // No Identify, read, or write is issued to any internal ATA disk.
         storage::LiveBlockDevice *ramDisk = new storage::LiveBlockDevice;
         if (!ramDisk) Panic("LIVE RAM STORAGE ALLOCATION", "E06");
@@ -3514,9 +3592,9 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     }
     storage::AppStore store(dataDisk);
     bool diskOK = store.Mount();
-    if (liveBoot && !diskOK) Panic("LIVE RAM STORAGE FORMAT", "E07");
+    if (ramSession && !diskOK) Panic("LIVE RAM STORAGE FORMAT", "E07");
     printf(diskOK ? "APP STORE MOUNT OK\n" : "APP STORE UNAVAILABLE\n");
-    if (liveBoot) {
+    if (ramSession) {
         printf("LIVE RAM STORAGE READY\n");
         bool installed = false;
         if ((mbi->flags & (1 << 3)) && mbi->moduleCount) {
@@ -3566,7 +3644,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     }
     storage::SettingsStore settings(dataDisk);
     bool settingsWritable = settings.Load();
-    printf(liveBoot ? "SETTINGS RAM SESSION ONLY\n"
+    printf(ramSession ? "SETTINGS RAM SESSION ONLY\n"
                     : (settingsWritable ? "SETTINGS READY\n" : "SETTINGS SESSION ONLY\n"));
     LogValue("SETTINGS LOCALE ", (uint32_t)settings.Current().locale);
     LogValue("SETTINGS THEME ", (uint32_t)settings.Current().theme);
@@ -3600,7 +3678,7 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
             if (!highVideo) printf("FB CONFIGURED\n");
             if (contentBoot && (contentAssetsReady || contentNvme))
                 largeWindowBacking = new unsigned char[3 * GTOS_WINDOW_LARGE_BYTES];
-            modern = new gui::ModernDesktop(&framebuffer, &store, &settings, liveBoot,
+            modern = new gui::ModernDesktop(&framebuffer, &store, &settings, ramSession,
                                             &process::NativeSurfaceBank::Instance(),
                                             &process::NativeWindows::Instance(),
                                             largeWindowBacking
@@ -3784,6 +3862,9 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
                 !largeWindowBacking ||
                 !StartContentApplication(tasks, gdt, interrupts, cpu.GetInfo(), mbi, chromiumBoot)) {
                 printf(chromiumBoot ? "CHROMIUM BROWSER LIMITED\n" : "CONTENT SHELL LIMITED\n");
+            } else if (desktopBrowser) {
+                modern->BrowserReady();
+                printf("CHROMIUM DESKTOP READY\n");
             } else if (contentApplicationProcessor) {
                 const uint32_t maximum = wideContentAp
                     ? process::NativeRuntime::MaximumApplicationProcessors : 1;
@@ -3835,12 +3916,44 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
     }
     bootScreenEnabled = false;
     printf("DESKTOP READY\n");
+    if (modern && desktopBrowser) {
+        LoadDesktop(*modern, framebuffer.Height());
+        if (BootOption(mbi, "host-files")) {
+            SerialWrite(0x2F9, 0);
+            SerialWrite(0x2FB, 0x80);
+            SerialWrite(0x2F8, 1);
+            SerialWrite(0x2F9, 0);
+            SerialWrite(0x2FB, 3);
+            // Permit a single QEMU receive burst to fill up to 14 FIFO bytes.
+            SerialWrite(0x2FA, 0xC7);
+            SerialWrite(0x2FC, 3);
+            modern->Files().host = true;
+            modern->Files().Fetch(0, 0, tasks.Ticks());
+        }
+    }
     bool runtimeChecked = false;
     InitializeWorkerDemo(workers);
     for (;;) {
         ServiceWorkerDemo(workers, tasks.Ticks());
         ServiceNativeDemo(tasks);
+        const bool hadBrowser = contentShellId != 0;
         ServiceContentApplication(chromiumBoot);
+        if (desktopBrowser && modern) {
+            if (hadBrowser && !contentShellId) modern->BrowserReady();
+            if (!contentShellId && modern->TakeBrowserRequest()) {
+                memory::InterruptGuard guard;
+                if (!StartContentApplication(tasks, gdt, interrupts, cpu.GetInfo(), mbi, true, true)) {
+                    printf("CHROMIUM BROWSER LAUNCH FAILED\n");
+                    modern->BrowserReady(true);
+                } else if (workersStarted && contentApplicationProcessor &&
+                           !nativeRuntime.ApplicationProcessorStatistics().processorCount) {
+                    const uint32_t maximum = wideContentAp
+                        ? process::NativeRuntime::MaximumApplicationProcessors : 1;
+                    LogValue("CONTENT AP SCHEDULER WORKERS ",
+                             nativeRuntime.EnableApplicationProcessors(workers, maximum));
+                }
+            }
+        }
         if (!runtimeChecked && sleeper.State() == TaskTerminated &&
             yielder.State() == TaskTerminated) {
             runtimeChecked = true;
@@ -3880,9 +3993,13 @@ extern "C" void kernelMain(const void *multiboot, uint32_t magic) {
         snapshot.diskOK = diskOK;
         for (uint32_t i = 0; i < 13; ++i)
             snapshot.vendor[i] = cpu.GetInfo().vendor[i];
-        if (modern)
+        if (modern) {
+            if (desktopBrowser) {
+                ServiceHostFiles(*modern, snapshot.ticks);
+                SaveDesktop(*modern, snapshot.ticks);
+            }
             modern->Update(snapshot);
-        else
+        } else
             desktop.Update(snapshot);
 #if defined(GTOS_NATIVE_RECLAIM)
         // The desktop has now re-synced against the reclaimed bank, so this is the

@@ -79,6 +79,7 @@ ModernDesktop::ModernDesktop(gtos::drivers::Framebuffer *f, gtos::storage::AppSt
     }
     pinyinInput = locale == gtos::i18n::SimplifiedChinese;
     Clear(0);
+    desk.Reset(fb.Height());
     wm.Open(ModernWelcome);
     Trace(locale == gtos::i18n::SimplifiedChinese ? "UI LOCALE zh-CN\n" : "UI LOCALE en\n");
     Trace(lightTheme ? "UI THEME light\n" : "UI THEME dark\n");
@@ -212,8 +213,8 @@ void ModernDesktop::OnKeyModifiers(uint8_t modifiers) {
     keyboardModifiers = modifiers;
 }
 void ModernDesktop::OnMouseDown(uint8_t b) {
-    if (b == 1)
-        Queue(3, b);
+    if (b == 1 || b == 2)
+        Queue(b == 1 ? 3 : 6, b);
 }
 void ModernDesktop::OnMouseUp(uint8_t b) {
     if (b == 1)
@@ -234,6 +235,8 @@ void ModernDesktop::OnMouseMove(int8_t x, int8_t y) {
     Queue(5, 0);
 }
 void ModernDesktop::CancelCapture() {
+    desk.moving = -1;
+    desk.menu = false;
     leftDown = false;
     dragKind = -1;
     resizing = false;
@@ -333,6 +336,7 @@ void ModernDesktop::SyncNativeWindows() {
             if (view.width <= GTOS_WINDOW_LARGE_WIDTH && view.height <= GTOS_WINDOW_LARGE_HEIGHT &&
                 windowProvider->CopyLargeFrame(view.handle, view.frameGeneration, largeWindowFrame,
                                                view.width * view.height * 4)) {
+                if (view.handle != largeWindowHandle) Trace("UI CHROMIUM FRAME\n");
                 largeWindowHandle = view.handle;
                 largeWindowGeneration = view.frameGeneration;
                 changed = true;
@@ -352,8 +356,14 @@ void ModernDesktop::SyncNativeWindows() {
             windowHandles[slot] = view.handle;
             const auto kind = (ModernWindowKind)(ModernNative0 + slot);
             wm.Open(kind);
-            if (view.large)
-                wm.Resize(kind, (int32_t)view.width + 16, (int32_t)view.height + 56);
+            if (view.large) {
+                int zoom = browserEnabled && fb.Width() >= view.width * 2U + 16 &&
+                           fb.Height() >= view.height * 2U + 148 ? 2 : 1;
+                int width = view.width * zoom + 16, height = view.height * zoom + 56;
+                wm.Resize(kind, width, height);
+                if (browserEnabled)
+                    wm.Move(kind, ((int)fb.Width()-width)/2, ((int)fb.Height()-height)/2);
+            }
             changed = true;
         } else if (view.frameGeneration != previousGeneration ||
                    view.lifecycle != previousLifecycle) {
@@ -601,6 +611,12 @@ uint32_t ModernDesktop::LauncherItems(uint8_t *out) const {
             out[count++] = i;
     if (gtos::i18n::ContainsAsciiFold(windowTitles[ModernTerminal], query))
         out[count++] = LauncherShell;
+    static const char *names[] = {"Chromium", "Files", "Notes", "Calculator"};
+    for (uint32_t i = browserEnabled ? 0 : 1; i < Workspace::Tools; ++i)
+        if ((i == Workspace::Browser && gtos::i18n::ContainsAsciiFold("Chrome", query)) ||
+            gtos::i18n::ContainsAsciiFold(ToolName(i), query) ||
+            gtos::i18n::ContainsAsciiFold(names[i], query))
+            out[count++] = LauncherTool + i;
     if (store)
         for (uint32_t i = 0; i < store->Count(); ++i)
             if (gtos::i18n::ContainsAsciiFold(AppTitle(store->Get(i)), query) ||
@@ -615,11 +631,25 @@ void ModernDesktop::LauncherActivate(uint8_t item) {
         Open((ModernWindowKind)item);
     else if (item == LauncherShell)
         Open(ModernTerminal);
+    else if (item >= LauncherTool)
+        ActivateTool(item - LauncherTool);
     else {
         selected = item - 4;
         Launch();
     }
 }
+void ModernDesktop::LaunchBrowser() {
+    for (uint32_t i = 0; i < ModernNativeCount; ++i)
+        if (windowHandles[i] && windowViews[i].large) {
+            Open((ModernWindowKind)(ModernNative0 + i));
+            return;
+        }
+    if (!browserEnabled || browserBusy) return;
+    browserFailed = false;
+    browserRequest = browserBusy = true;
+    Trace("UI CHROMIUM LAUNCH\n");
+}
+
 void ModernDesktop::Key(uint8_t k, bool down, uint8_t modifiers) {
     const uint8_t typed = k;
     const int32_t focused = wm.Focused();
@@ -736,6 +766,55 @@ void ModernDesktop::Key(uint8_t k, bool down, uint8_t modifiers) {
             return;
         }
     }
+    if (desk.menu && k == 27) {
+        desk.menu = false;
+        return;
+    }
+    if (focused == ModernNotes && k != '\t') {
+        DocumentKey(typed, modifiers);
+        return;
+    }
+    if (focused == ModernCalculator && k != '\t' && k != 27 && k != '[' && k != ']') {
+        desk.Calculate(k);
+        return;
+    }
+    if (focused == ModernFiles && !desk.local && !desk.waiting) {
+        if (desk.reading && (k == 0x83 || k == 0x84)) {
+            unsigned &at = desk.previewOffset;
+            unsigned size = gtos::i18n::ByteLength(desk.preview);
+            for (int n = 0; n < 16; ++n) {
+                if (k == 0x83 && at) {
+                    --at;
+                    while (at && (desk.preview[at] & 0xc0) == 0x80) --at;
+                } else if (k == 0x84 && at < size) {
+                    unsigned next = at + gtos::i18n::Decode(desk.preview + at, size - at).bytes;
+                    if (next < size) at = next;
+                }
+            }
+            return;
+        }
+        if (!desk.reading && (k == 0x83 || k == 0x84 || k == '\n' ||
+                             k == gtos::drivers::KeyPageUp || k == gtos::drivers::KeyPageDown)) {
+            if (k == 0x83 && desk.selected) --desk.selected;
+            if (k == 0x84 && desk.selected + 1 < desk.count) ++desk.selected;
+            if (k == '\n' && desk.selected < desk.count)
+                WorkspaceClick(ModernFiles,180,98+32*desk.selected);
+            if (k == gtos::drivers::KeyPageDown && desk.more)
+                desk.Fetch(desk.directory, desk.page + Workspace::PageSize, state.ticks);
+            if (k == gtos::drivers::KeyPageUp && desk.page)
+                desk.Fetch(desk.directory, desk.page - Workspace::PageSize, state.ticks);
+            return;
+        }
+        if (k == '\b' || (k == 27 && desk.reading)) {
+            if (desk.reading) desk.reading = false;
+            else desk.Fetch(desk.parent, 0, state.ticks);
+            return;
+        }
+        if (k == gtos::drivers::KeyF5) {
+            desk.Fetch(desk.directory, desk.page, state.ticks);
+            return;
+        }
+    }
     if (focused == ModernTerminal && k != '\t') {
         if (k == 27) Close(ModernTerminal);
         else commandShell.Key(typed);
@@ -799,7 +878,19 @@ void ModernDesktop::Key(uint8_t k, bool down, uint8_t modifiers) {
         launcherSelected = 0;
         return;
     }
-    if (k == '1' || k == 'h')
+    if (k == 'b' && browserEnabled)
+        LaunchBrowser();
+    else if (k == 'f')
+        ActivateTool(Workspace::Files);
+    else if (k == 'k')
+        ActivateTool(Workspace::Calculator);
+    else if (k == 'n')
+        NewDocument();
+    else if (k == 'w') {
+        desk.saved.wallpaper = (desk.saved.wallpaper + 1) % 3;
+        desk.Changed(state.ticks);
+        Trace("UI WALLPAPER\n");
+    } else if (k == '1' || k == 'h')
         Open(ModernWelcome);
     else if (k == '2' || k == 'm')
         Open(ModernMonitor);
@@ -835,6 +926,53 @@ void ModernDesktop::Key(uint8_t k, bool down, uint8_t modifiers) {
 void ModernDesktop::Pointer(const Input &e) {
     const int32_t x = e.x, y = e.y;
     needsDraw = true;
+    if (e.type == 6) {
+        if (!windowCapture && !launcher && !confirmRemove && wm.Hit(x,y) < 0 &&
+            wm.WorkArea().Contains(x,y)) {
+            CancelCapture();
+            desk.menu = true;
+            desk.menuX = x + 184 > (int)fb.Width() ? (int)fb.Width() - 184 : x;
+            desk.menuY = y + 196 > (int)fb.Height() ? (int)fb.Height() - 196 : y;
+        }
+        return;
+    }
+    if (desk.menu && e.type == 3) {
+        desk.menu = false;
+        if (ModernRect{desk.menuX,desk.menuY,180,136}.Contains(x,y)) {
+            int row = (y - desk.menuY) / 34;
+            if (row == 0) NewDocument();
+            if (row == 1) ActivateTool(Workspace::Files);
+            if (row == 2) Open(ModernSettings);
+            if (row == 3) {
+                for (int i = 0; i < Workspace::Tools + Workspace::Documents; ++i) {
+                    int rows = ((int)fb.Height() - 104) / 90;
+                    desk.saved.icons[i] = {12 + i / rows * 100, 45 + i % rows * 90};
+                }
+                desk.Changed(state.ticks);
+            }
+        }
+        return;
+    }
+    if (desk.moving >= 0 && e.type == 4) {
+        int i = desk.moving;
+        CancelCapture();
+        if (x - desk.startX > 4 || desk.startX - x > 4 ||
+            y - desk.startY > 4 || desk.startY - y > 4) {
+            if (wm.Hit(x,y) < 0 && wm.WorkArea().Contains(x,y)) {
+                int px = x - 46, py = y - 28;
+                if (px > (int)fb.Width() - 92) px = (int)fb.Width() - 92;
+                if (py > (int)fb.Height() - 132) py = (int)fb.Height() - 132;
+                desk.saved.icons[i] = {px < 0 ? 0 : px, py < 32 ? 32 : py};
+                desk.Changed(state.ticks);
+                Trace("UI SHORTCUT MOVED\n");
+            }
+        } else if (i < Workspace::Tools) ActivateTool(i);
+        else {
+            desk.active = i - Workspace::Tools;
+            ActivateTool(Workspace::Notes);
+        }
+        return;
+    }
     // A native capture outranks hit testing: move/up go to the original handle
     // even when the pointer left the window or Hit would be -1.
     if (windowCapture && windowProvider) {
@@ -1000,8 +1138,20 @@ void ModernDesktop::Pointer(const Input &e) {
         return;
     }
     int32_t hit = wm.Hit(x, y);
-    if (hit < 0)
+    if (hit < 0) {
+        for (int i = Workspace::Tools + Workspace::Documents - 1; i >= 0; --i) {
+            if ((!i && !browserEnabled) || (i >= Workspace::Tools &&
+                !desk.saved.docs[i - Workspace::Tools].name[0])) continue;
+            auto p = desk.saved.icons[i];
+            if (ModernRect{p.x,p.y,92,78}.Contains(x,y)) {
+                desk.moving = i;
+                desk.startX = x;
+                desk.startY = y;
+                break;
+            }
+        }
         return;
+    }
     ModernWindowKind k = (ModernWindowKind)hit;
     wm.Focus(k);
     // The focus changed on this press: give the window that just lost it its
@@ -1079,7 +1229,14 @@ void ModernDesktop::Pointer(const Input &e) {
     } else if (k == ModernApplications) {
         int32_t by = r.y + r.h - 68;
         ModernRect reload = {r.x + r.w - 142, r.y + 44, 120, 34};
-        if (reload.Contains(x, y))
+        if (y >= r.y + 82 && y < r.y + 124 && x >= r.x + 22 && x < r.x + r.w - 22) {
+            int index = (x - r.x - 22) * 4 / (r.w - 44);
+            if (index || browserEnabled) {
+                desk.moving = index;
+                desk.startX = x;
+                desk.startY = y;
+            }
+        } else if (reload.Contains(x, y))
             ReloadDisk();
         else if (y >= by && y < by + 34) {
             if (x >= r.x + 22 && x < r.x + 148)
@@ -1092,10 +1249,10 @@ void ModernDesktop::Pointer(const Input &e) {
                     confirmRemove = true;
                 }
             }
-        } else if (y >= r.y + 105 && y < r.y + r.h - 88 && x >= r.x + 20 && x < r.x + r.w - 20) {
-            uint32_t visible = (r.h - 193) / 42;
+        } else if (y >= r.y + 136 && y < r.y + r.h - 88 && x >= r.x + 20 && x < r.x + r.w - 20) {
+            uint32_t visible = (r.h - 224) / 42;
             uint32_t first = selected >= visible ? selected - visible + 1 : 0;
-            uint32_t i = first + (y - r.y - 105) / 42;
+            uint32_t i = first + (y - r.y - 136) / 42;
             if (store && i < store->Count())
                 selected = i;
         }
@@ -1110,6 +1267,13 @@ void ModernDesktop::Pointer(const Input &e) {
             ApplyLocale(gtos::i18n::SimplifiedChinese);
         else if (dark.Contains(x, y) || light.Contains(x, y))
             ApplyTheme(light.Contains(x, y));
+        else if (ModernRect{r.x + 24,r.y + 308,408,38}.Contains(x,y)) {
+            desk.saved.wallpaper = (x - r.x - 24) / 136;
+            desk.Changed(state.ticks);
+            Trace("UI WALLPAPER\n");
+        }
+    } else if (k >= ModernFiles && k <= ModernCalculator) {
+        WorkspaceClick(k, x - r.x, y - r.y);
     } else if (k == ModernGame) {
         ModernRect restart = {r.x + r.w - 114, r.y + 48, 90, 34};
         if (restart.Contains(x, y)) {
@@ -1163,6 +1327,7 @@ void ModernDesktop::Update(const SystemSnapshot &s) {
     if (overflow) {
         CancelComposition();
         overflow = false;
+        CancelCapture();
         leftDown = false;
         dragKind = -1;
         for (uint32_t i = 0; i < 256; ++i)

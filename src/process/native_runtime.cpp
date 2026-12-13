@@ -1756,6 +1756,9 @@ uint32_t NativeRuntime::Reap(bool childrenOnly) {
     if (!childrenOnly) {
         if (contentLaunch.owner && !FindLiveContentRoot(contentLaunch.owner)) {
             contentLaunch.ticket = 0;
+            contentLaunch.bootstrap = nullptr;
+            contentLaunch.context = nullptr;
+            contentLaunch.owner = 0;
             for (auto& child : contentLaunch.children) {
                 child.references = 0;
                 if (child.status.flags & GTOS_CONTENT_CHILD_REAPED) child = {};

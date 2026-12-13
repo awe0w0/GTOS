@@ -41,6 +41,44 @@ class BootImageTest(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 load_plan(image)
 
+    def test_browser_package_must_match_the_gtos_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            (work/'GTOS.bin').write_bytes(elf())
+            (work/'assets.img').write_bytes(b'not a GTOS Chrome package')
+            with self.assertRaisesRegex(ValueError, 'only supported'):
+                builder['build'](work, work, work, 'live', work)
+            with self.assertRaisesRegex(ValueError, 'package identity mismatch'):
+                builder['build'](work, work, work, 'qemu', work)
+            self.assertFalse((work/'identity.json').exists())
+
+    def test_vm_separates_browser_and_boot_disk(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            disk = work/'GTOS-UEFI.raw'
+            image = work/'chromium.img'
+            disk.write_bytes(b'boot')
+            image.write_bytes(b'app')
+            (work/'OVMF_VARS.fd').write_bytes(b'vars')
+            (work/'identity.json').write_text(json.dumps({'sha256': {
+                disk.name: builder['digest'](b'boot'), image.name: builder['digest'](b'app')}}))
+            args = argparse.Namespace(disk=disk, firmware=work, qemu='qemu-system-x86_64',
+                                      loader=None, data=None, profile='compact', display='none', test=None)
+            command, memory, _ = machine(args, work)
+            self.assertEqual(memory, 8192)
+            self.assertIn('virtio-blk-pci,drive=os,bootindex=1', command)
+            self.assertIn('nvme,drive=apps,serial=GTOSCHROME', command)
+            self.assertIn('if=none,id=apps,format=raw,file='+str(work/'desktop.img'), command)
+            self.assertNotIn(str(image), ' '.join(command))
+            (work/'desktop.img').write_bytes(b'user change')
+            self.assertEqual(image.read_bytes(), b'app')
+            second = work/'second'
+            second.mkdir()
+            image.write_bytes(b'bad')
+            with self.assertRaisesRegex(ValueError, 'Chromium image mismatch'):
+                machine(args, second)
+            self.assertFalse((second/'desktop.img').exists())
+
     def test_vm_checks_image_before_copying_firmware(self):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root)

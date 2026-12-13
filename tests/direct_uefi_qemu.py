@@ -64,10 +64,15 @@ def verify(command, memory, record, work):
                        'GTOS EFI E30 handoff', 'GTOS EFI E40 services exited',
                        'BOOT B01 HANDOFF', 'MULTIBOOT2 EFI HANDOFF', 'BOOT FIRMWARE UEFI X64',
                        'FB CONFIGURED', 'DESKTOP MODE FRAMEBUFFER', 'DESKTOP READY']
-            if record['profile'] in ('qemu','test-high'):
+            browser = 'chromium.img' in record['sha256']
+            if browser:
+                markers += ['CONTENT ASSET VOLUME READY', 'CHROMIUM DESKTOP READY']
+            elif record['profile'] in ('qemu','test-high'):
                 markers += ['NVME FILES READY', 'WORKER READY 00000007',
                             'PAE HIGH PAGE READ WRITE PASS', 'PAE HIGH FRAME REAP PASS']
-            markers += ['UI LOCALE zh-CN', 'NATIVE RUNTIME PASS', 'SCHEDULER RUNTIME PASS']
+            markers += ['UI LOCALE zh-CN', 'SCHEDULER RUNTIME PASS']
+            if not browser:
+                markers.append('NATIVE RUNTIME PASS')
             resumed = False
             while True:
                 lines = read()
@@ -107,6 +112,64 @@ def verify(command, memory, record, work):
             _, second = screen('monitor')
             changed = sum(a!=b for a,b in zip(first,second))
             assert changed>30000, changed
+            if browser:
+                assert 'CHROMIUM BROWSER ADMITTED' not in read()
+                call('send-key', keys=[dict(type='qcode',data='esc')])
+                time.sleep(.4)
+                def key(code):
+                    call('send-key', keys=[dict(type='qcode',data=code)], **{'hold-time':60})
+                    time.sleep(.22)
+                if record.get('restore'):
+                    assert 'UI DESKTOP RESTORED' in read()
+                    print('RESTORED PREVIOUS WORKSPACE', flush=True)
+                key('n')
+                key('h')
+                key('i')
+                time.sleep(.8)
+                assert 'UI DESKTOP SAVED' in read()
+                screen('notes')
+                key('esc')
+                key('w')
+                key('k')
+                for code in ('4','2','asterisk','2','ret'):
+                    key(code)
+                screen('calculator')
+                key('esc')
+                key('f')
+                time.sleep(1)
+                assert 'UI FILE MANAGER' in read()
+                for _ in range(70):
+                    if 'UI HOST VOLUMES' in read(): break
+                    time.sleep(.1)
+                screen('files')
+                assert 'UI HOST VOLUMES' in read()
+                key('ret')
+                for _ in range(220):
+                    if 'UI HOST DIRECTORY' in read(): break
+                    time.sleep(.1)
+                if 'UI HOST DIRECTORY' not in read():
+                    screen('failure')
+                    raise RuntimeError('volume did not open')
+                key('backspace')
+                for _ in range(100):
+                    if read().count('UI HOST VOLUMES') >= 2: break
+                    time.sleep(.1)
+                assert read().count('UI HOST VOLUMES') >= 2
+                key('esc')
+                key('3')
+                screen('applications')
+                key('b')
+                limit = time.monotonic() + 440
+                while 'UI CHROMIUM FRAME' not in read():
+                    if time.monotonic() > limit or any(x in read() for x in (
+                            'BROWSER LAUNCH FAILED', 'BROWSER EXIT', 'PANIC', 'BROWSER LIMITED')):
+                        screen('failure')
+                        raise RuntimeError('Chromium did not present')
+                    time.sleep(.4)
+                assert 'CHROMIUM BROWSER CPL3' in read()
+                assert 'CONTENT AP SCHEDULER WORKERS 00000007' in read()
+                time.sleep(6)
+                screen('chromium')
             call('quit')
             assert child.wait(timeout=10)==0
             print('DIRECT EFI DESKTOP PASS', memory, dimensions, 'changed RGB bytes', changed)

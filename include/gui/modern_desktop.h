@@ -1,6 +1,6 @@
 #ifndef GTOS_GUI_MODERN_DESKTOP_H
 #define GTOS_GUI_MODERN_DESKTOP_H
-#include <gui/modern_geometry.h>
+#include <gui/workspace.h>
 #include <gui/native_image.h>
 #include <gui/native_window.h>
 #include <gui/modern_painter.h>
@@ -37,6 +37,18 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     ModernPainter paint;
     ModernWindowManager wm;
     CommandShell commandShell;
+    Workspace desk;
+    const char *ToolName(uint32_t tool) const;
+    void ActivateTool(uint32_t tool);
+    void NewDocument(const char *initial = "");
+    void DocumentKey(uint8_t key, uint8_t modifiers);
+    void WorkspaceClick(ModernWindowKind kind, int32_t x, int32_t y);
+    void DrawWorkspace();
+    void DrawWorkspaceApp(ModernWindowKind kind, const ModernRect &r);
+    void DrawShortcut(uint32_t index, int32_t x, int32_t y);
+    void DrawDocument(const char *text, int x, int y, int w, int h, bool edit);
+    bool browserEnabled = false, browserRequest = false, browserBusy = false, browserFailed = false;
+    void LaunchBrowser();
     const NativeImageProvider *imageProvider;
     NativeImageSnapshot image, pendingImage;
     // Persistent native windows: additive to the image path above.
@@ -110,7 +122,7 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     void Remove();
     void Launch();
     void Notice(const char *text);
-    enum { LauncherCapacity = 5 + storage::AppStore::MaxApps, LauncherShell = 0xFF };
+    enum { LauncherCapacity = 5 + Workspace::Tools + storage::AppStore::MaxApps, LauncherTool = 0xF0, LauncherShell = 0xFF };
     uint32_t LauncherItems(uint8_t *out) const;
     void LauncherActivate(uint8_t item);
     void Draw();
@@ -140,6 +152,18 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     void SetInstaller(const uint8_t *data, uint32_t length);
     bool AttachShellDisk(storage::ReadableDisk &disk) { return commandShell.AttachDisk(disk); }
     void Update(const SystemSnapshot &snapshot);
+    Workspace &Files() { return desk; }
+    void WorkspaceChanged() { needsDraw = true; }
+    void BrowserReady(bool failed = false) {
+        browserEnabled = true;
+        browserBusy = false;
+        browserFailed = failed;
+    }
+    bool TakeBrowserRequest() {
+        bool requested = browserRequest;
+        browserRequest = false;
+        return requested;
+    }
     virtual void OnKeyDown(char c);
     virtual void OnKeyUp(char c);
     void OnKeyModifiers(uint8_t modifiers) override;

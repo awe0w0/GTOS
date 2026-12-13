@@ -1474,6 +1474,20 @@ static void BrowserWindowTests() {
         uppercase |= event.type == GTOS_INPUT_KEY_DOWN && event.code == 'A';
     }
     Check(pointer && letter && colon && uppercase, "browser receives physical pointer and URL keys");
+    desktop.BrowserReady();
+    desktop.OnMouseDown(1); // Release the native capture even across a maximize.
+    desktop.OnMouseUp(1);
+    OneUpdate(desktop);
+    Click(desktop, r.x + r.w - 56, r.y + 18);
+    const ModernRect zoom = desktop.Windows().Window(ModernNative0).bounds;
+    Check(zoom.w == 800, "maximize browser");
+    Click(desktop, zoom.x + zoom.w/2, zoom.y + 44 + (zoom.h - 56)/2);
+    int scaledCount = DrainEvents(bank, 88, (unsigned)handle, events, GTOS_INPUT_READ_LIMIT,
+                                  "browser reads scaled events");
+    bool mapped = false;
+    for (int i=0; i<scaledCount; ++i)
+        mapped |= events[i].type == GTOS_INPUT_POINTER_DOWN && events[i].x == 32 && events[i].y == 12;
+    Check(mapped, "scaled browser maps the center back to source pixels");
     bank.ReclaimOwner(88);
     OneUpdate(desktop);
     Check(!desktop.Windows().Window(ModernNative0).open, "browser reap removes the desktop window");
@@ -2401,6 +2415,97 @@ static void RunNativeWindows() {
         nativeGroups[i].run();
 }
 
+static void WorkspaceTests() {
+    drivers::Framebuffer fb;
+    Check(fb.Bind(Mode(800,600,3200),(uint8_t*)display,surface,800*600), "workspace screen");
+    ModernDesktop d(&fb,0);
+    pointerX = 770;
+    pointerY = 16;
+    auto &desk = d.Files();
+    d.BrowserReady();
+    Pump(d);
+    Key(d,'3');
+    ModernRect r = d.Windows().Window(ModernApplications).bounds;
+    Click(d,r.x+44,r.y+96);
+    Check(d.TakeBrowserRequest() && !d.TakeBrowserRequest(), "Chrome menu signals one launch");
+    Key(d,'b');
+    Check(!d.TakeBrowserRequest(), "no duplicate during launch");
+    Key(d,27);
+    Key(d,27);
+    MoveTo(d,50,150);
+    d.OnMouseDown(1);
+    MoveTo(d,650,340);
+    d.OnMouseUp(1);
+    Pump(d);
+    Check(desk.saved.icons[1].x == 604 && !d.Windows().Window(ModernFiles).open,
+          "drag moves the shortcut without opening it");
+    Click(d,650,340);
+    Check(d.Windows().Focused() == ModernFiles && desk.local, "open moved shortcut");
+    Key(d,27);
+    Key(d,'w');
+    Check(desk.saved.wallpaper == 1 && desk.dirty, "wallpaper stored");
+    MoveTo(d,400,130);
+    d.OnMouseDown(2);
+    Pump(d);
+    Click(d,430,143);
+    Check(d.Windows().Focused() == ModernNotes && desk.saved.docs[0].name[0], "new from context menu");
+    Type(d,"GTs");
+    Key(d,0x81);
+    Key(d,'O');
+    Check(Same(desk.saved.docs[0].text,"GTOs"), "note editing at caret");
+    Key(d,27);
+    Key(d,'f');
+    r = d.Windows().Window(ModernFiles).bounds;
+    Click(d,r.x+195,r.y+100);
+    Check(d.Windows().Focused() == ModernNotes && desk.cursor == 4, "document reopens");
+    r = d.Windows().Window(ModernNotes).bounds;
+    Click(d,r.x+240,r.y+62);
+    Key(d,27);
+    Check(desk.saved.docs[0].name[0], "delete can be canceled");
+    Click(d,r.x+240,r.y+62);
+    Key(d,'\n');
+    Check(!desk.saved.docs[0].name[0] && d.Windows().Focused() == ModernFiles, "confirm deletion");
+    Key(d,27);
+    Key(d,'k');
+    Type(d,"35*7=");
+    Check(desk.number == 245, "calculator product");
+    Type(d,"/0=");
+    Check(desk.mathError, "reject zero divisor");
+    Type(d,"C999999999+1=");
+    Check(desk.mathError, "reject overflow");
+    desk.host = true;
+    desk.Fetch(0,0,0);
+    Workspace::Header header = {0x31534647,desk.serial,0,0,1,sizeof(Workspace::Entry)};
+    Workspace::Entry drive = {37,128,1,"X:"};
+    for (unsigned i=0;i<sizeof(header);++i) desk.Receive(((uint8_t*)&header)[i]);
+    for (unsigned i=0;i<sizeof(drive);++i) desk.Receive(((uint8_t*)&drive)[i]);
+    Check(!desk.waiting && desk.count == 1 && desk.rows[0].id == 37, "host volume decoded");
+    desk.Fetch(37,0,1);
+    header.serial = desk.serial;
+    header.length = 50000;
+    for (unsigned i=0;i<sizeof(header);++i) desk.Receive(((uint8_t*)&header)[i]);
+    Check(desk.waiting && !desk.received && !desk.directory, "oversized reply rejected");
+    header.length = 4;
+    header.type = 2;
+    for (unsigned i=0;i<sizeof(header);++i) desk.Receive(((uint8_t*)&header)[i]);
+    for (int i=0;i<4;++i) desk.Receive("test"[i]);
+    Check(!desk.waiting && desk.reading && Same(desk.preview,"test"), "actual file preview");
+    Key(d,27);
+    desk.local = false;
+    Key(d,'f');
+    r = d.Windows().Window(ModernFiles).bounds;
+    Click(d,r.x+r.w-70,r.y+72);
+    Check(d.Windows().Focused() == ModernNotes && Same(desk.saved.docs[desk.active].text,"test"),
+          "preview copy creates an independent editable file");
+    Key(d,'!');
+    Check(Same(desk.preview,"test") && Same(desk.saved.docs[desk.active].text,"test!"),
+          "editing never changes the mounted source");
+    Check(desk.Valid(), "workspace can be restored");
+    desk.saved.wallpaper = 3;
+    Check(!desk.Valid(), "invalid workspace refused");
+    Output("GTOS workspace and host volume tests passed\n");
+}
+
 static void ShellTests() {
     drivers::Framebuffer f;
     Check(f.Bind(Mode(800, 600, 3200), (uint8_t *)display, surface, 800 * 600),
@@ -2449,6 +2554,7 @@ static void RunTests() {
     LocalizationTests();
     MinimumMonitorTests();
     ShellTests();
+    WorkspaceTests();
     NativeImageTests();
     RunNativeWindows();
     Output("Desktop/framebuffer safety and interaction tests passed\n");

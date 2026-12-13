@@ -70,3 +70,43 @@ python3 tools/modern-pc.py out/efi-high/GTOS-UEFI.raw --profile compact --displa
 
 此专项测试把帧缓冲重定向至 6 GiB 处的保留物理页，由 QMP 读取实际像素。
 它覆盖高地址传递、PAE 映射、绘制和输入响应。真实显卡的高位 BAR、DP 输出和主板固件仍需真机验证。
+
+## 带 Chromium 的中文桌面
+
+为 QEMU 指定包含 GTOS x86 ChromeMain 的 `content-package-cm224` 目录。
+构建器逐字节计算 `assets.img` 的 SHA-256，拒绝其他镜像。这份预编译输入需要单独提供。
+
+```sh
+make direct-efi DIRECT_EFI_PROFILE=qemu DIRECT_EFI_OUT=out/desktop \
+  DIRECT_EFI_BROWSER=/absolute/path/to/content-package-cm224
+python3 tools/modern-pc.py out/desktop/GTOS-UEFI.raw --profile compact
+```
+
+固件从只读 virtio 磁盘启动。NVMe 挂载经过校验的 Chromium 副本，启动器只从上次
+`--user-profile /path/to/profile.bin` 恢复末尾的 64 MiB LittleFS 个人卷。正常退出
+QEMU 后，命令行工具将这一卷保存到本次工作目录的 `profile.bin`。
+桌面文件、图标位置和壁纸通过临时文件重命名到 `/desktop.dat`。桌面上限为
+12 个文本文件，每个最多 2047 字节。其他 Live 应用商店和设置仍使用内存盘。
+
+### 在 Windows 上浏览本地盘
+
+本机交互启动器自动连接 COM2。手动使用 WSL 时，读取上面命令打印的工作目录，
+在 Windows 中用当前用户运行以下命令，将示例目录换成实际值。
+
+```powershell
+python tools/host_volumes.py /tmp/gtos-uefi-abc12345/hostfs.sock --distribution Ubuntu-20.04
+```
+
+GTOS 通过本机 UNIX 套接字请求目录页和文本预览。宿主只接受本会话的数字句柄，
+不接收路径或写入命令。默认范围是当前用户可访问的有盘符的本地固定盘和移动盘，
+跳过隐藏、系统、离线和重解析项。挂载服务只应连接自己的 GTOS 实例。拔盘后返回
+“此电脑”刷新卷列表。打开文本后可以复制预览内容到桌面，编辑副本不会改动原文件。
+不启动服务时，个人桌面仍可使用，主机目录不可用。
+
+桌面按 F、N、K、B 分别打开文件管理器、新建文本、打开整数运算器和启动 Chromium。
+按 W 切换壁纸。可以把应用列表中的工具拖到桌面，也可右击空白处整理图标。
+Chromium 默认打开本地首页，虚拟机未连接外网。
+
+`tests/host_volumes_test.py` 验证只读目录、分页、失效句柄和链接替换。
+`tests/direct_uefi_test.py` 覆盖镜像身份与磁盘分离。带浏览器的 QMP 测试
+还要求 Windows 端连接本次工作目录下的 `hostfs.sock`，实际打开一个卷并等待 Chromium 首帧。

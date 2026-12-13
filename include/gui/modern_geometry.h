@@ -18,8 +18,9 @@ enum ModernWindowKind {
     ModernGame,
     ModernImage,
     ModernTerminal,
-    // Persistent native windows; additive. The six kinds above keep their ids
-    // and the five dock cells are untouched.
+    ModernFiles,
+    ModernNotes,
+    ModernCalculator,
     ModernNative0,
     ModernNative1,
     ModernNative2,

@@ -162,6 +162,22 @@ void ModernPainter::Icon(int32_t x, int32_t y, uint32_t k, uint32_t c, uint32_t 
             fb.Rect(x + (2 + i) * s, y + (12 - i) * s, 2 * s, 2 * s, c);
         }
         fb.Rect(x + 9 * s, y + 12 * s, 7 * s, 2 * s, c);
+    } else if (k == 7) {
+        Rounded(x, y+3*s, 9*s, 7*s, 2*s, c);
+        Rounded(x, y+6*s, 18*s, 11*s, 2*s, c);
+    } else if (k == 8 || k == 9) {
+        Outline(x+2*s, y+s, 14*s, 16*s, c);
+        fb.Rect(x+5*s,y+4*s,8*s,2*s,c);
+        for (int i = 0; i < 2; ++i)
+            for (int j = 0; j < 3; ++j)
+                fb.Rect(x+(5+3*j)*s,y+(9+3*i)*s,(k == 8 ? 3 : 2)*s,(k == 8 ? 1 : 2)*s,c);
+    } else if (k == 24) {
+        for (int i = -8; i <= 8; ++i)
+            for (int j = -8; j <= 8; ++j) {
+                int d = i*i+j*j;
+                if (d <= 72 && (d <= 12 || d >= 25))
+                    fb.Rect(x+(8+i)*s,y+(8+j)*s,s,s,c);
+            }
     } else if (k >= 5) {
         Outline(x + s, y + 2 * s, 16 * s, 14 * s, c);
         fb.Rect(x + s, y + 5 * s, 16 * s, s, c);
