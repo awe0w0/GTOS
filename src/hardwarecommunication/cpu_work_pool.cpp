@@ -46,6 +46,7 @@ namespace {
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
     enum UserExecutionState { UserIdle, UserRequested, UserRunning, UserReturned };
     struct UserExecution {
+        memory::ProcessAddressSpace::FrameAudit audit;
         volatile uint32_t state, stopRequested;
         uint32_t directory, savedStack, processId, threadId, slot, faultAddress;
         memory::ProcessAddressSpace* space;
@@ -372,6 +373,9 @@ extern "C" uint32_t gtos_work_ap_trap(const CPUState* frame) {
         Store(worker->faultVector,frame->vector); Store(worker->faultError,frame->error);
         Store(worker->faultInstruction,frame->eip); Store(worker->faultAddress,address);
         SetState(*worker,CpuWorkerFaulted);
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        if (worker->user) worker->user->audit.Fault();
+#endif
     }
     for(;;)asm volatile("cli; hlt":::"memory");
 }
@@ -518,6 +522,10 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
     for(;;){
         asm volatile("cli":::"memory");
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+        if (worker->user && worker->user->audit.PendingWork()) {
+            SetState(*worker, CpuWorkerBusy);
+            worker->user->audit.Run();
+        }
         if (worker->user) RunUserExecution(*worker, *pool, stackTop);
 #endif
 #ifdef GTOS_CPU_WORK_POOL_TEST
@@ -555,6 +563,7 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
             for(uint32_t idlePoll=0;idlePoll<2000;++idlePoll){
                 if(__atomic_load_n(&worker->parkRequested,__ATOMIC_ACQUIRE))break;
 #ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+                if (worker->user && worker->user->audit.PendingWork()) break;
                 if (worker->user && __atomic_load_n(&worker->user->state, __ATOMIC_ACQUIRE) == UserRequested) {
 #ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
                     __atomic_fetch_add(&userWakeHits, 1U, __ATOMIC_RELAXED);
@@ -640,6 +649,30 @@ bool CpuWorkPool::Start(memory::KernelPaging& paging){
     // `started` is what admission keys off, so it must not survive a Start that reported a failure. The owner stays
     // published and every worker record, stack and table stays alive; only the claim to admit new work is withdrawn.
     if(error!=CpuWorkPoolOk)started=false;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    using Space = memory::ProcessAddressSpace;
+    if (started && shared->count && shared->pae && shared->workers[0]->user) {
+        Space::startFrameAudit = [](const Space& space) -> Space::FrameAudit* {
+            // Layout already owns the BSP interrupt guard. Prefer the last
+            // idle AP, leaving the first workers available for user slices.
+            if (space.kernel != activePool->paging || (Flags() & 0x200)) return nullptr;
+            for (uint32_t i = activePool->count; i; --i) {
+                Worker& worker = *activePool->workers[i - 1];
+                if (State(worker) != CpuWorkerIdle || !worker.user || Load(worker.parkRequested)
+                    || __atomic_load_n(&worker.user->state, __ATOMIC_ACQUIRE) != UserIdle
+                    || worker.queue.HasPending()) continue;
+                Space::FrameAudit& audit = worker.user->audit;
+                audit.space = &space;
+                __atomic_store_n(&audit.state, Space::FrameAudit::Pending, __ATOMIC_RELEASE);
+                // Finish can withdraw an unclaimed request even if the IPI
+                // failed. A worker which already claimed it must always join.
+                SendWake(activePool, worker.apicId);
+                return &audit;
+            }
+            return nullptr;
+        };
+    }
+#endif
     return error==CpuWorkPoolOk;
 }
 CpuWorkSubmitStatus CpuWorkPool::Submit(uint32_t apicId,const WorkRequest& request,CpuWorkTicket& ticket){
@@ -676,6 +709,9 @@ bool CpuWorkPool::CloseAdmission(){
     if(!OnBootstrapProcessor()){error=CpuWorkPoolBadState;return false;}
     // One-way and idempotent. Nothing in flight is disturbed: every issued ticket stays collectable and every
     // already-accepted job still runs to completion.
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+    if (shared == activePool) memory::ProcessAddressSpace::startFrameAudit = nullptr;
+#endif
     closed=true;
     return true;
 }

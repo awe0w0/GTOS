@@ -32,6 +32,11 @@ namespace gtos { namespace memory {
             space.WriteLeaf(address, value);
             return previous;
         }
+        static uint32_t ChangeFrame(ProcessAddressSpace& space, uint32_t slot, uint32_t frame) {
+            const uint32_t previous = space.pages[slot].frameNumber;
+            space.pages[slot].frameNumber = frame;
+            return previous;
+        }
         static uint32_t ChangePageAddress(ProcessAddressSpace& space, uint32_t slot, uint32_t address) {
             const uint32_t previous = space.pages[slot].address;
             space.pages[slot].address = address;
@@ -1192,6 +1197,16 @@ namespace {
             CHECK(first.GetLastError() == ProcessMemoryBadMapping);
             ProcessMemoryTest::ChangeLeaf(first, changedPage, original);
         }
+        // Keep each live PTE consistent with its record. Only the reverse
+        // index can reject these private mappings of the very same frame.
+        const uint32_t duplicate = ProcessMemoryTest::DataFrame(first, image);
+        const uint32_t savedFrame = ProcessMemoryTest::ChangeFrame(first, 5, duplicate >> 12);
+        ProcessMemoryTest::ChangeLeaf(first, changedPage, duplicate | (original & 4095));
+        CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(!first.Destroy() && first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangeFrame(first, 5, savedFrame);
+        ProcessMemoryTest::ChangeLeaf(first, changedPage, original);
+        CHECK(first.Seal());
         CHECK(ProcessMemoryTest::ChangePageAddress(first, 5, changedPage - 4096) == changedPage);
         CHECK(!first.SetDataReadOnly(image, 4096));
         CHECK(first.GetLastError() == ProcessMemoryBadMapping);

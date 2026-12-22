@@ -168,6 +168,17 @@ bool ProcessAddressSpace::KernelAlias(uint32_t address, uint32_t length, bool wr
         uint32_t mismatch = 0;
         if (kernel->pae) {
             const uint64_t* entries = reinterpret_cast<const uint64_t*>(table) + firstLeaf;
+            // Four consecutive identity aliases share the same flag masks.
+            // Check both words of every PAE entry, including high address bits.
+            for (; stop - page >= 4; page += 4, entries += 4) {
+                const uint32_t expected = (page << 12) | flags;
+                mismatch |= expected ^ ((uint32_t)entries[0] & lowMask);
+                mismatch |= (expected + 4096) ^ ((uint32_t)entries[1] & lowMask);
+                mismatch |= (expected + 8192) ^ ((uint32_t)entries[2] & lowMask);
+                mismatch |= (expected + 12288) ^ ((uint32_t)entries[3] & lowMask);
+                const uint64_t any = entries[0] | entries[1] | entries[2] | entries[3];
+                mismatch |= (uint32_t)(any >> 32) & highMask;
+            }
             for (; page < stop; ++page, ++entries) {
                 const uint64_t entry = *entries;
                 mismatch |= ((page << 12) | flags) ^ ((uint32_t)entry & lowMask);
@@ -627,33 +638,198 @@ bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
     }
     return true;
 }
-uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses,
-                                                       uint32_t* layoutFrames) const {
+ProcessAddressSpace::FrameAudit* (*ProcessAddressSpace::startFrameAudit)(const ProcessAddressSpace&) = nullptr;
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+static uint32_t completedFrameAudits;
+extern "C" uint32_t GtosCompletedFrameAudits() {
+    return __atomic_load_n(&completedFrameAudits, __ATOMIC_RELAXED);
+}
+#endif
+bool ProcessAddressSpace::FrameAudit::PendingWork() const {
+    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == Pending;
+}
+void ProcessAddressSpace::FrameAudit::Run() {
+    uint32_t expected = Pending;
+    if (!__atomic_compare_exchange_n(&state, &expected, Running, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+    const bool valid = space->AuditFrames();
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    __atomic_fetch_add(&completedFrameAudits, 1U, __ATOMIC_RELAXED);
+#endif
+    __atomic_store_n(&state, valid ? Passed : Failed, __ATOMIC_RELEASE);
+}
+void ProcessAddressSpace::FrameAudit::Fault() {
+    uint32_t expected = Running;
+    __atomic_compare_exchange_n(&state, &expected, Failed, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+bool ProcessAddressSpace::FrameAudit::Finish() {
+    uint32_t result = Pending;
+    if (__atomic_compare_exchange_n(&state, &result, Idle, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return space->AuditFrames();
+    while (result == Running) {
+        asm volatile("pause");
+        result = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+    }
+    __atomic_store_n(&state, Idle, __ATOMIC_RELEASE);
+    return result == Passed;
+}
+
+bool ProcessAddressSpace::AuditFrames() const {
+    // The two arrays remain sized and placed by capacity. Each check only
+    // initializes enough slots for its current ownership records.
+    const uint32_t slots = IndexSlots(pageCount);
+    uint32_t* layoutFrames = LayoutIndex(true);
+    frameIndexRanges[0] = frameIndexRanges[1] = {};
+    if (pageLimit > MaximumCapacityPages && pageCount) {
+        // File images and dynamic PAE allocations usually occupy separate
+        // runs below and above 4 GiB. Keep those runs in physical order if
+        // both fit the existing reverse index, including any holes.
+        uint32_t firstLow = 0xFFFFFFFFu, lastLow = 0;
+        uint32_t firstHigh = 0xFFFFFFFFu, lastHigh = 0;
+        for (uint32_t i = 0; i < pageCount; ++i) {
+            const uint32_t first = pages[i].frameNumber;
+            uint32_t last = first;
+            // A run contributes only its endpoints. Check every interior
+            // number and never combine the low and high physical banks.
+            if (pageCount - i >= 4 && pages[i + 1].frameNumber == first + 1
+                && pages[i + 2].frameNumber == first + 2 && pages[i + 3].frameNumber == first + 3
+                && HighFrame(first) == HighFrame(first + 3)) {
+                last += 3;
+                i += 3;
+            }
+            if (HighFrame(first)) {
+                if (first < firstHigh) firstHigh = first;
+                if (last > lastHigh) lastHigh = last;
+            } else {
+                if (first < firstLow) firstLow = first;
+                if (last > lastLow) lastLow = last;
+            }
+        }
+        const uint32_t lowCount = firstLow <= lastLow ? lastLow - firstLow + 1 : 0;
+        const uint32_t highCount = firstHigh <= lastHigh ? lastHigh - firstHigh + 1 : 0;
+        if (lowCount <= slots && highCount <= slots - lowCount) {
+            frameIndexRanges[0] = {firstLow, lowCount};
+            frameIndexRanges[1] = {firstHigh, highCount};
+        }
+    }
+    const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
+    ClearIndex(layoutFrames, directFrameSlots ? directFrameSlots : slots);
+    const bool useDirectFrameIndex = directFrameSlots != 0;
+    uint32_t checkedFrames = 0;
+    const Page* const records = pages;
+    for (uint32_t i = 0; i < pageCount; ++i) {
+        const Page& page = records[i];
+        uint32_t slot;
+        if (useDirectFrameIndex) {
+            const bool high = HighFrame(page.frameNumber);
+            slot = page.frameNumber - frameIndexRanges[high].first +
+                   (high ? frameIndexRanges[0].count : 0);
+            // Consecutive physical pages occupy consecutive slots even
+            // when the virtual mappings are fragmented. Only combine
+            // vacant slots. Repeated frames need both sharing checks.
+            uint32_t* const group = layoutFrames + slot;
+            if (pageCount - i >= 4 && directFrameSlots - slot >= 4
+                && HighFrame(page.frameNumber + 3) == high
+                && records[i + 1].frameNumber == page.frameNumber + 1
+                && records[i + 2].frameNumber == page.frameNumber + 2
+                && records[i + 3].frameNumber == page.frameNumber + 3
+                && !(group[0] | group[1] | group[2] | group[3])) {
+                group[0] = i + 1;
+                group[1] = i + 2;
+                group[2] = i + 3;
+                group[3] = i + 4;
+                i += 3;
+                continue;
+            }
+            const uint32_t record = layoutFrames[slot];
+            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
+                return false;
+        } else {
+            slot = LayoutHash(page.frameNumber, slots);
+            uint32_t count = 0;
+            while (layoutFrames[slot]) {
+                const Page& other = pages[layoutFrames[slot] - 1];
+                if (other.frameNumber == page.frameNumber) {
+                    if (!SharesFrame(page) || !SharesFrame(other)) return false;
+                    break;
+                }
+                if (++count == slots)
+                    return false;
+                slot = (slot + 1) & (slots - 1);
+            }
+        }
+        layoutFrames[slot] = i + 1;
+        if (!useDirectFrameIndex && i == checkedFrames) {
+            const uint32_t first = page.frameNumber;
+            const bool high = HighFrame(first);
+            uint32_t count = 1;
+            // Group only adjacent physical frames. Leaf identity and
+            // permissions still have an independent check for each record.
+            while (count < 64 && count < pageCount - i
+                && records[i + count].frameNumber == first + count
+                && HighFrame(records[i + count].frameNumber) == high)
+                ++count;
+            if (count >= 4) {
+                if (!ValidDataFrameRun(first, count)) return false;
+            } else {
+                count = 1;
+                if (!ValidDataFrame(first)) return false;
+            }
+            checkedFrames = i + count;
+        }
+    }
+    // The direct reverse index already sorts frames and marks holes. Walk
+    // each physical bank once, even when virtual pages were mapped out of
+    // order or several validated mappings share a frame.
+    if (directFrameSlots) {
+        const uint32_t* owned = layoutFrames;
+        for (const FrameIndexRange& range : frameIndexRanges) {
+            uint32_t next = 0;
+            while (next < range.count) {
+                if (!owned[next]) { ++next; continue; }
+                const uint32_t start = next++;
+                // Each occupied slot contains a one-based record number.
+                // After subtracting one, only a hole sets the high bit.
+                static_assert(MaximumContentFileCapacityPages < 0x80000000u, "bounded frame index");
+                while (range.count - next >= 4) {
+                    const uint32_t* group = owned + next;
+                    if (((group[0] - 1) | (group[1] - 1) | (group[2] - 1) | (group[3] - 1))
+                        & 0x80000000u) break;
+                    next += 4;
+                }
+                while (next < range.count && owned[next]) ++next;
+                if (!ValidDataFrameRun(range.first + start, next - start))
+                    return false;
+            }
+            owned += range.count;
+        }
+    }
+    return true;
+}
+
+uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const {
     const Page& initial = pages[first];
     if (!UserPage(initial.address) || initial.regionSlot || (initial.borrowedImage && !imageSource))
         return 0;
     const uint32_t tableIndex = (initial.address - UserBase) >> 21;
     const uint32_t table = tables[tableIndex], offset = layoutAddresses[tableIndex];
     const uint32_t leaf = (initial.address >> 12) & 511;
-    const FrameIndexRange& range = frameIndexRanges[0];
-    const uint32_t slot = initial.frameNumber - range.first;
-    if (!table || !offset || slot >= range.count) return 0;
+    if (!table || !offset) return 0;
 
     uint32_t count = pageCount - first;
     if (count > 512 - leaf) count = 512 - leaf;
-    if (count > range.count - slot) count = range.count - slot;
+    const uint32_t lowFrames = (uint32_t)(AddressLimit >> 12) - initial.frameNumber;
+    if (count > lowFrames) count = lowFrames;
     const uint32_t staticPages = (DynamicBase - initial.address) >> 12;
     if (count > staticPages) count = staticPages;
     uint32_t* const addressSlots = layoutAddresses + offset + leaf;
-    uint32_t* const frameSlots = layoutFrames + slot;
     const uint32_t* const entries = reinterpret_cast<const uint32_t*>(table) + 2 * leaf;
     const uint32_t flags = (uint32_t)PageEntry(0, false);
     const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
     const bool borrowed = initial.borrowedImage;
 
-    // Both indexes and the PAE leaf array advance by one position in this
-    // span. Keep the exact record, uniqueness and live PTE checks for every
-    // page. The caller still checks the occupied physical ranges afterwards.
+    // Check the live PAE entries and each virtual slot. The independent
+    // physical pass checks frame ownership, including repeated aliases.
     uint32_t checked = 0;
     for (; checked < count; ++checked) {
         const Page& page = pages[first + checked];
@@ -664,28 +840,25 @@ uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* l
         if (recordDifference | flagDifference) break;
         const uint32_t expectedLeaf = (number << 12) | flags;
         const uint32_t leafDifference = (entries[2 * checked] & ~hardwareBits) ^ expectedLeaf;
-        if (leafDifference | entries[2 * checked + 1] | addressSlots[checked] | frameSlots[checked]) return 0;
-        addressSlots[checked] = frameSlots[checked] = first + checked + 1;
+        if (leafDifference | entries[2 * checked + 1] | addressSlots[checked]) return 0;
+        addressSlots[checked] = first + checked + 1;
     }
     return checked;
 }
 
 template<bool IndexedPae>
-bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
-                                          uint16_t* sharedCounts, uint32_t& presentPages,
+bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, uint32_t& presentPages,
                                           bool& hasUnreservedDynamicPages) const {
     uint32_t* const layoutAddresses = (IndexedPae || denseLayoutAddresses)
         ? LayoutIndex(false) : nullptr;
-    const bool useDirectFrameIndex = IndexedPae || directFrameIndex;
     const Page* const records = pages;
     const uint32_t directoryShift = (IndexedPae || kernel->pae) ? 21 : 22;
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
-    uint32_t checkedFrames = 0;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = records[i];
         if (IndexedPae && page.address < DynamicBase && !page.region && !page.writable &&
             page.present && !HighFrame(page.frameNumber)) {
-            const uint32_t count = AuditReadOnlyImageSpan(i, layoutAddresses, layoutFrames);
+            const uint32_t count = AuditReadOnlyImageSpan(i, layoutAddresses);
             if (!count) return Fail(ProcessMemoryBadMapping);
             presentPages += count;
             i += count - 1;
@@ -693,29 +866,6 @@ bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrame
         }
         if (page.borrowedImage && (!imageSource || page.region || page.writable))
             return Fail(ProcessMemoryBadMapping);
-        uint32_t slot;
-        if (useDirectFrameIndex) {
-            const bool high = HighFrame(page.frameNumber);
-            slot = page.frameNumber - frameIndexRanges[high].first +
-                   (high ? frameIndexRanges[0].count : 0);
-            const uint32_t record = layoutFrames[slot];
-            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
-                return Fail(ProcessMemoryBadMapping);
-        } else {
-            slot = LayoutHash(page.frameNumber, slots);
-            uint32_t count = 0;
-            while (layoutFrames[slot]) {
-                const Page& other = pages[layoutFrames[slot] - 1];
-                if (other.frameNumber == page.frameNumber) {
-                    if (!SharesFrame(page) || !SharesFrame(other)) return Fail(ProcessMemoryBadMapping);
-                    break;
-                }
-                if (++count == slots)
-                    return Fail(ProcessMemoryBadMapping);
-                slot = (slot + 1) & (slots - 1);
-            }
-        }
-        layoutFrames[slot] = i + 1;
         if (page.region) {
             const int index = PageRegion(page);
             if (index < 0 || page.address < regions[index].base
@@ -748,24 +898,6 @@ bool ProcessAddressSpace::AuditPageRecords(uint32_t slots, uint32_t* layoutFrame
             const uint32_t offset = layoutAddresses[tableIndex];
             if (!offset || layoutAddresses[offset + index]) return Fail(ProcessMemoryBadMapping);
             layoutAddresses[offset + index] = i + 1;
-        }
-        if (!useDirectFrameIndex && i == checkedFrames) {
-            const uint32_t first = page.frameNumber;
-            const bool high = HighFrame(first);
-            uint32_t count = 1;
-            // Group only adjacent physical frames. Leaf identity and
-            // permissions still have an independent check for each record.
-            while (count < 64 && count < pageCount - i
-                && records[i + count].frameNumber == first + count
-                && HighFrame(records[i + count].frameNumber) == high)
-                ++count;
-            if (count >= 4) {
-                if (!ValidDataFrameRun(first, count)) return Fail(ProcessMemoryBadMapping);
-            } else {
-                count = 1;
-                if (!ValidDataFrame(first)) return Fail(ProcessMemoryBadMapping);
-            }
-            checkedFrames = i + count;
         }
         if (!table) return Fail(ProcessMemoryBadMapping);
         uint64_t leaf;
@@ -808,83 +940,23 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
                     && other.base < region.base + region.bytes))) return Fail(ProcessMemoryBadMapping);
         }
     }
-    // The two arrays remain sized and placed by capacity. Each check only
-    // initializes enough slots for its current ownership records.
+    // The BSP keeps IRQs masked, and neither pass can change the records,
+    // page tables or frame allocator. Join even on an invalid address before
+    // returning control to a caller that can reclaim or edit the mappings.
+    FrameAudit* audit = complete && pageCount >= 8192 && !remoteExecutions && startFrameAudit
+        ? startFrameAudit(*this) : nullptr;
+    if (!audit && !AuditFrames()) return Fail(ProcessMemoryBadMapping);
     const uint32_t slots = IndexSlots(pageCount);
-    uint32_t* layoutFrames = LayoutIndex(true);
-    frameIndexRanges[0] = frameIndexRanges[1] = {};
-    if (pageLimit > MaximumCapacityPages && pageCount) {
-        // File images and dynamic PAE allocations usually occupy separate
-        // runs below and above 4 GiB. Keep those runs in physical order if
-        // both fit the existing reverse index, including any holes.
-        uint32_t firstLow = 0xFFFFFFFFu, lastLow = 0;
-        uint32_t firstHigh = 0xFFFFFFFFu, lastHigh = 0;
-        for (uint32_t i = 0; i < pageCount; ++i) {
-            const uint32_t first = pages[i].frameNumber;
-            uint32_t last = first;
-            // A run contributes only its endpoints. Check every interior
-            // number and never combine the low and high physical banks.
-            if (pageCount - i >= 4 && pages[i + 1].frameNumber == first + 1
-                && pages[i + 2].frameNumber == first + 2 && pages[i + 3].frameNumber == first + 3
-                && HighFrame(first) == HighFrame(first + 3)) {
-                last += 3;
-                i += 3;
-            }
-            if (HighFrame(first)) {
-                if (first < firstHigh) firstHigh = first;
-                if (last > lastHigh) lastHigh = last;
-            } else {
-                if (first < firstLow) firstLow = first;
-                if (last > lastLow) lastLow = last;
-            }
-        }
-        const uint32_t lowCount = firstLow <= lastLow ? lastLow - firstLow + 1 : 0;
-        const uint32_t highCount = firstHigh <= lastHigh ? lastHigh - firstHigh + 1 : 0;
-        if (lowCount <= slots && highCount <= slots - lowCount) {
-            frameIndexRanges[0] = {firstLow, lowCount};
-            frameIndexRanges[1] = {firstHigh, highCount};
-        }
-    }
-    const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
-    ClearIndex(layoutFrames, directFrameSlots ? directFrameSlots : slots);
     uint32_t nonzeroLeaves = 0, presentPages = 0;
-    if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
-    if (!PrepareLayoutAddressIndex(slots)) return false;
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
-    // Use one fixed page-table format in the dense PAE audit. Both paths
-    // still validate every ownership record and every corresponding leaf.
-    const bool validPages = kernel->pae && denseLayoutAddresses && directFrameSlots
-        ? AuditPageRecords<true>(slots, layoutFrames, true, sharedCounts, presentPages, hasUnreservedDynamicPages)
-        : AuditPageRecords<false>(slots, layoutFrames, directFrameSlots != 0, sharedCounts, presentPages,
-                                  hasUnreservedDynamicPages);
+    const bool validPages = LayoutDirectories(complete ? &nonzeroLeaves : nullptr)
+        && PrepareLayoutAddressIndex(slots)
+        && (kernel->pae && denseLayoutAddresses
+            ? AuditPageRecords<true>(sharedCounts, presentPages, hasUnreservedDynamicPages)
+            : AuditPageRecords<false>(sharedCounts, presentPages, hasUnreservedDynamicPages));
+    if (audit && !audit->Finish()) return Fail(ProcessMemoryBadMapping);
     if (!validPages) return false;
-    // The direct reverse index already sorts frames and marks holes. Walk
-    // each physical bank once, even when virtual pages were mapped out of
-    // order or several validated mappings share a frame.
-    if (directFrameSlots) {
-        const uint32_t* owned = layoutFrames;
-        for (const FrameIndexRange& range : frameIndexRanges) {
-            uint32_t next = 0;
-            while (next < range.count) {
-                if (!owned[next]) { ++next; continue; }
-                const uint32_t start = next++;
-                // Each occupied slot contains a one-based record number.
-                // After subtracting one, only a hole sets the high bit.
-                static_assert(MaximumContentFileCapacityPages < 0x80000000u, "bounded frame index");
-                while (range.count - next >= 4) {
-                    const uint32_t* group = owned + next;
-                    if (((group[0] - 1) | (group[1] - 1) | (group[2] - 1) | (group[3] - 1))
-                        & 0x80000000u) break;
-                    next += 4;
-                }
-                while (next < range.count && owned[next]) ++next;
-                if (!ValidDataFrameRun(range.first + start, next - start))
-                    return Fail(ProcessMemoryBadMapping);
-            }
-            owned += range.count;
-        }
-    }
     // Unique addresses and exact leaves above account for every present page.
     // A larger table count means an unowned or nonpresent nonzero entry.
     if (complete && presentPages != nonzeroLeaves) return Fail(ProcessMemoryBadMapping);

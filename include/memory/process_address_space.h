@@ -10,6 +10,7 @@ namespace gtos { namespace process {
     class NativeSharedMemory;
     class NativeTcp;
 } }
+namespace gtos { namespace hardwarecommunication { class CpuWorkPool; } }
 namespace gtos { namespace memory {
     enum ProcessMemoryError : uint32_t {
         ProcessMemoryOk, ProcessMemoryBadState, ProcessMemoryBadRange,
@@ -47,7 +48,25 @@ namespace gtos { namespace memory {
         static const uint32_t MaximumRegions = 32;
         // Browser heaps, stacks and video buffers reserve independent ranges.
         static const uint32_t MaximumContentRegions = GTOS_VM_CONTENT_REGION_LIMIT;
+        // A single BSP request, stored permanently on an application processor.
+        // Only the frame index is written by the worker. The BSP owns the
+        // address index and joins before changing any mapping or allocator bit.
+        class FrameAudit {
+            friend class ProcessAddressSpace;
+            friend class gtos::hardwarecommunication::CpuWorkPool;
+            enum State : uint32_t { Idle, Pending, Running, Passed, Failed };
+            uint32_t state;
+            const ProcessAddressSpace* space;
+            bool Finish();
+        public:
+            bool PendingWork() const;
+            void Run();
+            void Fault();
+        };
     private:
+        friend class gtos::hardwarecommunication::CpuWorkPool;
+        static FrameAudit* (*startFrameAudit)(const ProcessAddressSpace&);
+        bool AuditFrames() const;
         friend class gtos::process::NativeFiles;
         friend class gtos::process::NativeLoopback;
         friend class gtos::process::NativeRuntime;
@@ -131,11 +150,9 @@ namespace gtos { namespace memory {
         bool LayoutRoot() const;
         bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
         bool PrepareLayoutAddressIndex(uint32_t slots) const;
-        uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses,
-                                       uint32_t* layoutFrames) const;
+        uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const;
         template<bool IndexedPae>
-        bool AuditPageRecords(uint32_t slots, uint32_t* layoutFrames, bool directFrameIndex,
-                              uint16_t* sharedCounts, uint32_t& presentPages,
+        bool AuditPageRecords(uint16_t* sharedCounts, uint32_t& presentPages,
                               bool& hasUnreservedDynamicPages) const;
         bool Layout(bool complete, bool* unreservedDynamicPages = nullptr) const;
         bool Range(uint32_t address, uint32_t length, bool writable) const;

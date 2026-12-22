@@ -10,6 +10,7 @@
 extern "C" uint8_t ApplicationProbeStart[], ApplicationProbeEnd[];
 #ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
 extern "C" uint32_t GtosUserWakeHits();
+extern "C" uint32_t GtosCompletedFrameAudits();
 #endif
 static_assert(GTOS_SYS_PROCESS_IDENTITY == 0x4718, "probe syscall");
 static_assert(GTOS_SYS_PROCESS_AVAILABLE_CPUS == 0x4719, "capacity syscall");
@@ -207,6 +208,36 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(pool.Start(paging) && pool.GetReport().readyWorkers == 7 && paging.enable() &&
             runtime.Activate(tasks, gdt, paging, frames, NativeFpSse2, true), "activate native scheduler on eight CPUs");
     const uint32_t baseline = frames.getStatistics().freeFrames;
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    static ProcessAddressSpace large;
+    const uint32_t count = 8193;
+    Require(large.PrepareContent(paging, frames, count, ProcessAddressSpace::DynamicLimit)
+            && large.MapNewRange(ProcessAddressSpace::UserBase, count * 4096, false)
+            && large.Seal(), "large PAE mapping on the shared kernel template");
+    const auto root = reinterpret_cast<const uint64_t*>(large.DirectoryAddress());
+    const auto user = reinterpret_cast<const uint64_t*>((uint32_t)root[1] & ~4095U);
+    auto last = reinterpret_cast<volatile uint64_t*>((uint32_t)user[16] & ~4095U);
+    Require(last[0] && !last[1], "one owned page in the final table");
+    last[1] = 0x20;
+    Require(!large.Seal() && large.GetLastError() == ProcessMemoryBadMapping,
+            "unowned nonzero leaf rejected while frame pass runs");
+    last[1] = 0;
+    const uint64_t leaf = last[0];
+    last[0] |= 2;
+    Require(!large.Destroy() && large.GetLastError() == ProcessMemoryBadMapping,
+            "changed permission blocks reclamation");
+    last[0] = leaf;
+    const uint32_t frame = (uint32_t)leaf & ~4095U;
+    Require(frames.free(frame) && !large.Seal() && large.GetLastError() == ProcessMemoryBadMapping,
+            "lost allocation rejected even with a matching PTE");
+    uint32_t restored = 0;
+    Require(frames.allocate(restored) && restored == frame, "restore frame before reclaim");
+    Require(large.Seal() && large.Destroy() && frames.getStatistics().freeFrames == baseline
+            && GtosCompletedFrameAudits(), "worker validates frames, joins on errors and before reclaim");
+    printf((char*)"APPLICATION FRAME AUDITS ");
+    printfHex32(GtosCompletedFrameAudits());
+    printf((char*)"\n");
+#endif
     const uint32_t markers[] = {0x11223344, 0x55667788, 0xa1b2c3d4};
     uint32_t ids[3] = {};
 #ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
