@@ -333,17 +333,28 @@ void ModernDesktop::SyncNativeWindows() {
         bool frameOnly = false;
         if (view.large && largeWindowFrame && view.frameGeneration &&
             (view.handle != largeWindowHandle || view.frameGeneration != largeWindowGeneration)) {
+            const unsigned retained = view.handle == largeWindowHandle ? largeWindowGeneration : 0;
+            NativeFrameDamage damage = {0, 0, view.width, view.height};
             if (view.width <= GTOS_WINDOW_LARGE_WIDTH && view.height <= GTOS_WINDOW_LARGE_HEIGHT &&
                 windowProvider->CopyLargeFrame(view.handle, view.frameGeneration, largeWindowFrame,
-                                               view.width * view.height * 4)) {
+                                               view.width * view.height * 4, retained, &damage)) {
                 if (view.handle != largeWindowHandle) Trace("UI CHROMIUM FRAME\n");
                 largeWindowHandle = view.handle;
                 largeWindowGeneration = view.frameGeneration;
                 frameOnly = previous == view.handle && old.large && old.width == view.width &&
                             old.height == view.height && old.lifecycle == view.lifecycle &&
                             wm.Focused() == (int32_t)(ModernNative0 + slot);
-                if (frameOnly) largeFrameDirty = true;
-                else changed = true;
+                if (frameOnly) {
+                    // Several publications can arrive within one display tick.
+                    if (!largeFrameDirty) largeDamage = damage;
+                    else {
+                        if (damage.left < largeDamage.left) largeDamage.left = damage.left;
+                        if (damage.top < largeDamage.top) largeDamage.top = damage.top;
+                        if (damage.right > largeDamage.right) largeDamage.right = damage.right;
+                        if (damage.bottom > largeDamage.bottom) largeDamage.bottom = damage.bottom;
+                    }
+                    largeFrameDirty = true;
+                } else changed = true;
             }
         }
         if (!view.frameGeneration) {
@@ -404,6 +415,7 @@ void ModernDesktop::ForgetNativeWindow(uint32_t slot) {
     RetireNativeSlot(slot);
     if (windowHandles[slot] == largeWindowHandle) {
         largeWindowHandle = largeWindowGeneration = 0;
+        largeFrameDirty = false;
     }
     windowHandles[slot] = 0;
     windowViews[slot] = NativeWindowView();

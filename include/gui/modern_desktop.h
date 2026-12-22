@@ -58,6 +58,7 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     unsigned char* largeWindowFrame;
     uint32_t largeWindowHandle, largeWindowGeneration;
     bool largeFrameDirty = false;
+    NativeFrameDamage largeDamage;
     uint32_t windowHandles[4];
     uint32_t windowCapture;
     uint32_t windowFocusHandle;

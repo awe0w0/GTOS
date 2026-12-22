@@ -1487,6 +1487,59 @@ static void BrowserWindowTests() {
         return true;
     };
     Check(compareFull(), "transparent client update matches a full repaint");
+
+    const auto region = [&](unsigned left, unsigned top, unsigned red, unsigned alpha) {
+        const GtosWindowFrameRegionRequest part{GTOS_WINDOW_ABI_VERSION, (unsigned)handle,
+                                                left, top, 1, 1, source};
+        arena.bytes[source] = red;
+        arena.bytes[source + 1] = arena.bytes[source + 2] = 0;
+        arena.bytes[source + 3] = alpha;
+        return request(GTOS_SYS_WINDOW_FRAME_REGION, &part, sizeof(part));
+    };
+    static unsigned char cached[total];
+    NativeFrameDamage refreshed;
+    Check(bank.CopyLargeFrame(handle, 2, cached, total, 0, &refreshed) &&
+          !refreshed.left && !refreshed.top && refreshed.right == create.width &&
+          refreshed.bottom == create.height, "a reader without a cache receives all pixels");
+    // An out-of-region sentinel distinguishes a partial copy from a full refresh.
+    cached[0] = 0x5e;
+    const unsigned untouched = (y + 12) * 800 + x + 32;
+    const uint32_t saved = display[untouched];
+    display[untouched] = 0x11223344;
+    Check(region(1, 1, 0x77, 255) == 0, "submit a single changed pixel");
+    Check(!bank.CopyLargeFrame(handle, 2, cached, total, 1, &refreshed) &&
+          !bank.CopyLargeFrame(handle, 3, cached, total - 1, 2, &refreshed) &&
+          cached[0] == 0x5e, "stale and short reads leave the retained frame intact");
+    Check(bank.CopyLargeFrame(handle, 3, cached, total, 2, &refreshed) &&
+          refreshed.left == 1 && refreshed.top == 1 && refreshed.right == 2 &&
+          refreshed.bottom == 2 && cached[0] == 0x5e && cached[create.stride + 4] == 0x77,
+          "the next generation copies only the published rectangle");
+    Check(bank.CopyLargeFrame(handle, 3, cached, total, 1, &refreshed) &&
+          cached[0] == 0 && refreshed.left == 0 && refreshed.right == create.width &&
+          refreshed.bottom == create.height, "a reader two generations behind receives a complete copy");
+    OneUpdate(desktop);
+    Check(display[untouched] == 0x11223344 && fb.ReadPixel(x + 1, y + 1) == 0x770000,
+          "a region does not present untouched client pixels");
+    display[untouched] = saved;
+    Check(compareFull(), "single-pixel update agrees with full repaint");
+
+    // The two partial frames span separate syncs before a single presentation.
+    Check(region(1, 1, 0, 0) == 0, "submit transparent damage");
+    ++snapshot.ticks;
+    desktop.Update(snapshot);
+    Check(fb.ReadPixel(x + 1, y + 1) == 0x770000, "partial frame waits for the next display tick");
+    Check(region(63, 23, 0x66, 255) == 0, "submit last-pixel damage");
+    OneUpdate(desktop);
+    Check(fb.ReadPixel(x + 1, y + 1) == fb.ReadPixel(x, y) &&
+          fb.ReadPixel(x + 63, y + 23) == 0x660000 && compareFull(),
+          "the next display includes both accumulated regions and restores transparency");
+
+    Check(region(0, 0, 0x22, 255) == 0 && region(10, 2, 0x44, 255) == 0 &&
+          region(10, 2, 0xff, 0) == GTOS_WINDOW_ERR_BAD_PIXELS,
+          "a rejected update preserves the last complete frame");
+    OneUpdate(desktop);
+    Check(fb.ReadPixel(x, y) == 0x220000 && fb.ReadPixel(x + 10, y + 2) == 0x440000 &&
+          compareFull(), "catch up from a skipped generation using a full copy");
     BeginPress(desktop, x + 23, y + 18);
     EndPress(desktop, x + 23, y + 18);
     desktop.OnKeyDown('h');
@@ -1531,6 +1584,12 @@ static void BrowserWindowTests() {
     Check(request(GTOS_SYS_WINDOW_FRAME, &frame, sizeof(frame)) == 0, "submit scaled browser update");
     OneUpdate(desktop);
     Check(compareFull(), "scaled translucent repaint preserves cursor pixels");
+    Check(region(31, 11, 0x70, 128) == 0, "submit a translucent region at non-integer scale");
+    OneUpdate(desktop);
+    Check(compareFull(), "scaled region matches the full blit and preserves cursor overlap");
+    Check(region(63, 23, 0x55, 255) == 0, "submit final source pixel at non-integer scale");
+    OneUpdate(desktop);
+    Check(compareFull(), "scaled bottom and right edges round consistently");
     display[0] = 0x12345678;
     desktop.WorkspaceChanged();
     Check(request(GTOS_SYS_WINDOW_FRAME, &frame, sizeof(frame)) == 0, "queue client and desktop damage");

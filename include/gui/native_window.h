@@ -22,6 +22,10 @@ struct NativeWindowView {
     unsigned lifecycle;
     unsigned large;            // 1 for a desktop-sized window
 };
+// Half-open bounds in the original, unscaled frame.
+struct NativeFrameDamage {
+    unsigned left, top, right, bottom;
+};
 class NativeWindowProvider {
 public:
     // False only for an out-of-range index, leaving both outputs untouched.
@@ -30,7 +34,10 @@ public:
     virtual bool CopySlot(unsigned index, NativeWindowView& view,
                           NativeImageSnapshot& out, const NativeWindowView* retained = 0) const = 0;
     // A large frame is copied into the caller's backing store by exact identity.
-    virtual bool CopyLargeFrame(unsigned, unsigned, unsigned char*, unsigned) const {
+    // A caller retaining this handle's previous generation may refresh only
+    // the changed rows. Without both optional arguments copy every pixel.
+    virtual bool CopyLargeFrame(unsigned, unsigned, unsigned char*, unsigned,
+                                unsigned = 0, NativeFrameDamage* = 0) const {
         return false;
     }
 

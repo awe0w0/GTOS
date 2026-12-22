@@ -45,6 +45,7 @@ class NativeWindows : public gui::NativeWindowProvider {
     unsigned nextHandle;
     unsigned char* largeFront;
     unsigned char* largeDraft;
+    gui::NativeFrameDamage largeDamage;
     bool available;
 
     Slot* Find(unsigned ownerId, unsigned handle);
@@ -122,7 +123,8 @@ public:
     virtual bool CopySlot(unsigned index, gui::NativeWindowView& view,
                           gui::NativeImageSnapshot& out, const gui::NativeWindowView* retained = 0) const;
     virtual bool CopyLargeFrame(unsigned handle, unsigned generation,
-                                unsigned char* pixels, unsigned bytes) const;
+                                unsigned char* pixels, unsigned bytes, unsigned retainedGeneration = 0,
+                                gui::NativeFrameDamage* damage = 0) const;
     virtual bool ContainsWindow(unsigned handle) const;
     virtual int RouteInput(unsigned handle, const GtosInputEvent& event);
     virtual void ResetWindowInput(unsigned handle);

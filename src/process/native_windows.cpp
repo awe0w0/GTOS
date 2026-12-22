@@ -241,6 +241,7 @@ int NativeWindows::PublishLargeFrame(unsigned ownerId, UserMemory& memory,
     unsigned char* previous = largeFront;
     largeFront = largeDraft;
     largeDraft = previous;
+    largeDamage = {0, 0, slot->width, slot->height};
     ++slot->frameGeneration;
     return 0;
 }
@@ -264,6 +265,7 @@ int NativeWindows::PublishLargeRegion(unsigned ownerId, UserMemory& memory,
     unsigned char* destination = largeFront + request.y * slot->stride + request.x * 4U;
     for (unsigned row = 0; row < request.height; ++row)
         CopyBytes(destination + row * slot->stride, largeDraft + row * rowBytes, rowBytes);
+    largeDamage = {request.x, request.y, request.x + request.width, request.y + request.height};
     ++slot->frameGeneration;
     return 0;
 }
@@ -556,14 +558,29 @@ bool NativeWindows::CopySlot(unsigned index, gui::NativeWindowView& view,
 }
 
 bool NativeWindows::CopyLargeFrame(unsigned handle, unsigned generation,
-                                   unsigned char* pixels, unsigned bytes) const {
+                                   unsigned char* pixels, unsigned bytes, unsigned retainedGeneration,
+                                   gui::NativeFrameDamage* damage) const {
     WindowGuard guard;
     if (!handle || !generation || !pixels) return false;
     for (unsigned i = 0; i < GTOS_WINDOW_MAX_OBJECTS; ++i) {
         const Slot& slot = slots[i];
         if (slot.handle != handle || !slot.large) continue;
         if (generation != slot.frameGeneration || bytes != slot.total) return false;
-        CopyBytes(pixels, largeFront, bytes);
+        // Only the most recent publication has a damage record. If a reader
+        // skipped a generation, refresh its entire cache under the same guard.
+        if (damage && retainedGeneration && retainedGeneration == generation - 1 &&
+            (largeDamage.right - largeDamage.left != slot.width ||
+             largeDamage.bottom - largeDamage.top != slot.height)) {
+            const unsigned rowBytes = (largeDamage.right - largeDamage.left) * 4U;
+            for (unsigned y = largeDamage.top; y < largeDamage.bottom; ++y) {
+                const unsigned offset = y * slot.stride + largeDamage.left * 4U;
+                CopyBytes(pixels + offset, largeFront + offset, rowBytes);
+            }
+            *damage = largeDamage;
+        } else {
+            CopyBytes(pixels, largeFront, bytes);
+            if (damage) *damage = {0, 0, slot.width, slot.height};
+        }
         return true;
     }
     return false;

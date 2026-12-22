@@ -242,7 +242,17 @@ bool ModernDesktop::DrawLargeFrame() {
         !windowProvider->ContainsWindow(view.handle)) return false;
     const ModernRect content = NativeContentRect(window.bounds, view);
     if (!content.w || !content.h) return false;
-    fb.SetClip(content.x, content.y, content.w, content.h);
+    // BlitRgba samples floor(destination * sourceSize / displaySize).
+    // Invert both half-open edges with ceil, keeping the full blit origin.
+    const auto edge = [](unsigned coordinate, unsigned source, unsigned display) {
+        return (int32_t)((coordinate * display + source - 1) / source);
+    };
+    const int32_t left = edge(largeDamage.left, view.width, content.w);
+    const int32_t top = edge(largeDamage.top, view.height, content.h);
+    const int32_t right = edge(largeDamage.right, view.width, content.w);
+    const int32_t bottom = edge(largeDamage.bottom, view.height, content.h);
+    if (left == right || top == bottom) return true;
+    fb.SetClip(content.x + left, content.y + top, right - left, bottom - top);
     // Premultiplied alpha blends against the panel, never the previous frame.
     fb.Rect(content.x, content.y, content.w, content.h, Colors().panel);
     fb.BlitRgba(content.x, content.y, content.w, content.h, largeWindowFrame, view.width, view.height);
