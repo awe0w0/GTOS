@@ -1389,6 +1389,58 @@ namespace {
         }
         CHECK(first.Destroy() && frames.freeContiguous(run, width + 2) && used() == before);
     }
+    void windowCopyRuns(KernelPaging& paging, bool pae) {
+        const uint32_t before = used(), width = pae ? 512 : 1024;
+        uint32_t run = 0;
+        CHECK(frames.allocateContiguous(width + 3, run, width));
+        if (!run) return;
+        const uint32_t seam = run + width * 4096, target = seam - 2 * 4096;
+        const uint32_t bytes = 5 * 4096 - 101;
+        CHECK(first.Prepare(paging, frames) && first.MapNewRange(UserBase, 5 * 4096, true));
+        CHECK(first.Seal());
+        uint8_t* pixels = (uint8_t*)target + 64;
+        for (uint32_t i = 0; i < bytes; ++i) pixels[i] = (uint8_t)(31 * i + (i >> 12));
+        CHECK(first.CopyToUser(UserBase + 17, pixels, bytes));
+        fill(pixels - 1, bytes + 2, 0x71);
+        CHECK(first.CopyFromUser(pixels, UserBase + 17, bytes));
+        CHECK(pixels[-1] == 0x71 && pixels[bytes] == 0x71);
+        bool same = true;
+        for (uint32_t i = 0; i < bytes; ++i)
+            if (pixels[i] != (uint8_t)(31 * i + (i >> 12))) same = false;
+        CHECK(same);
+
+        // Split the physical run at the kernel table boundary. Even an
+        // alias late in the copy must reject before writing the first byte.
+        const auto tableAt = [pae](uint32_t root, uint32_t address) {
+            return (pae ? (uint32_t)paeDirectory(root, address)[(address >> 21) & 511]
+                        : ((uint32_t*)root)[address >> 22]) & ~4095u;
+        };
+        const uint32_t shared = tableAt(paging.getStatistics().directoryAddress, seam);
+        const uint32_t owned = tableAt(first.DirectoryAddress(), UserBase);
+        CHECK(shared && owned);
+        uint32_t* const pte = (uint32_t*)shared;
+        const uint32_t stride = pae ? 2 : 1;
+        const uint32_t saved = pte[0], tail = pte[2 * stride];
+        fill(pixels, bytes, 0x39);
+        const uint32_t aliases[] = {owned, shared}, offsets[] = {0u, 2 * stride};
+        for (uint32_t table : aliases) {
+            for (uint32_t offset : offsets) {
+                pte[offset] = table | 3;
+                CHECK(!first.CopyFromUser(pixels, UserBase + 17, bytes));
+                CHECK(first.GetLastError() == ProcessMemoryBadAlias && all(pixels, bytes, 0x39));
+                CHECK(!first.CopyToUser(UserBase + 17, pixels, bytes));
+                CHECK(first.GetLastError() == ProcessMemoryBadAlias);
+                pte[offset] = offset ? tail : saved;
+            }
+        }
+        pte[0] = saved & ~2u;
+        CHECK(!first.CopyFromUser(pixels, UserBase + 17, bytes) && all(pixels, bytes, 0x39));
+        CHECK(first.CopyToUser(UserBase + 17, pixels, bytes));
+        pte[0] = (target | 3);
+        CHECK(first.CopyFromUser(pixels, UserBase + 17, bytes));
+        pte[0] = saved;
+        CHECK(first.Destroy() && frames.freeContiguous(run, width + 3) && used() == before);
+    }
     void destroyScrubsOwnedRuns() {
         CHECK(first.Prepare(kernel, frames));
         CHECK(first.MapNewRange(UserBase, 8192, true));
@@ -1424,6 +1476,7 @@ namespace {
         CHECK(!first.Prepare(paeKernel, frames) && used() == before);
         gtos_process_memory_test_cr4 = 1U << 5;
         sharedKernelAliasSeam(paeKernel, true);
+        windowCopyRuns(paeKernel, true);
         contentAddressIndex(paeKernel, true);
         contentCommitIndex();
         contentDecommitIndex();
@@ -1579,7 +1632,8 @@ extern "C" int processMemoryTests() {
     if (address != BufferAlias) { print("FAIL: mmap kernel buffer alias\n"); return 1; }
     diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections(); isolationAndCopies();
     corruptedMappings(); exhaustionAndAliases(); lifetimeAndLimits();
-    dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false); paeAddressSpaces();
+    dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false);
+    windowCopyRuns(kernel, false); paeAddressSpaces();
     print("Process memory tests: "); number(checks); print(" checks, "); number(failures); print(" failures\n");
     return failures ? 1 : 0;
 }

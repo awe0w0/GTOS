@@ -1504,31 +1504,60 @@ bool ProcessAddressSpace::Buffer(uint32_t address, uint32_t length, bool writabl
     const uint32_t directoryPages = pae ? 4 : 1, stride = pae ? 2 : 1;
     const uint32_t ownedTables = kernel->directoryIndex(UserLimit - 1)
         - kernel->directoryIndex(UserBase) + 1;
-    for (uint64_t current = address & AddressMask; current < end; current += 4096) {
+    const auto translate = [&](uint32_t page, uint32_t& physical) {
         PagingMapping mapping;
-        if (!kernel->queryLocked((uint32_t)current, mapping) || mapping.userAccessible
+        if (!kernel->queryLocked(page, mapping) || mapping.userAccessible
             || mapping.cacheDisabled || (writable && !mapping.writable)) return Fail(ProcessMemoryBadAlias);
         if (mapping.physicalAddress >= AddressLimit) return Fail(ProcessMemoryBadAlias);
-        const uint32_t physical = mapping.physicalAddress;
+        physical = mapping.physicalAddress;
         if (IsMetadataFrame(physical)) return Fail(ProcessMemoryBadAlias);
         if (physical == directory || physical == kernelDirectory) return Fail(ProcessMemoryBadAlias);
         for (uint32_t i = 0; i < 4; ++i)
             if (physical == directories[i] || physical == kernel->directories[i])
                 return Fail(ProcessMemoryBadAlias);
+        return IndexedLayoutPage(physical >> 12, /*byFrame=*/true) < 0 || Fail(ProcessMemoryBadAlias);
+    };
+    // Most syscall requests fit in one page. Keep the direct equality
+    // check for these and only build spans for multi-page copies.
+    const uint32_t base = address & AddressMask;
+    uint32_t first;
+    if (!translate(base, first)) return false;
+    if (end - base <= 4096) {
         for (uint32_t i = 0; i < ownedTables; ++i)
-            if (physical == tables[i]) return Fail(ProcessMemoryBadAlias);
-        // The shared tables, like the owned tables, are allocated below 4 GiB.
-        // LayoutRoot has already validated the directories. The frame number
-        // compared here comes from the low word in both paging modes.
+            if (first == tables[i]) return Fail(ProcessMemoryBadAlias);
         for (uint32_t i = 0; i < directoryPages; ++i) {
             const uint32_t* entries = (const uint32_t*)(pae ? kernel->directories[i] : kernelDirectory);
             for (uint32_t word = 0; word < 1024; word += stride)
-                if (physical == (entries[word] & AddressMask)) return Fail(ProcessMemoryBadAlias);
+                if (first == (entries[word] & AddressMask)) return Fail(ProcessMemoryBadAlias);
         }
-        if (IndexedLayoutPage(physical >> 12, /*byFrame=*/true) >= 0)
-            return Fail(ProcessMemoryBadAlias);
+        return true;
     }
-    return true;
+    // A window upload can span hundreds of kernel pages. Compare the two
+    // table sets once per contiguous physical run. Every page still needs
+    // its own translation, access checks and reverse ownership lookup.
+    const auto overlapsTable = [&](uint32_t first, uint32_t last) {
+        const uint32_t span = last - first;
+        for (uint32_t i = 0; i < ownedTables; ++i)
+            if (tables[i] - first <= span) return true;
+        // Shared tables are below 4 GiB in both paging modes.
+        for (uint32_t i = 0; i < directoryPages; ++i) {
+            const uint32_t* entries = (const uint32_t*)(pae ? kernel->directories[i] : kernelDirectory);
+            for (uint32_t word = 0; word < 1024; word += stride)
+                if ((entries[word] & AddressMask) - first <= span) return true;
+        }
+        return false;
+    };
+    uint32_t last = first;
+    for (uint64_t current = (uint64_t)base + 4096; current < end; current += 4096) {
+        uint32_t physical;
+        if (!translate((uint32_t)current, physical)) return false;
+        if (physical < last || physical - last != 4096) {
+            if (overlapsTable(first, last)) return Fail(ProcessMemoryBadAlias);
+            first = physical;
+        }
+        last = physical;
+    }
+    return !overlapsTable(first, last) || Fail(ProcessMemoryBadAlias);
 }
 bool ProcessAddressSpace::CheckCopyLayout() const {
     if (!prepared) return Fail(ProcessMemoryBadState);
