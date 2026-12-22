@@ -1086,6 +1086,38 @@ namespace {
         CHECK(first.Destroy());
         CHECK(used() == baseline);
     }
+    void contentFrameRuns(KernelPaging& paging) {
+        const uint32_t before = used();
+        for (uint32_t prefix = 5; prefix <= 12; ++prefix) {
+            CHECK(first.PrepareContent(paging, frames, ProcessAddressSpace::MaximumCapacityPages + 1,
+                                       ProcessAddressSpace::DynamicLimit));
+            CHECK(first.MapNewRange(UserBase, prefix * 4096, false));
+            uint32_t hole = 0;
+            CHECK(frames.allocate(hole));
+            const uint32_t suffix = UserBase + (prefix + 1) * 4096;
+            CHECK(first.MapNewRange(suffix, 9 * 4096, false));
+            CHECK(frames.free(hole) && first.Seal());
+            CHECK(ProcessMemoryTest::DenseAddressIndex(first) && ProcessMemoryTest::DirectFrameIndex(first));
+            for (uint32_t i = 0; i < prefix; ++i)
+                CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase + i * 4096));
+            for (uint32_t i = 0; i < 9; ++i)
+                CHECK(ProcessMemoryTest::IndexedFrame(first, suffix + i * 4096));
+            CHECK(!first.ValidateUserRange(suffix - 4096, 1, false));
+
+            // The final run must still detect a lost frame after the hole.
+            const uint32_t tail = ProcessMemoryTest::DataFrame(first, suffix + 8 * 4096);
+            CHECK(tail > hole && frames.free(tail));
+            uint32_t base = 0, handle = 0;
+            CHECK(!first.Reserve(4096, 4096, 0, base, handle));
+            CHECK(first.GetLastError() == ProcessMemoryBadMapping);
+            uint32_t restored = 0;
+            CHECK(frames.allocate(restored) && restored == hole);
+            CHECK(frames.allocate(restored) && restored == tail);
+            CHECK(frames.free(hole));
+            CHECK(first.Reserve(4096, 4096, 0, base, handle) && first.Release(handle));
+            CHECK(first.Destroy() && used() == before);
+        }
+    }
     void contentAddressIndex(KernelPaging& paging, bool pae) {
         const uint32_t capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         const uint32_t span = (pae ? 512 : 1024) * 4096;
@@ -1349,6 +1381,7 @@ namespace {
         protectRangeSeam();
         indexedOwnership();
         contentCopies(); contentRegionCapacity(); contentIndexSizing(); contentLargeCommit(); partialTableRelease();
+        contentFrameRuns(kernel);
         contentAddressIndex(kernel, false);
     }
     uint64_t* paeDirectory(uint32_t root, uint32_t address) {
@@ -1477,6 +1510,7 @@ namespace {
         gtos_process_memory_test_cr4 = 1U << 5;
         sharedKernelAliasSeam(paeKernel, true);
         windowCopyRuns(paeKernel, true);
+        contentFrameRuns(paeKernel);
         contentAddressIndex(paeKernel, true);
         contentCommitIndex();
         contentDecommitIndex();

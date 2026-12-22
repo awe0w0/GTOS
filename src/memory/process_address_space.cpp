@@ -24,6 +24,17 @@ namespace {
         while (slots < 2 * capacity) slots *= 2;
         return slots;
     }
+    // Rebuild both ownership indexes on every complete audit. Group the
+    // stores so large images do not pay one loop branch per empty slot.
+    void ClearIndex(uint32_t* entries, uint32_t count) {
+        while (count >= 8) {
+            entries[0] = entries[1] = entries[2] = entries[3] = 0;
+            entries[4] = entries[5] = entries[6] = entries[7] = 0;
+            entries += 8;
+            count -= 8;
+        }
+        while (count) entries[--count] = 0;
+    }
     uint32_t LayoutHash(uint32_t number, uint32_t slots) {
         const uint32_t hash = number * 2654435761U;
         return (hash ^ (hash >> 16)) & (slots - 1);
@@ -597,13 +608,13 @@ bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
             end += leaves;
         }
         if (end) {
-            for (uint32_t i = directories; i < end; ++i) entries[i] = 0;
+            ClearIndex(entries + directories, end - directories);
             // The leaf audit below fills these slots as it validates each page.
             denseLayoutAddresses = true;
             return true;
         }
     }
-    for (uint32_t i = 0; i < slots; ++i) entries[i] = 0;
+    ClearIndex(entries, slots);
     for (uint32_t i = 0; i < pageCount; ++i) {
         const uint32_t address = pages[i].address;
         uint32_t slot = LayoutHash(address >> 12, slots), count = 0;
@@ -809,13 +820,22 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         uint32_t firstLow = 0xFFFFFFFFu, lastLow = 0;
         uint32_t firstHigh = 0xFFFFFFFFu, lastHigh = 0;
         for (uint32_t i = 0; i < pageCount; ++i) {
-            const uint32_t frame = pages[i].frameNumber;
-            if (HighFrame(frame)) {
-                if (frame < firstHigh) firstHigh = frame;
-                if (frame > lastHigh) lastHigh = frame;
+            const uint32_t first = pages[i].frameNumber;
+            uint32_t last = first;
+            // A run contributes only its endpoints. Check every interior
+            // number and never combine the low and high physical banks.
+            if (pageCount - i >= 4 && pages[i + 1].frameNumber == first + 1
+                && pages[i + 2].frameNumber == first + 2 && pages[i + 3].frameNumber == first + 3
+                && HighFrame(first) == HighFrame(first + 3)) {
+                last += 3;
+                i += 3;
+            }
+            if (HighFrame(first)) {
+                if (first < firstHigh) firstHigh = first;
+                if (last > lastHigh) lastHigh = last;
             } else {
-                if (frame < firstLow) firstLow = frame;
-                if (frame > lastLow) lastLow = frame;
+                if (first < firstLow) firstLow = first;
+                if (last > lastLow) lastLow = last;
             }
         }
         const uint32_t lowCount = firstLow <= lastLow ? lastLow - firstLow + 1 : 0;
@@ -826,7 +846,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         }
     }
     const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
-    for (uint32_t i = 0; i < (directFrameSlots ? directFrameSlots : slots); ++i) layoutFrames[i] = 0;
+    ClearIndex(layoutFrames, directFrameSlots ? directFrameSlots : slots);
     uint32_t nonzeroLeaves = 0, presentPages = 0;
     if (!LayoutDirectories(complete ? &nonzeroLeaves : nullptr)) return false;
     if (!PrepareLayoutAddressIndex(slots)) return false;
@@ -849,6 +869,15 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
             while (next < range.count) {
                 if (!owned[next]) { ++next; continue; }
                 const uint32_t start = next++;
+                // Each occupied slot contains a one-based record number.
+                // After subtracting one, only a hole sets the high bit.
+                static_assert(MaximumContentFileCapacityPages < 0x80000000u, "bounded frame index");
+                while (range.count - next >= 4) {
+                    const uint32_t* group = owned + next;
+                    if (((group[0] - 1) | (group[1] - 1) | (group[2] - 1) | (group[3] - 1))
+                        & 0x80000000u) break;
+                    next += 4;
+                }
                 while (next < range.count && owned[next]) ++next;
                 if (!ValidDataFrameRun(range.first + start, next - start))
                     return Fail(ProcessMemoryBadMapping);
