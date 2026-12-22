@@ -8,6 +8,9 @@
 #include <process/scheduling_abi.h>
 
 extern "C" uint8_t ApplicationProbeStart[], ApplicationProbeEnd[];
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+extern "C" uint32_t GtosUserWakeHits();
+#endif
 static_assert(GTOS_SYS_PROCESS_IDENTITY == 0x4718, "probe syscall");
 static_assert(GTOS_SYS_PROCESS_AVAILABLE_CPUS == 0x4719, "capacity syscall");
 #ifdef GTOS_TEST_BROWSER_THREAD_CAPACITY
@@ -230,6 +233,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     interrupts.Activate();
 #ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
     WaitTicks(tasks, 15);
+    Require(!GtosUserWakeHits(), "no user wake before AP admission");
     for (uint32_t i = 0; i < 2; ++i)
         Require(ReportsCapacity(ReadApplication(runtime, ids[i], markers[i]), 1),
                 "only BSP is available to native applications before AP admission");
@@ -264,6 +268,11 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
             !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
             "all process mappings and leases reclaimed");
 
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    const uint32_t relayWakes = GtosUserWakeHits();
+    Require(relayWakes, "a published application leaves the idle poll early");
+#endif
+
     // Keep one root for each lane. Once in user mode these two probes do
     // not trap on their own, so a fresh preemption must come from the kernel.
     const auto beforeCompute = runtime.ApplicationProcessorStatistics();
@@ -285,6 +294,12 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(runtime.RequestExit(ids[0], 14) && runtime.RequestExit(ids[1], 15) &&
             runtime.Reap() == 2 && !runtime.OccupiedSlots() && frames.getStatistics().freeFrames == baseline,
             "compute-only roots release all mappings and leases");
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+    Require(GtosUserWakeHits() > relayWakes, "a fresh compute dispatch leaves the idle poll early");
+    printf((char*)"APPLICATION WAKE HITS ");
+    printfHex32(GtosUserWakeHits());
+    printf((char*)"\n");
+#endif
     printf((char*)"APPLICATION CPU-ONLY PREEMPTION PASS ");
     printfHex32(ap.preemptions - beforeCompute.preemptions);
     printf((char*)"\n");

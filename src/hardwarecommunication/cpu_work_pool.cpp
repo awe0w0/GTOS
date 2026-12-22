@@ -33,6 +33,12 @@ extern "C" {
     void gtos_work_user_syscall();
     void gtos_work_user_interrupt();
 }
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+static uint32_t userWakeHits;
+extern "C" uint32_t GtosUserWakeHits() {
+    return __atomic_load_n(&userWakeHits, __ATOMIC_RELAXED);
+}
+#endif
 namespace {
     const uint32_t Cr4Pae = 1U << 5;
     struct Gate { uint16_t low, selector; uint8_t reserved, access; uint16_t high; } __attribute__((packed));
@@ -543,11 +549,19 @@ void CpuWorkPool::ApplicationProcessorMain(uint32_t apicId,void* opaque){
         if(!worker->queue.HasPending()){
             SetState(*worker,CpuWorkerIdle);
             asm volatile("sti; hlt":::"memory");
-            // An idle AP must still see a park request, so it polls briefly with interrupts enabled before
-            // halting. A bare sti/hlt would sleep until an unrelated interrupt arrived, which is how a request
-            // can be missed for the rest of the run.
+            // SubmitUser publishes before sending the wake IPI. Leave the idle
+            // poll as soon as work is visible, then recheck it with IRQs off.
+            // Unrelated wakes still give the BSP time to request parking.
             for(uint32_t idlePoll=0;idlePoll<2000;++idlePoll){
                 if(__atomic_load_n(&worker->parkRequested,__ATOMIC_ACQUIRE))break;
+#ifndef GTOS_CPU_WORK_POOL_HOST_TEST
+                if (worker->user && __atomic_load_n(&worker->user->state, __ATOMIC_ACQUIRE) == UserRequested) {
+#ifdef GTOS_TEST_PROCESS_SCHEDULING_CAPACITY
+                    __atomic_fetch_add(&userWakeHits, 1U, __ATOMIC_RELAXED);
+#endif
+                    break;
+                }
+#endif
                 asm volatile("pause");
             }
         }else{
