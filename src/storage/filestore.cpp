@@ -140,6 +140,27 @@ namespace {
                ||a.m.pair[1]==b.m.pair[0]||a.m.pair[1]==b.m.pair[1]);
     }
 }
+bool FileStore::LockConflict(const Resource& resource) const {
+    for (uint32_t i=0;i<handleLimit;i++) {
+        const Resource& other=resources[i];
+        if (&other!=&resource&&other.references&&other.locked&&SameRegularFile(resource.file,other.file))
+            return true;
+    }
+    return false;
+}
+int32_t FileStore::SetExclusiveLock(uint32_t owner,uint32_t handle,bool acquire) {
+    InterruptGuard guard;
+    Resource* resource=Find(owner,handle,LFS_TYPE_REG);
+    if (!resource) return LFS_ERR_BADF;
+    if (resource->lifetimeLock) return acquire?0:LFS_ERR_INVAL;
+    if (resource->locked==acquire) return 0;
+    if (acquire) {
+        if (resource->file.flags&LFS_O_APPEND) return LFS_ERR_INVAL;
+        if (LockConflict(*resource)) return Busy;
+    }
+    resource->locked=acquire;
+    return 0;
+}
 int32_t FileStore::Open(uint32_t owner,const char* path,uint32_t flags) {
     InterruptGuard guard;if (!mounted||!owner) return LFS_ERR_BADF;
     int32_t error=ValidPath(path);if (error) return error;
@@ -156,13 +177,11 @@ int32_t FileStore::Open(uint32_t owner,const char* path,uint32_t flags) {
     resource->config.buffer=fileCaches?fileCaches+(resource-resources)*config.cache_size:resource->cache;
     error=lfs_file_opencfg(&filesystem,&resource->file,path,flags&~(Temporary|Locked),&resource->config);if (error) return error;
     if (flags&Locked) {
-        for (uint32_t i=0;i<handleLimit;i++) {
-            const Resource& other=resources[i];
-            if (!other.references||!other.locked||!SameRegularFile(resource->file,other.file)) continue;
+        if (LockConflict(*resource)) {
             error=lfs_file_close(&filesystem,&resource->file);
             return error?error:Busy;
         }
-        resource->locked=true;
+        resource->locked=resource->lifetimeLock=true;
     }
     resource->references=1;resource->mode=access;resource->kind=LFS_TYPE_REG;
     slot->owner=owner;slot->handle=nextHandle;nextHandle+=handleStride;slot->resource=resource;

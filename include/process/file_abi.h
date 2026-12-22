@@ -25,6 +25,8 @@
 #define GTOS_SYS_FILE_WRITE_AT 0x476bU
 #define GTOS_SYS_FILE_STREAM_MODE 0x476cU
 #define GTOS_SYS_FILE_READ_BULK_AT 0x476fU
+#define GTOS_SYS_FILE_TRY_LOCK 0x479aU
+#define GTOS_SYS_FILE_UNLOCK 0x479bU
 #define GTOS_FILE_PATH_LIMIT 512U
 #define GTOS_FILE_TRANSFER_LIMIT 4096U
 #define GTOS_FILE_BULK_READ_LIMIT 65536U
@@ -85,6 +87,9 @@ typedef struct GtosFileInfo { unsigned version,type,bytes;char name[256]; } Gtos
 // LOCKED opens exclude other LOCKED opens of the same file, including aliases.
 // Dup retains that lock until its last close or owner reap. LOCKED cannot be
 // combined with TRUNCATE, APPEND or TEMPORARY. Other opens are unchanged.
+// TRY_LOCK and UNLOCK take GtosFileControlRequest. An advisory exclusive lock
+// belongs to the open description, contends with LOCKED opens (-16), and may
+// be released via any duplicate. UNLOCK cannot drop a lifetime LOCKED lock.
 // DUP uses GtosFileControlRequest and returns a new positive owner-scoped handle.
 // It shares the same open resource, offset, directory cursor and access mode.
 // Closing one duplicate invalidates only that handle; the final close releases

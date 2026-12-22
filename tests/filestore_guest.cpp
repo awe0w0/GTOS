@@ -215,6 +215,33 @@ namespace {
         lock=files.Open(12,"/browser/session.bin",locked);
         Require(lock>0&&files.Size(12,lock)==8197&&files.Close(12,lock)==0,
                 "next owner opens committed data after release");
+        a=files.Open(11,"/browser/session.bin",FileStore::ReadWrite);
+        b=files.Open(12,"browser//session.bin",FileStore::ReadWrite);
+        Require(a>0&&b>0&&files.SetExclusiveLock(12,a,true)==LFS_ERR_BADF
+                &&files.SetExclusiveLock(11,a,true)==0&&files.SetExclusiveLock(11,a,true)==0,
+                "advisory lock is owner checked and repeatable");
+        duplicate=files.Duplicate(11,a);
+        Require(duplicate>0&&files.Close(11,a)==0&&files.SetExclusiveLock(11,a,false)==LFS_ERR_BADF
+                &&files.SetExclusiveLock(12,b,true)==FileStore::Busy
+                &&files.Open(12,"/browser/session.bin",locked)==FileStore::Busy,
+                "duplicate excludes both advisory and lifetime locks across aliases");
+        Require(files.SetExclusiveLock(11,duplicate,false)==0&&files.SetExclusiveLock(12,b,true)==0
+                &&files.SetExclusiveLock(11,duplicate,true)==FileStore::Busy,
+                "explicit unlock transfers availability without closing the file");
+        reaped=files.Reclaim(12);
+        lock=files.Open(12,"/browser/session.bin",locked);
+        Require(reaped.released==1&&!reaped.error&&lock>0
+                &&files.SetExclusiveLock(12,lock,false)==LFS_ERR_INVAL
+                &&files.SetExclusiveLock(11,duplicate,true)==FileStore::Busy
+                &&files.Close(12,lock)==0&&files.SetExclusiveLock(11,duplicate,true)==0
+                &&files.Close(11,duplicate)==0&&!files.OpenCount(),
+                "reap drops advisory locks and unlock cannot bypass a lifetime lock");
+        a=files.OpenDirectory(11,"/browser");
+        b=files.Open(11,"/browser/session.bin",FileStore::Write|FileStore::Append);
+        Require(a>0&&b>0&&files.SetExclusiveLock(11,a,true)==LFS_ERR_BADF
+                &&files.SetExclusiveLock(11,b,true)==LFS_ERR_INVAL
+                &&files.Close(11,a)==0&&files.Close(11,b)==0,
+                "directories and append handles cannot acquire an exclusive lock");
         f=files.Open(11,"/browser/hole.bin",FileStore::ReadWrite|FileStore::Create|FileStore::Truncate);
         Require(f>0&&files.WriteFile(11,f,"HEAD",4)==4&&files.Seek(11,f,4098,0)==4098,"seek beyond EOF");
         Require(files.WriteFile(11,f,"END",3)==3&&files.Size(11,f)==4101,"write hole extends file");

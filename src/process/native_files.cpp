@@ -176,6 +176,8 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     case GTOS_SYS_FILE_SYNC:
     case GTOS_SYS_FILE_SIZE:
     case GTOS_SYS_FILE_DUP:
+    case GTOS_SYS_FILE_TRY_LOCK:
+    case GTOS_SYS_FILE_UNLOCK:
     case GTOS_SYS_FILE_DIR_REWIND: {
         GtosFileControlRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         FileStore& target=HandleStore(request.handle);
@@ -184,6 +186,8 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
         if (operation==GTOS_SYS_FILE_SYNC) return target.Sync(owner,request.handle);
         if (operation==GTOS_SYS_FILE_SIZE) return target.Size(owner,request.handle);
         if (operation==GTOS_SYS_FILE_DUP) return target.Duplicate(owner,request.handle);
+        if (operation==GTOS_SYS_FILE_TRY_LOCK||operation==GTOS_SYS_FILE_UNLOCK)
+            return target.SetExclusiveLock(owner,request.handle,operation==GTOS_SYS_FILE_TRY_LOCK);
         return target.RewindDirectory(owner,request.handle);
     }
     case GTOS_SYS_FILE_TRUNCATE: {

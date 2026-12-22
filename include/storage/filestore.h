@@ -35,7 +35,7 @@ private:
     friend struct FileStoreDescriptorFixture;
     struct Resource {
         uint32_t references,mode,kind;
-        bool locked;
+        bool locked,lifetimeLock;
         lfs_file_t file;
         lfs_dir_t directory;
         lfs_file_config config;
@@ -70,6 +70,7 @@ private:
     Resource* Find(uint32_t owner,uint32_t handle,uint32_t kind=0);
     Slot* FreeSlot();
     Resource* FreeResource();
+    bool LockConflict(const Resource& resource) const;
     int32_t CloseSlot(Slot& slot);
     static bool ValidRegion(const lfs_config* cfg,lfs_block_t block,lfs_off_t off,lfs_size_t size,const void* buffer);
     static int ReadBlock(const lfs_config* cfg,lfs_block_t block,lfs_off_t off,void* buffer,lfs_size_t size);
@@ -95,6 +96,7 @@ public:
     int32_t Open(uint32_t owner,const char* path,uint32_t flags);
     int32_t OpenDirectory(uint32_t owner,const char* path);
     int32_t Duplicate(uint32_t owner,uint32_t handle);
+    int32_t SetExclusiveLock(uint32_t owner,uint32_t handle,bool acquire);
     int32_t MoveRegularHandle(uint32_t owner,uint32_t handle,uint32_t to);
     int32_t ConfigureStream(uint32_t owner,uint32_t handle,uint32_t flags);
     int32_t Close(uint32_t owner,uint32_t handle);
