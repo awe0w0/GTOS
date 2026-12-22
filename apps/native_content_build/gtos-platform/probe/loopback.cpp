@@ -258,8 +258,12 @@ bool ConsumeFiles(unsigned channel) {
 
 int SendPair(unsigned handle) {
     for (unsigned i = 0; i < sizeof(pairBuffer); ++i) pairBuffer[i] = Pattern(i);
-    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, pairBuffer, sizeof(pairBuffer)) ==
+    // The last byte of the user stack is mapped, the following page is not.
+    const char* last = reinterpret_cast<const char*>(0xBFFFEFFFU);
+    if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, last, 2) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, pairBuffer, sizeof(pairBuffer)) ==
         sizeof(pairBuffer)) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, last, 2) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
         !Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, pairBuffer, 1) == GTOS_LOOPBACK_ERR_AGAIN))
         return 21;
     native_memory_record.stage = 1;
@@ -279,7 +283,14 @@ int SendPair(unsigned handle) {
 }
 
 int ReceivePair(unsigned handle) {
-    if (!Check(PairRead(handle, pairBuffer, prefixBytes) == prefixBytes && MatchPair(0, prefixBytes)))
+    // Rejected outputs must leave the first byte and the queue length intact.
+    static const char readOnly[] = "read-only destination";
+    if (!Check(Option(GTOS_SYS_LOOPBACK_INFO, handle, reinterpret_cast<unsigned>(readOnly)) ==
+            GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_READ, handle, readOnly, 1) == GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(Transfer(GTOS_SYS_LOOPBACK_READ, handle, reinterpret_cast<void*>(0xBFFFEFFFU), 2) ==
+            GTOS_LOOPBACK_ERR_BAD_ADDRESS) ||
+        !Check(PairRead(handle, pairBuffer, prefixBytes) == prefixBytes && MatchPair(0, prefixBytes)))
         return 24;
     const char reply = 'R';
     if (!Check(Transfer(GTOS_SYS_LOOPBACK_WRITE, handle, &reply, 1) == 1) ||

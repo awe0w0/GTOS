@@ -302,7 +302,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     gtos_perfetto_probe::Record senderRecord = {};
     Require(runtime.ReadMemory(sender, gtos_perfetto_probe::RecordAddress,
         &senderRecord, sizeof(senderRecord)) && senderRecord.version == 1 && senderRecord.mode == 2 &&
-        senderRecord.stage == 2 && senderRecord.checks == 17 && !senderRecord.failures &&
+        senderRecord.stage == 2 && senderRecord.checks == 19 && !senderRecord.failures &&
         !senderStatus.exitCode && !senderStatus.faultVector && senderStatus.observedCs == 0x23,
         "paired sender CPL3, bounded queue and half close");
     const uint32_t pairedReaped = runtime.Reap();
@@ -310,7 +310,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     gtos_perfetto_probe::Record receiverRecord = {};
     Require(runtime.ReadMemory(receiver, gtos_perfetto_probe::RecordAddress,
         &receiverRecord, sizeof(receiverRecord)) && receiverRecord.version == 1 &&
-        receiverRecord.mode == 3 && receiverRecord.stage == 2 && receiverRecord.checks == 20 &&
+        receiverRecord.mode == 3 && receiverRecord.stage == 2 && receiverRecord.checks == 23 &&
         !receiverRecord.failures && !receiverStatus.exitCode && !receiverStatus.faultVector &&
         receiverStatus.observedCs == 0x23 && receiverStatus.directory != senderStatus.directory,
         "paired receiver CPL3 and transferred private payload");
@@ -490,7 +490,7 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     printf((char*)"CONTENT RENDERER POLICY PASS private_stream=1 assets=1 font_read=1 profile_denied=1 exit_reap=1\n");
     printf((char*)"CONTENT CONNECTED CHILD PASS file_close=1 stale_parent=1 rollback=1 reaped=2\n");
     printf((char*)"CONTENT DIRECT STREAM PASS parent_checks=20 child_checks=14 reaped=2\n");
-    printf((char*)"CONTENT LOOPBACK PAIR PASS checks=37 last=4096 wrapped=103\n");
+    printf((char*)"CONTENT LOOPBACK PAIR PASS checks=42 last=4096 wrapped=103\n");
     printf((char*)"CONTENT LOOPBACK FILE PASS moved=2 dropped=1 handles=0\n");
     printf((char*)"CONTENT LOOPBACK OWNER PASS free=");
     printfHex32(frames.getStatistics().freeFrames);

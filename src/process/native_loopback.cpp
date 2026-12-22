@@ -384,7 +384,8 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
     if (socket.state != Connected) return GTOS_LOOPBACK_ERR_NOT_CONNECTED;
     if (!request.bytes) return 0;
     if (request.bytes > BufferBytes) return GTOS_LOOPBACK_ERR_INVALID;
-    if (!space.ValidateUserRange(request.buffer, request.bytes, reading))
+    // Check the full request even if the ring can transfer only a prefix.
+    if (!space.CheckCopyRange(request.buffer, request.bytes, reading))
         return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
     Socket* peer = Get(socket.peer);
     if (reading) {
@@ -393,7 +394,9 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
         const ReceiveBuffer& buffer = receive[Link(socket) - 1];
         for (uint32_t i = 0; i < count; ++i)
             bounce[i] = buffer[(socket.begin + i) % BufferBytes];
-        if (!space.CopyToUser(request.buffer, bounce, count)) return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+        if (!space.Buffer(reinterpret_cast<uint32_t>(bounce), count, false))
+            return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+        space.WriteCheckedUserBytes(request.buffer, bounce, count);
         socket.begin = (socket.begin + count) % BufferBytes;
         socket.queued -= count;
         UpdateWatches(socket);
@@ -403,7 +406,9 @@ int32_t NativeLoopback::Transfer(Socket& socket, ProcessAddressSpace& space,
     if (!peer || socket.writeClosed) return GTOS_LOOPBACK_ERR_BROKEN_PIPE;
     const uint32_t count = Min(request.bytes, BufferBytes - peer->queued);
     if (!count) return GTOS_LOOPBACK_ERR_AGAIN;
-    if (!space.CopyFromUser(bounce, request.buffer, count)) return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+    if (!space.Buffer(reinterpret_cast<uint32_t>(bounce), count, true))
+        return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+    space.ReadCheckedUserBytes(bounce, request.buffer, count);
     ReceiveBuffer& buffer = receive[Link(*peer) - 1];
     for (uint32_t i = 0; i < count; ++i)
         buffer[(peer->begin + peer->queued + i) % BufferBytes] = bounce[i];
@@ -427,20 +432,23 @@ int32_t NativeLoopback::Info(Socket& socket, ProcessAddressSpace& space, uint32_
     } else if (socket.state == Connected) {
         info.ready = ConnectedReady(socket);
     }
-    return space.CopyToUser(output, &info, sizeof(info)) ? 0 : GTOS_LOOPBACK_ERR_BAD_ADDRESS;
+    return space.CopyToUserWithCheckedLayout(output, &info, sizeof(info)) ? 0 : GTOS_LOOPBACK_ERR_BAD_ADDRESS;
 }
 
 int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
     uint32_t operation, uint32_t address, uint32_t bytes) {
     InterruptGuard guard;
     if (!owner || owner == KernelResourceOwner) return GTOS_LOOPBACK_ERR_INVALID;
+    // ReadRequest audits the layout. The BSP owns mapping changes, and no
+    // path between that copy and the payload checks below edits mappings
+    // or releases this guard. Each user range and kernel buffer is separate.
     switch (operation) {
     case GTOS_SYS_LOOPBACK_PAIR: {
         GtosLoopbackPairRequest request;
         const int32_t error = ReadRequest(space, address, bytes, request);
         if (error) return error;
         GtosLoopbackPair result;
-        if (!space.CheckCopyLayout() || !space.CheckCopyRange(request.result_va, sizeof(result), true) ||
+        if (!space.CheckCopyRange(request.result_va, sizeof(result), true) ||
             !space.Buffer(reinterpret_cast<uint32_t>(&result), sizeof(result), false))
             return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
         Pair pair;
@@ -456,7 +464,7 @@ int32_t NativeLoopback::Call(uint32_t owner, ProcessAddressSpace& space,
         Socket* socket = Find(owner, request.handle);
         if (!socket) return GTOS_LOOPBACK_ERR_BAD_HANDLE;
         GtosLoopbackGrant grant;
-        if (!space.CheckCopyLayout() || !space.CheckCopyRange(request.value, sizeof(grant), true) ||
+        if (!space.CheckCopyRange(request.value, sizeof(grant), true) ||
             !space.Buffer(reinterpret_cast<uint32_t>(&grant), sizeof(grant), false))
             return GTOS_LOOPBACK_ERR_BAD_ADDRESS;
         const int32_t handle = TakeGrant(*socket, grant, false);
