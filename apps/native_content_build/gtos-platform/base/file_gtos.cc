@@ -47,6 +47,22 @@ std::optional<size_t> TransferCount(ssize_t result) {
   return static_cast<size_t>(result);
 }
 
+File::Error ChangeExclusiveLock(int handle, int operation) {
+  if (handle < 0) {
+    errno = EBADF;
+    return File::FILE_ERROR_INVALID_OPERATION;
+  }
+  const GtosFileControlRequest request{GTOS_FILE_ABI_VERSION,
+                                       static_cast<unsigned>(handle)};
+  asm volatile("int $0x80" : "+a"(operation)
+               : "b"(&request), "c"(sizeof(request)) : "memory", "cc");
+  if (operation == 0) {
+    return File::FILE_OK;
+  }
+  errno = -operation;
+  return File::GetLastFileError();
+}
+
 }  // namespace
 
 bool File::IsValid() const {
@@ -76,10 +92,13 @@ void File::DoInitialize(const FilePath& path, uint32_t flags) {
   ScopedBlockingCall blocking(FROM_HERE, BlockingType::MAY_BLOCK);
   constexpr uint32_t kDisposition = FLAG_OPEN | FLAG_CREATE | FLAG_OPEN_ALWAYS |
                                     FLAG_CREATE_ALWAYS | FLAG_OPEN_TRUNCATED;
-  // Chromium supplies Windows-only sharing hints at cross-platform call sites.
-  // The native store uses its ordinary open rules for those hints.
+  // SQLite's single-connection cache passes Windows sharing and delete
+  // permission hints on every platform. CAN_DELETE_ON_CLOSE grants no
+  // operation here. Actual FLAG_DELETE_ON_CLOSE remains unsupported.
   constexpr uint32_t kWindowsHints = FLAG_WIN_SHARE_DELETE |
+                                    FLAG_WIN_EXCLUSIVE_READ |
                                     FLAG_WIN_EXCLUSIVE_WRITE |
+                                    FLAG_CAN_DELETE_ON_CLOSE |
                                     FLAG_WIN_NO_EXECUTE;
   // Native paths have no symlinks, and a file handle grants no execute access.
   constexpr uint32_t kSupported = kDisposition | FLAG_READ | FLAG_WRITE |
@@ -239,14 +258,16 @@ bool File::GetInfo(Info* info) const {
   return true;
 }
 
-File::Error File::Lock(LockMode) {
-  errno = ENOSYS;
-  return FILE_ERROR_INVALID_OPERATION;
+File::Error File::Lock(LockMode mode) {
+  if (mode != LockMode::kExclusive) {
+    errno = ENOSYS;
+    return FILE_ERROR_INVALID_OPERATION;
+  }
+  return ChangeExclusiveLock(file_.get(), GTOS_SYS_FILE_TRY_LOCK);
 }
 
 File::Error File::Unlock() {
-  errno = ENOSYS;
-  return FILE_ERROR_INVALID_OPERATION;
+  return ChangeExclusiveLock(file_.get(), GTOS_SYS_FILE_UNLOCK);
 }
 
 File File::Duplicate() const {
