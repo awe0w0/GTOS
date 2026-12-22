@@ -9,8 +9,8 @@
     "src/drivers/ata.cpp": "76bcacff3f879cf90d0ade1dc722f1671a61da6e5383afccad58b6c9b55e0a2a",
     "src/hardwarecommunication/port.cpp": "b018f3b842ec04d5c7e8f0d6803e574cd1b824b2c4c8441e32cc586905364d25",
     "src/storage/filestore.cpp": "941ac97a781d8f9223a6e7e316b71a5a874e979de83f1e444844d7bb885bce7d",
-    "src/storage/littlefs/lfs.c": "1ec244651b4e72d1dce0d79be77b50220cc4c233c065939d43ef1f55ecfecde6",
-    "tests/filestore_guest.cpp": "e9162f02253bfcb0e0d303d0923f744cbb29b907e6d0a2ff038e8ce3753e9fb7",
+    "src/storage/littlefs/lfs.c": "d88147652f9181cef6b4478760f3d8e124e219bcaf7a6e12551b239d5adeba5d",
+    "tests/filestore_guest.cpp": "f54ac540bfd5f5a28ced639fb89f3299b962ebe4ca302422728fc7bbaf052126",
     "tools/build-filestore-probe.py": "6f8eeddd597508ec349e1d25215627d6568bfc1dd47ec8416b2320a60dd8974d"
   },
   "lock_sha256": "23df71c001b5907284a0e35ecb072aa10ff21e343125ba6ce21f4965fe8cd342"

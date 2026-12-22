@@ -3400,18 +3400,28 @@ static int lfs_file_flush(lfs_t *lfs, lfs_file_t *file) {
             };
             lfs_cache_drop(lfs, &lfs->rcache);
 
+            // Stage the suffix before programming. Validation may reuse the
+            // read cache shared by orig and lfs, even within a single block.
+            uint8_t data[512];
             while (file->pos < file->ctz.size) {
-                // copy over a byte at a time, leave it up to caching
-                // to make this efficient
-                uint8_t data;
-                lfs_ssize_t res = lfs_file_flushedread(lfs, &orig, &data, 1, true);
-                if (res < 0) {
-                    return res;
+                lfs_size_t chunk = lfs_min(sizeof(data), file->ctz.size - file->pos);
+                // Stop at the cache boundary so a validated program does not
+                // evict data just fetched from the following sector. A new
+                // block may start with CTZ links instead of file data.
+                lfs_off_t off = file->off;
+                if (off == lfs->cfg->block_size) {
+                    off = file->pos;
+                    lfs_ctz_index(lfs, &off);
+                }
+                chunk = lfs_min(chunk, lfs->cfg->cache_size - off % lfs->cfg->cache_size);
+                lfs_ssize_t res = lfs_file_flushedread(lfs, &orig, data, chunk, true);
+                if (res != (lfs_ssize_t)chunk) {
+                    return res < 0 ? res : LFS_ERR_IO;
                 }
 
-                res = lfs_file_flushedwrite(lfs, file, &data, 1);
-                if (res < 0) {
-                    return res;
+                res = lfs_file_flushedwrite(lfs, file, data, chunk);
+                if (res != (lfs_ssize_t)chunk) {
+                    return res < 0 ? res : LFS_ERR_IO;
                 }
 
                 // keep our reference to the rcache in sync

@@ -151,6 +151,29 @@ namespace {
                 &&files.Close(owner,directory)==0&&files.Remove("/stream-mode")==0,
                 "stream checks release all handles and fixture");
     }
+    void CheckOverwriteSuffix(FileStore& files) {
+        const uint32_t owner=17,size=8193;
+        const uint32_t offsets[]={0,510,4094,7677,7678,7679,8189,8190};
+        int32_t f=files.Open(owner,"/suffix.bin",FileStore::ReadWrite|FileStore::Create);
+        Require(f>0&&files.WriteFile(owner,f,data,size)==size&&files.Sync(owner,f)==0,
+                "persist original multi-block suffix");
+        for (uint32_t i=0;i<sizeof(offsets)/sizeof(offsets[0]);i++) {
+            const uint32_t pos=offsets[i];
+            uint8_t saved[3]={data[pos],data[pos+1],data[pos+2]};
+            Require(files.Seek(owner,f,pos,0)==(int32_t)pos&&files.WriteFile(owner,f,"NEW",3)==3,
+                    "overwrite across sector and block boundaries");
+            Require(files.Sync(owner,f)==0&&files.Seek(owner,f,0,1)==(int32_t)pos+3,
+                    "flushing the suffix preserves the cursor");
+            Require(files.Seek(owner,f,0,0)==0&&files.ReadFile(owner,f,copy,size)==size
+                    &&Equal(data,copy,pos)&&Equal(copy+pos,"NEW",3)
+                    &&Equal(copy+pos+3,data+pos+3,size-pos-3)&&files.Size(owner,f)==size,
+                    "prefix, replacement and exact suffix survive sync");
+            Require(files.Seek(owner,f,pos,0)==(int32_t)pos&&files.WriteFile(owner,f,saved,3)==3
+                    &&files.Seek(owner,f,0,0)==0&&files.ReadFile(owner,f,copy,size)==size
+                    &&Equal(copy,data,size),"seek flush restores original bytes");
+        }
+        Require(files.Close(owner,f)==0&&files.Remove("/suffix.bin")==0,"release suffix fixture");
+    }
     void WriteFixture(FileStore& files,ObservedDisk& disk) {
         const uint32_t before=disk.writes;
         Require(files.Mount(&disk,8,2048)==LFS_ERR_CORRUPT&&!files.Mounted(),"blank mount fails without formatting");
@@ -297,6 +320,7 @@ namespace {
         Require(f>0&&files.WriteFile(11,f,data,8193)==8193&&files.Close(11,f)==0&&files.Remove("/after-full.bin")==0,"space reused after exhaustion");
         Require(files.MakeDirectory("/empty")==0&&files.Remove("/empty")==0,"empty directory removal");
         CheckStreamMode(files);
+        CheckOverwriteSuffix(files);
         Verify(files);GuardSectors(disk);
         Require(files.Unmount()==0,"writer unmount");
         for (uint32_t i=0;i<sizeof(allocation.bytes);i++) allocation.bytes[i]=0xA5;
@@ -404,6 +428,15 @@ namespace {
         Require(files.Mount(&disk,8,2048)==LFS_ERR_IO,"real block read failure reported");
         disk.failRead=false;Require(disk.writes==before,"mount read failure no writes");
         Require(files.Mount(&disk,8,2048)==0,"mount after IO error");
+        for (uint32_t i=0;i<2;i++) {
+            int32_t h=files.Open(77,"/browser/session.bin",FileStore::ReadWrite);
+            Require(h>0&&files.WriteFile(77,h,"BAD",3)==3,"start partial update");
+            disk.failRead=i==0;disk.failWrite=i==1;
+            Require(files.Sync(77,h)==LFS_ERR_IO,"suffix copy reports device failure");
+            disk.failRead=false;disk.failWrite=false;
+            Require(files.Close(77,h)==0&&!files.OpenCount(),"discard failed suffix copy");
+            Verify(files);
+        }
         int32_t f=files.Open(77,"/uncertain.bin",FileStore::Write|FileStore::Create);
         Require(f>0&&files.WriteFile(77,f,"UNCONFIRMED",11)==11,"pending close fixture");
         disk.failFlush=true;Require(files.Close(77,f)==LFS_ERR_IO,"close flush failure reported");
