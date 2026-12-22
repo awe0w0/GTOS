@@ -461,6 +461,32 @@ static void ProfileMetadata(NvmeDisk& disk) {
     Check(store.OpenCount()==0&&store.Unmount()==0,"profile verification frees all handles");
 }
 
+static void SplitHeaderReads(NvmeDisk& disk) {
+    F::Setup(disk);
+    NvmeBlockDevice device(disk);
+    constexpr uint32_t first=8,profileStart=first+1024;
+    constexpr uint32_t large=GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES/FileStore::SectorSize;
+    BlockHeaderCache assets(device,large,first);
+    BlockHeaderCache profile(device,FileStore::SectorsPerBlock,profileStart);
+    const uint32_t blocks=large/FileStore::SectorsPerBlock;
+    Check(assets.ReadSector(first,output),"read the asset header before profile activity");
+    for (uint32_t i=0;i<blocks;i++) {
+        const uint32_t header=profileStart+i*FileStore::SectorsPerBlock;
+        Fill(F::media+header*512,uint8_t(i+1),512);
+        Check(profile.ReadSector(header,output)&&output[0]==i+1,"read each small profile header");
+    }
+    const uint32_t warm=F::reads;
+    for (uint32_t i=0;i<blocks;i++)
+        Check(profile.ReadSector(profileStart+i*FileStore::SectorsPerBlock,output)&&output[511]==i+1,
+              "repeated profile scan returns each block's own bytes");
+    Check(assets.ReadSector(first,output)&&F::reads==warm&&warm==1+blocks,
+          "all eight small headers stay warm without evicting the asset header");
+    const uint32_t second=profileStart+FileStore::SectorsPerBlock;
+    Check(profile.WriteSectors(second-1,2,input)&&profile.Flush()&&F::flushes==1&&
+          profile.ReadSector(second,output)&&Equal(output,input+512,512)&&F::reads==warm+1,
+          "cross-boundary write invalidates a small header and preserves the flush");
+}
+
 static void SplitVolumes(NvmeDisk& disk) {
     F::Setup(disk);
     Fill(F::media,0xA5,sizeof(F::media));
@@ -509,7 +535,7 @@ int main() {
     Transfers(disk);Refusals(disk);Volume(disk);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES);
-    SplitVolumes(disk);ProfileMetadata(disk);
+    SplitHeaderReads(disk);SplitVolumes(disk);ProfileMetadata(disk);
     puts(failures?"NVME IO FAIL":"NVME IO PASS: queues, DMA, read/write/flush, refusals and FileStore");
     return failures?1:0;
 }

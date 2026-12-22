@@ -696,13 +696,17 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         assetSectors -= GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS;
     }
     const uint32_t profileStart = GTOS_CONTENT_VOLUME_FIRST_SECTOR + assetSectors;
+    // Each FileStore owns a disjoint sector range. Its CTZ headers follow
+    // that volume's block size, even when the assets use larger blocks.
     struct ProfileVolume {
+        storage::BlockHeaderCache disk;
         storage::FileStore::BrowserHandles handles;
         storage::FileStore store;
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
-        explicit ProfileVolume(uint32_t size)
-            :store(&handles, storage::FileStore::EvenHandles),
+        ProfileVolume(storage::BlockDevice& source, uint32_t first, uint32_t size)
+            :disk(source, size/storage::FileStore::SectorSize, first),
+             store(&handles, storage::FileStore::EvenHandles),
              caches{size, nullptr, store.RequiredBlockCacheBytes(size)} {}
         ~ProfileVolume() { ReleaseContentCaches(caches); }
     };
@@ -719,11 +723,11 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         storage::FileStore::BlockCaches caches;
 
         Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split,
-               uint32_t profileSize)
+               uint32_t profileFirst, uint32_t profileSize)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
              browserHandles(writeDirectory ? new storage::FileStore::BrowserHandles : nullptr),
              store(browserHandles, split ? storage::FileStore::OddHandles : storage::FileStore::NormalHandles),
-             profile(split ? new ProfileVolume(profileSize) : nullptr),
+             profile(split ? new ProfileVolume(source, profileFirst, profileSize) : nullptr),
              files(store,writeDirectory,&bulkRead, profile ? &profile->store : nullptr),
              caches{size,nullptr,store.RequiredBlockCacheBytes(size)} {}
         ~Volume() {
@@ -736,7 +740,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     };
     const char* profile = chromium ? GTOS_CHROMIUM_PROFILE_DIRECTORY : nullptr;
     const uint32_t profileBlockBytes = smallProfile ? (uint32_t)storage::FileStore::BlockSize : blockBytes;
-    Volume *volume = new Volume(disk,blockBytes,profile,splitProfile,profileBlockBytes);
+    Volume *volume = new Volume(disk,blockBytes,profile,splitProfile,profileStart,profileBlockBytes);
     if (!volume) return false;
     if ((chromium && !volume->browserHandles) || (splitProfile && !volume->profile)) {
         delete volume;
@@ -758,7 +762,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     int32_t profileStatus = 0;
     storage::FileStore& profileStore = volume->profile ? volume->profile->store : volume->store;
     if (!mounted && volume->profile)
-        profileStatus = profileStore.Mount(&volume->disk, profileStart,
+        profileStatus = profileStore.Mount(&volume->profile->disk, profileStart,
             GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS, false, &volume->profile->allocation,
             &volume->profile->caches);
     if (!mounted && !profileStatus && profile) {

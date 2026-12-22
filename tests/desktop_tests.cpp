@@ -1101,6 +1101,10 @@ static void NativeImageTests() {
     Key(d, '5');
     Check(!d.Windows().Window(ModernImage).open && source.known == 1,
           "invalid first frame is rejected and its generation is consumed");
+    // Prime the frame throttle explicitly. Releasing '5' need not repaint an
+    // idle desktop, and a periodic monitor refresh may not be scheduled.
+    d.WorkspaceChanged();
+    Pump(d);
     uint32_t receipts = imagePresented, closures = imageClosed;
     source.Publish(2);
     d.Update(snapshot);
@@ -1453,6 +1457,36 @@ static void BrowserWindowTests() {
     const int32_t y = r.y + 44 + (r.h - 56 - (int32_t)create.height) / 2;
     Check(window.open && fb.ReadPixel(x + 32, y + 12) == 0xA52BC7 &&
           fb.ReadPixel(x + 63, y + 23) == 0xA52BC7, "desktop draws the full browser frame");
+    // A changed video pixel outside the client detects redundant full-screen
+    // presents. The backing buffer remains untouched for the full reference.
+    const uint32_t corner = display[0];
+    display[0] = 0x12345678;
+    snapshot.ticks += 50;
+    OneUpdate(desktop);
+    Check(display[0] == 0x12345678, "hidden monitor does not repaint an idle desktop");
+    desktop.WorkspaceChanged();
+    OneUpdate(desktop);
+    display[0] = 0x12345678;
+    for (unsigned i = 0; i < 4; ++i) arena.bytes[source + i] = 0;
+    arena.bytes[source + total - 4] = 0x23;
+    Check(request(GTOS_SYS_WINDOW_FRAME, &frame, sizeof(frame)) == 0, "submit transparent browser update");
+    ++snapshot.ticks;
+    desktop.Update(snapshot);
+    Check(fb.ReadPixel(x, y) == 0xA52BC7, "throttled frame stays pending");
+    OneUpdate(desktop);
+    Check(display[0] == 0x12345678 && display[(y+23)*800+x+63] == 0x232BC7 &&
+          fb.ReadPixel(x, y) != 0xA52BC7, "client repaint restores the panel without touching the desktop");
+    display[0] = corner;
+    static uint32_t reference[800*600];
+    const auto compareFull = [&]() {
+        for (unsigned i = 0; i < 800*600; ++i) reference[i] = display[i];
+        desktop.WorkspaceChanged();
+        OneUpdate(desktop);
+        for (unsigned i = 0; i < 800*600; ++i)
+            if (reference[i] != display[i]) return false;
+        return true;
+    };
+    Check(compareFull(), "transparent client update matches a full repaint");
     BeginPress(desktop, x + 23, y + 18);
     EndPress(desktop, x + 23, y + 18);
     desktop.OnKeyDown('h');
@@ -1488,6 +1522,20 @@ static void BrowserWindowTests() {
     for (int i=0; i<scaledCount; ++i)
         mapped |= events[i].type == GTOS_INPUT_POINTER_DOWN && events[i].x == 32 && events[i].y == 12;
     Check(mapped, "scaled browser maps the center back to source pixels");
+    for (unsigned offset = 0; offset < total; offset += 4) {
+        arena.bytes[source + offset] = 0x34;
+        arena.bytes[source + offset + 1] = 0x21;
+        arena.bytes[source + offset + 2] = 0x10;
+        arena.bytes[source + offset + 3] = 0x80;
+    }
+    Check(request(GTOS_SYS_WINDOW_FRAME, &frame, sizeof(frame)) == 0, "submit scaled browser update");
+    OneUpdate(desktop);
+    Check(compareFull(), "scaled translucent repaint preserves cursor pixels");
+    display[0] = 0x12345678;
+    desktop.WorkspaceChanged();
+    Check(request(GTOS_SYS_WINDOW_FRAME, &frame, sizeof(frame)) == 0, "queue client and desktop damage");
+    OneUpdate(desktop);
+    Check(display[0] != 0x12345678, "desktop damage takes precedence over a new frame");
     bank.ReclaimOwner(88);
     OneUpdate(desktop);
     Check(!desktop.Windows().Window(ModernNative0).open, "browser reap removes the desktop window");

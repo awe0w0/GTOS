@@ -212,14 +212,45 @@ void ModernDesktop::Draw() {
     if (wm.Focused() == ModernNotes && !launcher && composer.Active()) DrawComposition();
     if (confirmRemove)
         DrawModal();
+    DrawPointer();
+    fb.Present();
+    ReportNativeImagePresented();
+}
+void ModernDesktop::DrawPointer() {
     int32_t mx = mouseX, my = mouseY;
     for (int32_t y = 0; y < 17; ++y)
         for (int32_t x = 0; x <= y / 2; ++x)
             fb.Pixel(mx + x, my + y, (x == 0 || x == y / 2 || y == 16) ? 0x081119 : 0xFAFCFE);
     fb.Rect(mx + 5, my + 13, 3, 7, 0x081119);
     fb.Rect(mx + 6, my + 13, 1, 6, 0xFAFCFE);
+}
+void ModernDesktop::DrawResizeGrip(const ModernRect &r) {
+    const uint32_t color = Colors().muted;
+    for (int32_t i = 0; i < 3; ++i)
+        fb.Rect(r.x + r.w - 6 - i * 4, r.y + r.h - 5 - i * 4, 2, 2, color);
+}
+bool ModernDesktop::DrawLargeFrame() {
+    // Only a new client frame is pending. A move, focus change or desktop
+    // overlay must repaint the whole scene in stacking order instead.
+    const int32_t slot = NativeSlotFor(largeWindowHandle);
+    if (slot < 0 || wm.Focused() != (int32_t)ModernNative0 + slot || launcher ||
+        confirmRemove || notice || desk.menu || desk.moving >= 0) return false;
+    const ModernWindow &window = wm.Window((ModernWindowKind)(ModernNative0 + slot));
+    const NativeWindowView &view = windowViews[slot];
+    if (!window.open || window.minimized || !view.large || !view.frameGeneration ||
+        view.frameGeneration != largeWindowGeneration ||
+        !windowProvider->ContainsWindow(view.handle)) return false;
+    const ModernRect content = NativeContentRect(window.bounds, view);
+    if (!content.w || !content.h) return false;
+    fb.SetClip(content.x, content.y, content.w, content.h);
+    // Premultiplied alpha blends against the panel, never the previous frame.
+    fb.Rect(content.x, content.y, content.w, content.h, Colors().panel);
+    fb.BlitRgba(content.x, content.y, content.w, content.h, largeWindowFrame, view.width, view.height);
+    if (!window.maximized) DrawResizeGrip(window.bounds);
+    DrawPointer();
+    fb.ResetClip();
     fb.Present();
-    ReportNativeImagePresented();
+    return true;
 }
 void ModernDesktop::DrawWindow(ModernWindowKind k) {
     Theme c = Colors();
@@ -271,9 +302,7 @@ void ModernDesktop::DrawWindow(ModernWindowKind k) {
     fb.ResetClip();
     if (focus) {
         fb.Rect(r.x + 11, r.y, 40, 2, c.accent);
-        if (!window.maximized)
-            for (int32_t i = 0; i < 3; ++i)
-                fb.Rect(r.x + r.w - 6 - i * 4, r.y + r.h - 5 - i * 4, 2, 2, c.muted);
+        if (!window.maximized) DrawResizeGrip(r);
     }
 }
 void ModernDesktop::DrawWelcome(const ModernRect &r) {

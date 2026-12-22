@@ -57,6 +57,7 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     NativeImageSnapshot windowFrames[4];
     unsigned char* largeWindowFrame;
     uint32_t largeWindowHandle, largeWindowGeneration;
+    bool largeFrameDirty = false;
     uint32_t windowHandles[4];
     uint32_t windowCapture;
     uint32_t windowFocusHandle;
@@ -126,6 +127,9 @@ class ModernDesktop : public drivers::KeyboardEventHandler,
     uint32_t LauncherItems(uint8_t *out) const;
     void LauncherActivate(uint8_t item);
     void Draw();
+    bool DrawLargeFrame();
+    void DrawPointer();
+    void DrawResizeGrip(const ModernRect &r);
     void DrawWindow(ModernWindowKind kind);
     void DrawWelcome(const ModernRect &r);
     void DrawApplications(const ModernRect &r);

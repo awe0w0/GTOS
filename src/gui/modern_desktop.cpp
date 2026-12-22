@@ -310,8 +310,7 @@ void ModernDesktop::SyncNativeWindows() {
     for (uint32_t slot = 0; slot < ModernNativeCount; ++slot) {
         NativeWindowView view;
         const uint32_t previous = windowHandles[slot];
-        const uint32_t previousGeneration = windowViews[slot].frameGeneration;
-        const uint32_t previousLifecycle = windowViews[slot].lifecycle;
+        const NativeWindowView old = windowViews[slot];
         // A stale cached frame is not evidence that the object still exists.
         if (!windowProvider->CopySlot(slot, view, windowFrames[slot], &windowViews[slot])) {
             view.handle = 0;
@@ -331,6 +330,7 @@ void ModernDesktop::SyncNativeWindows() {
             continue;
         }
         windowViews[slot] = view;
+        bool frameOnly = false;
         if (view.large && largeWindowFrame && view.frameGeneration &&
             (view.handle != largeWindowHandle || view.frameGeneration != largeWindowGeneration)) {
             if (view.width <= GTOS_WINDOW_LARGE_WIDTH && view.height <= GTOS_WINDOW_LARGE_HEIGHT &&
@@ -339,7 +339,11 @@ void ModernDesktop::SyncNativeWindows() {
                 if (view.handle != largeWindowHandle) Trace("UI CHROMIUM FRAME\n");
                 largeWindowHandle = view.handle;
                 largeWindowGeneration = view.frameGeneration;
-                changed = true;
+                frameOnly = previous == view.handle && old.large && old.width == view.width &&
+                            old.height == view.height && old.lifecycle == view.lifecycle &&
+                            wm.Focused() == (int32_t)(ModernNative0 + slot);
+                if (frameOnly) largeFrameDirty = true;
+                else changed = true;
             }
         }
         if (!view.frameGeneration) {
@@ -365,8 +369,8 @@ void ModernDesktop::SyncNativeWindows() {
                     wm.Move(kind, ((int)fb.Width()-width)/2, ((int)fb.Height()-height)/2);
             }
             changed = true;
-        } else if (view.frameGeneration != previousGeneration ||
-                   view.lifecycle != previousLifecycle) {
+        } else if ((!frameOnly && view.frameGeneration != old.frameGeneration) ||
+                   view.lifecycle != old.lifecycle) {
             changed = true;
         }
     }
@@ -1284,6 +1288,8 @@ void ModernDesktop::Pointer(const Input &e) {
     }
 }
 void ModernDesktop::Update(const SystemSnapshot &s) {
+    if (s.ticks / 6000 != state.ticks / 6000 || s.memoryOK != state.memoryOK)
+        needsDraw = true;
     state = s;
     // Native windows are synchronised on this deferred path only.
     SyncNativeWindows();
@@ -1347,14 +1353,19 @@ void ModernDesktop::Update(const SystemSnapshot &s) {
         vm.Step(HeldKeys(), state.ticks);
         needsDraw = true;
     }
-    if (state.ticks - lastMonitor >= 50) {
+    if (notice && state.ticks - noticeAt >= 450) {
+        notice = 0;
+        needsDraw = true;
+    }
+    const ModernWindow &monitor = wm.Window(ModernMonitor);
+    if (monitor.open && !monitor.minimized && state.ticks - lastMonitor >= 50) {
         lastMonitor = state.ticks;
         needsDraw = true;
     }
-    if (needsDraw && (state.ticks - lastFrame >= 2 || lastFrame == 0)) {
-        Draw();
+    if ((needsDraw || largeFrameDirty) && (state.ticks - lastFrame >= 2 || lastFrame == 0)) {
+        if (needsDraw || !DrawLargeFrame()) Draw();
         lastFrame = state.ticks;
-        needsDraw = false;
+        needsDraw = largeFrameDirty = false;
     }
 }
 void ModernDesktop::Clear(uint8_t c) {
