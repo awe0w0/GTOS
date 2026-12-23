@@ -1635,6 +1635,31 @@ namespace {
         const uint64_t pde = userDirectory[0];
         CHECK(pde & 1);
         if (!(pde & 1)) return;
+        // Check empty slots near both ends of each user directory. Neither
+        // an accessed bit alone nor a nonzero high word can mark a hole.
+        const uint32_t userBases[] = {UserBase, boundary};
+        for (uint32_t address : userBases) {
+            uint64_t* local = paeDirectory(root, address);
+            uint64_t* shared = paeDirectory(sharedRoot, address);
+            const uint32_t start = address == boundary ? 1 : 0;
+            const uint32_t tail = address == boundary ? 511 : 510;
+            const uint32_t slots[] = {start, start + 1, start + 2, start + 3, tail};
+            for (uint32_t slot : slots) {
+                CHECK(!local[slot] && !shared[slot]);
+                local[slot] = 1ULL << 32;
+                CHECK(!first.ValidateUserRange(boundary, 1, false)
+                      && first.GetLastError() == ProcessMemoryBadMapping);
+                local[slot] = 0x20;
+                CHECK(!first.ValidateUserRange(boundary, 1, false)
+                      && first.GetLastError() == ProcessMemoryBadMapping);
+                local[slot] = 0;
+                shared[slot] = 1ULL << 32;
+                CHECK(!first.ValidateUserRange(boundary, 1, false)
+                      && first.GetLastError() == ProcessMemoryBadTemplate);
+                shared[slot] = 0;
+                CHECK(first.ValidateUserRange(boundary, 1, false));
+            }
+        }
         uint64_t* userTable = (uint64_t*)(uint32_t)(pde & ~4095ULL);
         uint64_t* sharedDirectory = paeDirectory(sharedRoot, (uint32_t)input);
         const uint32_t sharedIndex = ((uint32_t)input >> 21) & 511;
