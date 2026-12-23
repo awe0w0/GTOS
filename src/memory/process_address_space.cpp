@@ -1347,6 +1347,9 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
     const bool audited = contentLayout == LayoutCopyChecked;
     const uint32_t previousPages = pageCount;
     const uint32_t end = base + bytes;
+    // A direct address lookup costs more than one step through the records.
+    // Use it when the request covers only a small part of the address space.
+    const bool useAddressIndex = denseLayoutAddresses && bytes / 4096 <= previousPages / 4;
     if (protection != ProcessMemoryNone) {
         // Every page will be resident afterwards; reject oversized sparse
         // commits before walking or allocating their otherwise empty range.
@@ -1392,15 +1395,30 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
             pendingTables[i].index = pendingTables[i].frame = 0;
         pendingPageCount = pendingTableCount = 0;
     }
-    for (uint32_t i = 0; i < pageCount; ++i) {
-        Page& page = pages[i];
-        if (page.region != handle || page.address < base || page.address >= end) continue;
+    const auto applyProtection = [this, protection](Page& page) {
         page.present = protection != ProcessMemoryNone;
         page.writable = protection == ProcessMemoryReadWrite;
         const uint64_t expected = page.present ? PageEntry(page.frameNumber, page.writable) : 0;
         if ((Leaf(page.address) & ~(Accessed | Dirty)) != expected) {
             WriteLeaf(page.address, expected);
             InvalidatePage(page.address);
+        }
+    };
+    if (useAddressIndex) {
+        // The checked index still names the original records. New records
+        // were appended above and do not enter the index until the next audit.
+        for (uint32_t address = base; address < end; address += 4096) {
+            const int index = IndexedLayoutPage(address);
+            if (index >= 0 && pages[index].region == handle)
+                applyProtection(pages[index]);
+        }
+        for (uint32_t i = previousPages; i < pageCount; ++i)
+            applyProtection(pages[i]);
+    } else {
+        for (uint32_t i = 0; i < pageCount; ++i) {
+            Page& page = pages[i];
+            if (page.region == handle && page.address >= base && page.address < end)
+                applyProtection(page);
         }
     }
     if (audited && (pageCount == previousPages || IndexAppendedPages(previousPages)))

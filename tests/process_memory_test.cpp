@@ -1245,6 +1245,41 @@ namespace {
             CHECK(!first.ValidateUserRange(address + 4096, 1, false));
         }
         CHECK(first.Destroy() && used() == before);
+
+        CHECK(first.PrepareContent(paging, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(UserBase, 16 * 4096, true) && first.Seal());
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first));
+        const uint32_t hint = ProcessAddressSpace::DynamicBase + span - 4096;
+        uint32_t neighborBase = 0, neighborHandle = 0;
+        CHECK(first.Reserve(4 * 4096, 4096, hint, base, handle) && base == hint);
+        CHECK(first.Reserve(4096, 4096, base + 4 * 4096, neighborBase, neighborHandle)
+              && neighborBase == base + 4 * 4096);
+        CHECK(first.SetPermissions(handle, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(neighborHandle, 0, 4096, ProcessMemoryReadWrite));
+        fill(input, 64, 0x4c);
+        CHECK(first.CopyToUser(base, input, 64));
+        const uint32_t savedDirectory = gtos_process_memory_test_cr3;
+        gtos_process_memory_test_cr3 = first.DirectoryAddress();
+        gtos_process_memory_test_invalidations = 0;
+        CHECK(first.SetPermissions(handle, 0, 3 * 4096, ProcessMemoryRead));
+        CHECK(gtos_process_memory_test_invalidations == 3);
+        for (uint32_t i = 0; i < 3; ++i)
+            CHECK(gtos_process_memory_test_invalidated[i] == base + i * 4096);
+        CHECK(first.CopyFromUser(output, base, 64) && all(output, 64, 0x4c));
+        for (uint32_t offset = 4096; offset < 3 * 4096; offset += 4096) {
+            CHECK(first.CopyFromUser(output, base + offset, 64) && all(output, 64, 0));
+            CHECK(!first.ValidateUserRange(base + offset, 64, true));
+        }
+        CHECK(!first.ValidateUserRange(base + 3 * 4096, 1, false));
+        gtos_process_memory_test_invalidations = 0;
+        CHECK(first.SetPermissions(handle, 0, 4 * 4096, ProcessMemoryNone));
+        CHECK(gtos_process_memory_test_invalidations == 3);
+        CHECK(!first.ValidateUserRange(base, 1, false));
+        CHECK(first.ValidateUserRange(neighborBase, 64, true));
+        CHECK(first.SetPermissions(handle, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(first.CopyFromUser(output, base, 64) && all(output, 64, 0x4c));
+        gtos_process_memory_test_cr3 = savedDirectory;
+        CHECK(first.Destroy() && used() == before);
     }
     void contentCommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
