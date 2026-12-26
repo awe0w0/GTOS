@@ -1497,6 +1497,41 @@ namespace {
         CHECK(first.Release(firstHandle) && first.Release(secondHandle));
         CHECK(first.Destroy() && used() == prior);
     }
+    void contentReleaseAcrossTables() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        const uint32_t edge = ProcessAddressSpace::DynamicBase + 512 * 4096;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(UserBase, 1024 * 4096, false) && first.Seal());
+        uint32_t base = 0, handle = 0, other = 0, neighbor = 0;
+        CHECK(first.Reserve(6 * 4096, 4096, edge - 3 * 4096, base, handle));
+        CHECK(first.Reserve(4096, 4096, base + 6 * 4096, other, neighbor));
+        CHECK(first.SetPermissions(neighbor, 0, 4096, ProcessMemoryReadWrite));
+        fill(input, 64, 0xa6);
+        CHECK(first.CopyToUser(other, input, 64));
+        CHECK(first.SetPermissions(neighbor, 0, 4096, ProcessMemoryNone));
+        // Make the last record the next page to remove, across a table
+        // boundary. Leave holes before and after the resident pages.
+        CHECK(first.SetPermissions(handle, 4096, 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(handle, 4 * 4096, 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(handle, 3 * 4096, 4096, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(handle, 4 * 4096, 4096, ProcessMemoryNone));
+        CHECK(ProcessMemoryTest::DenseAddressIndex(first) && ProcessMemoryTest::DirectFrameIndex(first));
+        const uint32_t resident = used(), saved = gtos_process_memory_test_cr3;
+        gtos_process_memory_test_cr3 = first.DirectoryAddress();
+        gtos_process_memory_test_invalidations = 0;
+        CHECK(first.Decommit(handle, 0, 6 * 4096));
+        CHECK(gtos_process_memory_test_invalidations == 3);
+        CHECK(used() == resident - 4 && ProcessMemoryTest::FullLayout(first));
+        for (uint32_t i = 0; i < 6; ++i)
+            CHECK(!ProcessMemoryTest::IndexedFrame(first, base + i * 4096));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, other) && !first.ValidateUserRange(other, 1, false));
+        CHECK(first.Decommit(handle, 0, 6 * 4096) && gtos_process_memory_test_invalidations == 3);
+        CHECK(first.SetPermissions(neighbor, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(first.CopyFromUser(output, other, 64) && all(output, 64, 0xa6));
+        CHECK(first.Release(handle) && first.Release(neighbor));
+        gtos_process_memory_test_cr3 = saved;
+        CHECK(first.Destroy() && used() == prior);
+    }
     void contentSharedMappingIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         const uint32_t stack = ProcessAddressSpace::DynamicBase + 2 * 4096;
@@ -1737,6 +1772,7 @@ namespace {
         contentCommitIndex();
         contentDiscardIndex();
         contentDecommitIndex();
+        contentReleaseAcrossTables();
         contentSharedMappingIndex();
         // Exercise the exact QEMU access-bit update on the live kernel root.
         uint64_t* sharedPdpt = (uint64_t*)sharedRoot;
