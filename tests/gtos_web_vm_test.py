@@ -28,6 +28,17 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
     def test_clean_exit(self):
         session.verify_browser_exit(self.normal)
 
+    def test_pae_accounting(self):
+        high = [b'CONTENT HIGH FREE BASELINE 001C0000', b'CONTENT HIGH FREE AFTER REAP 001C0000']
+        session.verify_browser_exit(high + self.normal, require_high=True)
+        for lines in ([], high[:1], high[1:], high * 2,
+                      [high[0], b'CONTENT HIGH FREE AFTER REAP 001BFFFF'],
+                      [x.replace(b'001C0000', b'00000000') for x in high]):
+            with self.subTest(lines=lines), self.assertRaises(RuntimeError):
+                session.verify_browser_exit(lines + self.normal, require_high=True)
+        with self.assertRaises(RuntimeError):
+            session.verify_browser_exit(high[:1] + self.normal)
+
     def test_dead_renderer_despite_normal_browser_exit(self):
         for msg in (b'[308:308:ERROR:v8_oom.cc:49] V8 javascript OOM (CALL_AND_RETRY_LAST).',
                     b'NATIVE USER FAULT id=00000134 vector=0000000D',

@@ -36,6 +36,7 @@
 #include <multitasking.h>
 #include <syscalls.h>
 #include <process/native_runtime.h>
+#include <process/chromium_memory.h>
 #include <process/native_events.h>
 #include <process/native_files.h>
 #include <process/native_loopback.h>
@@ -1332,6 +1333,7 @@ static bool StartNativeDemo(TaskManager &tasks, GlobalDescriptorTable &gdt,
 static uint32_t contentShellId;
 static uint32_t contentHttpFixtureId;
 static uint32_t contentShellFreeBeforeLaunch;
+static uint32_t contentHighFreeBeforeLaunch;
 static bool contentShellEntered;
 
 namespace {
@@ -1441,6 +1443,7 @@ struct ContentBootFile {
 };
 
 process::NativeElfLaunchProfile chromiumChildProfile;
+uint32_t chromiumImagePages;
 constexpr char ChromiumExecutable[] = GTOS_CONTENT_ASSET_DIRECTORY "/chrome.elf";
 
 int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t parent,
@@ -1452,10 +1455,14 @@ int32_t StartChromiumChild(void*, process::NativeRuntime& runtime, uint32_t pare
     if (handle <= 0) return GTOS_CONTENT_LAUNCH_ERR_NOT_FOUND;
     ContentBootFile source{*contentVolume, static_cast<uint32_t>(handle), 0};
     const int32_t bytes = contentVolume->Size(ContentBootFile::Owner, source.handle);
+    const auto profile = process::ChromiumChildProfile(chromiumChildProfile, policy,
+        chromiumImagePages, paging.getStatistics().pae ? frames.getHighStatistics().freeFrames : 0);
     if (!runtime.CreateConnectedContentElfFile(parent, ContentBootFile::Read, ContentBootFile::Close,
-            &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, chromiumChildProfile,
+            &source, bytes > 0 ? static_cast<uint32_t>(bytes) : 0, child, profile,
             environment, ChromiumExecutable, policy))
         return GTOS_CONTENT_LAUNCH_ERR_EXEC;
+    if (policy == process::NativeContentPolicy::Renderer)
+        LogValue("CHROMIUM RENDERER RUNTIME PAGES ", profile.runtimePages);
     LogValue("CHROMIUM CHILD ADMITTED ", child.id);
     return 0;
 }
@@ -1580,6 +1587,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     if (deferred && !launchOnly) return true;
     contentShellEntered = false;
     contentShellFreeBeforeLaunch = frames.getStatistics().freeFrames;
+    contentHighFreeBeforeLaunch = frames.getHighStatistics().freeFrames;
     if (fileImage) {
         if (!contentVolume) return false;
         const uint32_t handles = contentVolume->OpenCount();
@@ -1604,6 +1612,12 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         if (!admitted) return false;
         if (chromium) {
             chromiumChildProfile = profile;
+            // LoadElf sizes the address space from PT_LOAD pages, not file bytes.
+            memory::ProcessMemoryStatistics image{};
+            chromiumImagePages = 0;
+            if (paging.getStatistics().pae && nativeRuntime.MemoryStatistics(contentShellId, image) &&
+                image.capacityPages > runtimePages + stackPages)
+                chromiumImagePages = image.capacityPages - runtimePages - stackPages;
             if (!nativeRuntime.EnableContentChildLaunch(contentShellId, StartChromiumChild, nullptr)) {
                 nativeRuntime.RequestExit(contentShellId, 0xF003);
                 nativeRuntime.Reap();
@@ -1677,6 +1691,7 @@ static void ServiceContentApplication(bool chromium) {
         const process::NativeStatistics counts = nativeRuntime.Statistics();
         const process::NativeEventStatistics events = nativeEvents.Statistics();
         const uint32_t freeAfter = frames.getStatistics().freeFrames;
+        const uint32_t highFreeAfter = frames.getHighStatistics().freeFrames;
         LogValue("CONTENT SHELL REAP ", reaped);
         LogValue("CONTENT SHELL SLOTS BEFORE REAP ", slotsBefore);
         LogValue("CONTENT SHELL SLOTS AFTER REAP ", slotsAfter);
@@ -1700,6 +1715,8 @@ static void ServiceContentApplication(bool chromium) {
         }
         LogValue("CONTENT SHELL FREE BASELINE ", contentShellFreeBeforeLaunch);
         LogValue("CONTENT SHELL FREE AFTER REAP ", freeAfter);
+        LogValue("CONTENT HIGH FREE BASELINE ", contentHighFreeBeforeLaunch);
+        LogValue("CONTENT HIGH FREE AFTER REAP ", highFreeAfter);
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);
         LogValue("CONTENT EVENT PEAK HANDLES ", events.peakHandles);
         LogValue("CONTENT EVENT OBJECTS AFTER REAP ", events.objects);
@@ -1708,6 +1725,7 @@ static void ServiceContentApplication(bool chromium) {
                            !events.objects && !events.handles && !tcpAfter &&
                            counts.created == counts.reaped &&
                            freeAfter == contentShellFreeBeforeLaunch &&
+                           highFreeAfter == contentHighFreeBeforeLaunch &&
                            nativeRuntime.Status(contentShellId, status) && status.reaped && !status.live;
         if (chromium)
             printf(clean ? "CHROMIUM BROWSER CLEANUP PASS\n" : "CHROMIUM BROWSER CLEANUP FAIL\n");

@@ -1671,6 +1671,13 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
             printf((char*)" RESULT "); printfHex32(cpu->eax);
             printf((char*)" FREE "); printfHex32(frames->getStatistics().freeFrames);
             printf((char*)"\n");
+            if (!ok && cpu->eax == (uint32_t)GTOS_VM_ERR_LIMIT) {
+                printf((char*)"CONTENT VM LIMIT PID "); printfHex32(slot->status.id);
+                printf((char*)" USED "); printfHex32(slot->space.pageCount);
+                printf((char*)" CAPACITY "); printfHex32(slot->space.pageLimit);
+                printf((char*)" HIGH FREE "); printfHex32(frames->getHighStatistics().freeFrames);
+                printf((char*)"\n");
+            }
         }
         break;
     }

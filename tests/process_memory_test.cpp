@@ -1,4 +1,5 @@
 #include <memory/process_address_space.h>
+#include <process/chromium_memory.h>
 namespace gtos { namespace memory {
     struct ProcessMemoryTest {
         static bool KernelAlias(const ProcessAddressSpace& space,uint32_t address,uint32_t bytes,bool writable) {
@@ -1038,6 +1039,32 @@ namespace {
         CHECK(region(first, handles[100]).base == original);
         CHECK(first.Destroy() && used() == before);
     }
+    void chromiumMemoryBudget() {
+        using namespace gtos::process;
+        const uint32_t capacity = ProcessAddressSpace::MaximumContentFileCapacityPages;
+        const uint32_t normal = 64 * 1024, image = 53000;
+        const NativeElfLaunchProfile root{capacity - normal - 128, 128, normal};
+        auto checkBudget = [&](NativeContentPolicy policy, uint32_t pages, uint32_t free,
+                               uint32_t expected) {
+            const auto actual = ChromiumChildProfile(root, policy, pages, free);
+            CHECK(actual.runtimePages == expected && actual.stackPages == 128);
+            CHECK(actual.imagePageLimit + actual.stackPages + actual.runtimePages == capacity);
+            CHECK(actual.imagePageLimit <= root.imagePageLimit);
+            CHECK(pages > root.imagePageLimit || actual.imagePageLimit >= pages);
+        };
+        const auto renderer = NativeContentPolicy::Renderer;
+        checkBudget(NativeContentPolicy::Default, image, 1048576, normal);
+        checkBudget(renderer, 0, 1048576, normal);
+        checkBudget(renderer, image, 0, normal);
+        checkBudget(renderer, image, normal * 4 + 3, normal);
+        checkBudget(renderer, image, normal * 4 + 4, normal + 1);
+        checkBudget(renderer, image, normal * 6, normal + normal / 2);
+        checkBudget(renderer, image, 0xffffffffu, 2 * normal);
+        checkBudget(renderer, root.imagePageLimit - 1, 1048576, normal + 1);
+        checkBudget(renderer, root.imagePageLimit, 1048576, normal);
+        checkBudget(renderer, root.imagePageLimit + 1, 1048576, normal);
+        CHECK(root.runtimePages == normal && root.imagePageLimit == capacity - normal - 128);
+    }
     void contentIndexSizing() {
         // The capacity places both index arrays. The number of live pages can
         // be much smaller and must remain indexed across removal and reseal.
@@ -2004,6 +2031,7 @@ extern "C" int processMemoryTests() {
     args[0] = BufferAlias; args[1] = 4096;
     asm volatile("int $0x80" : "=a"(address) : "a"(90), "b"(args) : "memory");
     if (address != BufferAlias) { print("FAIL: mmap kernel buffer alias\n"); return 1; }
+    chromiumMemoryBudget();
     diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections(); isolationAndCopies();
     corruptedMappings(); exhaustionAndAliases(); lifetimeAndLimits();
     dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false);

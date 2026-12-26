@@ -64,7 +64,7 @@ def check_browser_faults(lines):
             raise RuntimeError('Browser fault: ' + line[:240].decode('utf-8', 'replace'))
 
 
-def verify_browser_exit(lines):
+def verify_browser_exit(lines, *, require_high=False):
     check_browser_faults(lines)
     exits = [line for line in lines if line.startswith(b'CHROMIUM BROWSER EXIT ')]
     cleanup = b'CHROMIUM BROWSER CLEANUP PASS'
@@ -90,6 +90,10 @@ def verify_browser_exit(lines):
         raise RuntimeError('Browser tasks not retired')
     if not baseline or baseline != counter(b'CONTENT SHELL FREE AFTER REAP '):
         raise RuntimeError('Guest pages not reclaimed')
+    if require_high or any(line.startswith(b'CONTENT HIGH FREE ') for line in lines):
+        high = counter(b'CONTENT HIGH FREE BASELINE ')
+        if (require_high and not high) or high != counter(b'CONTENT HIGH FREE AFTER REAP '):
+            raise RuntimeError('Guest high pages not reclaimed')
 
 
 def watch_viewer(control, proc):

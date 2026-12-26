@@ -15,6 +15,7 @@ fi
 source_manifest() {
     sha256sum tests/process_memory_test.cpp tests/process_memory_test.sh \
         include/memory/process_address_space.h include/memory/paging.h include/memory/physical.h \
+        include/process/chromium_memory.h include/process/native_runtime.h \
         include/memory/bootstrap.h include/memory/criticalsection.h include/common/types.h \
         src/memory/process_address_space.cpp src/memory/paging.cpp src/memory/physical.cpp src/memory/bootstrap.cpp \
         tools/kernel-cxxflags

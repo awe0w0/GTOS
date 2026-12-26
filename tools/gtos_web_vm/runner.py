@@ -124,7 +124,8 @@ for name in ['lib/ld-linux-x86-64.so.2','qemu-system-x86_64']:
                 except subprocess.TimeoutExpired:
                     proxy.kill()
                     proxy.wait()
-            for name in ('qemu.log','debugcon.log','argv.json','dispatch.ppm','test.ppm','session-end.txt'):
+            for name in ('qemu.log','debugcon.log','argv.json','dispatch.ppm','resident.ppm',
+                         'test.ppm','session-end.txt'):
                 path=work/'vm'/name
                 if path.is_file() and not path.is_symlink():
                     shutil.copyfile(path,session/name)

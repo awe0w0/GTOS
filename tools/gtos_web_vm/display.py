@@ -105,13 +105,21 @@ def smoke(proc):
              "a.push(Function('return%20'+i));if(a.length==40000&&a.every((f,i)=>f()==i))"
              "document.body.bgColor='teal'</script>")
 
-    def dispatch_complete(frame):
-        teal = b'\x00\x80\x80' * 290
-        return all(frame[(y*800+280)*3:(y*800+570)*3] == teal for y in range(345,485))
+    def solid(frame, rgb):
+        return all(frame[(y*800+280)*3:(y*800+570)*3] == rgb * 290 for y in range(345,485))
 
-    wait_for(dispatch_complete, 90)
+    wait_for(lambda frame: solid(frame, b'\x00\x80\x80'), 90)
     (work/'test.ppm').rename(work/'dispatch.ppm')
     print('V8 dispatched 40000 functions', flush=True)
+    # Keep all nine arrays alive, then read back one byte in each 4 KiB page.
+    # A virtual reservation alone would not exercise the renderer resident limit.
+    navigate("data:text/html,<body><script>a=[];n=33554432;for(i=0;i<9;i++)"
+             "a.push(new%20Uint8Array(n));for(b%20of%20a)for(j=0;j<n;j+=4096)b[j]=37;"
+             "s=0;for(b%20of%20a)for(j=0;j<n;j+=4096)s+=b[j];"
+             "if(s==2727936)document.body.bgColor='navy'</script>")
+    wait_for(lambda frame: solid(frame, b'\x00\x00\x80'), 120)
+    (work/'test.ppm').rename(work/'resident.ppm')
+    print('Renderer checked 73728 pages', flush=True)
     navigate('https://news.ycombinator.com/')
 
     def visible(frame):
@@ -124,7 +132,7 @@ def smoke(proc):
     for _ in range(300):
         lines = log.read_bytes().splitlines()
         if b'CHROMIUM BROWSER CLEANUP PASS' in lines:
-            session_checks['verify_browser_exit'](lines)
+            session_checks['verify_browser_exit'](lines, require_high=True)
             print('GTOS WEB SMOKE PASS', flush=True)
             return
         time.sleep(.5)
