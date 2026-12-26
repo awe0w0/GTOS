@@ -37,6 +37,42 @@ class ConnectRequestTest(unittest.TestCase):
 
 
 class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_temporary_lookup_and_connect_failures_recover(self):
+        loop = asyncio.get_running_loop()
+        first = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))]
+        second = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.35', 443))]
+        for lookup, attempts in [
+                (socket.gaierror(socket.EAI_AGAIN, 'temporary'), [('93.184.216.35', 443)]),
+                (first, [('93.184.216.34', 443), ('93.184.216.35', 443)])]:
+            values = [asyncio.TimeoutError(), ('reader', 'writer')][-len(attempts):]
+            with mock.patch.object(loop, 'getaddrinfo', side_effect=[lookup, second]), \
+                    mock.patch('asyncio.open_connection', side_effect=values) as dial:
+                self.assertEqual(await proxy.connect_public('example.com'), ('reader', 'writer'))
+                self.assertEqual(dial.await_args_list, [mock.call(*args) for args in attempts])
+
+    async def test_retry_rejects_a_new_private_answer(self):
+        loop = asyncio.get_running_loop()
+        first = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))]
+        second = first + [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 443))]
+        with mock.patch.object(loop, 'getaddrinfo', side_effect=[first, second]), \
+                mock.patch('asyncio.open_connection', side_effect=asyncio.TimeoutError) as dial:
+            with self.assertRaises(OSError) as failure:
+                await proxy.connect_public('example.com')
+            self.assertEqual(failure.exception.errno, errno.EACCES)
+            dial.assert_awaited_once_with('93.184.216.34', 443)
+
+    async def test_dial_retry_is_bounded_and_preserves_error(self):
+        loop = asyncio.get_running_loop()
+        records = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))]
+        for code, count in ((errno.EMFILE, 1), (errno.ECONNREFUSED, 1), (errno.ETIMEDOUT, 2)):
+            with mock.patch.object(loop, 'getaddrinfo', return_value=records) as dns, \
+                    mock.patch('asyncio.open_connection', side_effect=OSError(code, 'failed')) as dial:
+                with self.assertRaises(OSError) as failure:
+                    await proxy.connect_public('example.com')
+                self.assertEqual(failure.exception.errno, code)
+                self.assertEqual(dial.await_count, count)
+                self.assertEqual(dns.await_count, count)
+
     async def test_half_close_after_disconnection_keeps_transferred_data(self):
         for code in (errno.ENOTCONN, errno.EIO):
             with self.subTest(errno=code):

@@ -46,18 +46,44 @@ def public_ip(address, host_mapped=False):
 
 async def connect_public(name, host_mapped=False):
     loop = asyncio.get_running_loop()
-    entries = await asyncio.wait_for(
-        loop.getaddrinfo(name, 443, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM), 10)
-    addresses = {entry[4][0] for entry in entries}
-    if not addresses or any(not public_ip(address, host_mapped) for address in addresses):
-        raise OSError('Destination resolved outside the public network')
-    # Use the validated numeric addresses so the connect cannot resolve again.
-    for address in sorted(addresses, key=lambda item: (':' in item, item))[:4]:
+    # Retry transient failures only before acknowledging the tunnel. Once a
+    # client has started TLS, never reconnect or replay its bytes.
+    deadline = loop.time() + 30
+    transient = (errno.ETIMEDOUT, errno.ENETUNREACH, errno.EHOSTUNREACH,
+                 errno.ECONNRESET, errno.ECONNABORTED)
+
+    def remaining(seconds):
+        left = deadline - loop.time()
+        if left <= 0:
+            raise asyncio.TimeoutError()
+        return min(left, seconds)
+
+    for attempt in range(2):
+        timeout = remaining(10)
         try:
-            return await asyncio.wait_for(asyncio.open_connection(address, 443), 5)
-        except (OSError, asyncio.TimeoutError):
-            pass
-    raise OSError('No reachable public address')
+            entries = await asyncio.wait_for(
+                loop.getaddrinfo(name, 443, family=socket.AF_UNSPEC,
+                                 type=socket.SOCK_STREAM), timeout)
+        except (socket.gaierror, asyncio.TimeoutError) as error:
+            if attempt or (isinstance(error, socket.gaierror) and error.errno != socket.EAI_AGAIN):
+                raise
+        else:
+            addresses = {entry[4][0] for entry in entries}
+            if not addresses or any(not public_ip(address, host_mapped) for address in addresses):
+                raise OSError(errno.EACCES, 'Destination resolved outside the public network')
+            # Recheck the entire answer on every lookup, and dial only numeric peers.
+            peers = sorted(addresses, key=lambda item: (':' in item, item))[:4]
+            for index, address in enumerate(peers):
+                timeout = remaining(5)
+                try:
+                    return await asyncio.wait_for(asyncio.open_connection(address, 443), timeout)
+                except (OSError, asyncio.TimeoutError) as error:
+                    if index + 1 < len(peers):
+                        continue
+                    if attempt or (not isinstance(error, asyncio.TimeoutError)
+                                   and error.errno not in transient):
+                        raise
+        await asyncio.sleep(remaining(.2))
 
 
 async def send_reply(writer, status):
@@ -114,9 +140,10 @@ class ConnectProxy:
                 return
             try:
                 remote_reader, remote_writer = await connect_public(name, self.host_mapped)
-            except (OSError, asyncio.TimeoutError):
+            except (OSError, asyncio.TimeoutError) as error:
                 await send_reply(writer, '502 Bad Gateway')
-                print('CONNECT_UNREACHABLE', name, flush=True)
+                print('CONNECT_UNREACHABLE', name, type(error).__name__,
+                      getattr(error, 'errno', None), flush=True)
                 return
 
             await send_reply(writer, '200 Connection Established')
