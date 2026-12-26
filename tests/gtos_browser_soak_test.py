@@ -31,6 +31,33 @@ def distribution(times):
                 max_ms=ordered[-1], over_1s=sum(ms > 1000 for ms in times))
 
 
+def check_news(actions, cycles):
+    """Each tab must show one scroll, a return to the top and one close."""
+    events = []
+    started = False
+    for action in actions:
+        if 'address_submitted' in action:
+            if action['address_submitted'] == 'https://news.ycombinator.com/':
+                events.append('submitted')
+                started = True
+            elif started:
+                raise ValueError('unexpected URL during news test')
+        key = '+'.join(action.get('key', []))
+        if started and key in ('pgdn', 'ctrl+home', 'ctrl+w', 'ctrl+r', 'ctrl+t'):
+            events.append(key)
+    expected = []
+    for index in range(cycles):
+        if index:
+            expected.append('ctrl+t')
+        expected.extend(['submitted', 'pgdn', 'ctrl+home'])
+        if index % 2 == 0:
+            expected.append('ctrl+r')
+        expected.append('ctrl+w')
+    expected.extend(['ctrl+w', 'ctrl+w'])  # game, then the last tab
+    if events != expected:
+        raise ValueError('missing, repeated or out-of-order news operation')
+
+
 def check_switches(rows, actions, cycles):
     expected = []
     keys = []
@@ -79,6 +106,7 @@ class BrowserSoak(unittest.TestCase):
         self.assertIn('restrict=on', cmd[cmd.index('-netdev') + 1])
 
     def test_history_game_and_news(self):
+        check_news(self.result['actions'], cycles)
         for key in ('history_back', 'history_forward'):
             self.assertIs(self.result['public_blog'][key], True)
         captures = self.result['observations']
@@ -93,6 +121,15 @@ class BrowserSoak(unittest.TestCase):
         self.assertEqual(counts['ctrl', 'r'], (cycles + 1) // 2)
         self.assertEqual(counts['ctrl', 'home'], cycles)
         self.assertEqual(counts['ctrl', 'w'], counts['ctrl', 't'] + 1)
+        if 'film-closed' in [row['label'] for row in self.browse['checkpoints']]:
+            self.assertEqual(counts['spc',], 1)
+            self.assertEqual(counts['pgdn',], cycles + 3)
+            for label in ('baidu', 'bilibili', 'w3'):
+                for suffix in ('-70', '-scroll', '-return'):
+                    frame(label + suffix)
+            # Differing frames alone cannot establish successful video decode.
+            videos = [frame('w3c-video-%d' % sec) for sec in range(30, 51, 5)]
+            self.assertGreater(len(set(videos)), 1)
         for i in range(cycles):
             label = 'news-%d' % i
             self.assertNotEqual(frame(label), frame(label + '-scroll'))
@@ -100,6 +137,13 @@ class BrowserSoak(unittest.TestCase):
             frame(label + '-close')
             if i % 2 == 0:
                 frame(label + '-restored')
+
+    def test_reject_skipped_or_repeated_scroll(self):
+        actions = self.result['actions']
+        last = max(i for i, row in enumerate(actions) if row.get('key') == ['pgdn'])
+        for replacement in ([], [actions[last]] * 2, [{'key': ['ctrl', 'home']}, actions[last]]):
+            with self.assertRaisesRegex(ValueError, 'news operation'):
+                check_news(actions[:last] + replacement + actions[last + 1:], cycles)
 
     def test_all_switches(self):
         def records(name):
