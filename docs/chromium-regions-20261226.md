@@ -78,6 +78,6 @@ GTOS 新版从进入进程到首帧和热切换的中位数分别为 Linux 的 2
 
 - cm285 和 cm287 使用相同的 GTOS SDK 正式 GN/Ninja 目标 `//chrome:chrome`，br122211 的 chrome.elf 为 430,122,900 字节，SHA256 为 `aca2a5bcdd1f51c1b99613d7aa8c7741c86ad0d6eb1f5ba3a888b1858541f0d5`。初始磁盘为 `d497dbe8bdc4ba46886f00b98746d9aa798fb486fa658644345376d35c65ec64`。旧内核 contentb122244 为 `262fb25f1f5f64032c94e44f5b2c9f853011b18e1944b0ed626e7535eb440ce9`，新内核 contentb122247 为 `24bdab2320ae971ef04617077112893bcd1bb859e886a4843e8513866eb3af7b`。
 - 240 次 GTOS 切换均核对了地址栏、标签栏和正文像素。cb1375 第 1 次及 cb1388 第 2 次的三区完整时间比正文色带匹配分别晚了 37.1 和 35.6 毫秒。每轮第 20 次的整屏图与 cb1189 同页面参考相比有两轮完全一致，十轮只在桌面时钟处相差 62 个像素。各轮结束任务回收完毕，句柄和槽位清空，空闲页复原，应用核无失败及故障。
-- cb1380 切换书签栏，正文标记从 (234,362) 移至 (234,395)，读取落盘的 Local State 和 Default/Preferences。配置磁盘 SHA256 为 `8064f9ab0af5e57fb313abec389813ee835acb4dd8ebf8e36627d6ffd8b59cdd`。cb1381 新启动后验证书签栏显示，标记仍为 (234,395)。
+- cb1380 切换书签栏，正文标记从 (234,362) 移至 (234,395)，读取落盘的 Local State 和 Default/Preferences。保存记录 profile.json 的 SHA256 为 `8064f9ab0af5e57fb313abec389813ee835acb4dd8ebf8e36627d6ffd8b59cdd`。配置磁盘 browser-profile.img 的 SHA256 为 `fd52d65d5a36a38799327017fdde906f35e9075af95783d6ea2063bde64411da`，与 cb1381 启动时的输入一致。新启动后验证书签栏显示，标记仍为 (234,395)。
 - cb1382 使用相同的浏览器和内核、带联网配置的 cm288，通过临时受限 CONNECT 中继 wp447，确认拒绝自签名证书并报告 -202，再访问 Daring Fireball 的 Colophon 与 Archive，核对后退和前进的页面。中继已关闭。此项只覆盖该联网路径。
 - 当日[应用核调度](chromium-relay-20261226.md)、[句柄读取](chromium-mojo-20261226.md)、[画布](chromium-canvas-20261226.md)、[小消息传输](chromium-mojo-wire-20261226.md)及本次内存检查共 63 次正式启动，其中 Linux 21 次，共 1,260 次切换。逐条复核执行记录摘要、判决、时间顺序和样本数量。各次变更采用各自同期对照，表中只合并本次的两批。

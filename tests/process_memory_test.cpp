@@ -27,6 +27,13 @@ namespace gtos { namespace memory {
         static bool FullLayout(const ProcessAddressSpace& space) {
             return space.contentLayout == ProcessAddressSpace::LayoutFullyChecked;
         }
+        static uint32_t Metadata(const ProcessAddressSpace& space, uint32_t& pages) {
+            pages = space.metadataPages;
+            return space.metadataBase;
+        }
+        static uint32_t& OwnedTable(ProcessAddressSpace& space, uint32_t slot) {
+            return space.tables[slot];
+        }
         static uint64_t ChangeLeaf(ProcessAddressSpace& space, uint32_t address, uint64_t value) {
             const uint64_t previous = space.Leaf(address);
             space.WriteLeaf(address, value);
@@ -1486,6 +1493,47 @@ namespace {
     uint64_t* paeDirectory(uint32_t root, uint32_t address) {
         return (uint64_t*)(uint32_t)(((uint64_t*)root)[address >> 30] & ~4095ULL);
     }
+    void metadataOwnership(KernelPaging& paging, bool pae) {
+        const uint32_t before = used();
+        CHECK(first.PrepareContent(paging, frames, 8193, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.Seal());
+        uint32_t count = 0;
+        const uint32_t base = ProcessMemoryTest::Metadata(first, count);
+        CHECK(base && count > 64);
+        const uint32_t boundary = 32 - ((base >> 12) & 31);
+        const uint32_t holes[] = {0, boundary - 1, boundary, count / 2, count - 1};
+        for (uint32_t index : holes) {
+            const uint32_t address = base + index * 4096;
+            CHECK(frames.free(address));
+            CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadAlias);
+            uint32_t restored = 0;
+            CHECK(frames.allocate(restored) && restored == address);
+            CHECK(first.Seal());
+        }
+        const uint32_t tail = base + (count - 1) * 4096;
+        const uint32_t slots[] = {0u, pae ? 511u : 255u, pae ? 512u : 256u, pae ? 1023u : 511u};
+        for (uint32_t slot : slots) {
+            uint32_t& table = ProcessMemoryTest::OwnedTable(first, slot);
+            CHECK(!table);
+            table = tail;
+            CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadAlias);
+            table = 0;
+        }
+        // Even an absent PDE with flags must not point at the metadata.
+        const uint32_t root = paging.getStatistics().directoryAddress;
+        for (uint32_t i = 0; i < (pae ? 4u : 1u); ++i) {
+            uint32_t* words = pae ? (uint32_t*)paeDirectory(root, i << 30) : (uint32_t*)root;
+            const uint32_t ends[] = {0u, pae ? 1022u : 1023u};
+            for (uint32_t word : ends) {
+                const uint32_t saved = words[word];
+                words[word] = tail | 0x20;
+                CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadAlias);
+                words[word] = saved;
+            }
+        }
+        CHECK(first.Seal());
+        CHECK(first.Destroy() && used() == before);
+    }
     void sharedKernelAliasSeam(KernelPaging& paging, bool pae) {
         const uint32_t before = used(), width = pae ? 512 : 1024;
         uint32_t run = 0;
@@ -1607,6 +1655,7 @@ namespace {
         gtos_process_memory_test_cr3 = sharedRoot;
         CHECK(!first.Prepare(paeKernel, frames) && used() == before);
         gtos_process_memory_test_cr4 = 1U << 5;
+        metadataOwnership(paeKernel, true);
         sharedKernelAliasSeam(paeKernel, true);
         windowCopyRuns(paeKernel, true);
         contentFrameRuns(paeKernel);
@@ -1792,6 +1841,7 @@ extern "C" int processMemoryTests() {
     diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections(); isolationAndCopies();
     corruptedMappings(); exhaustionAndAliases(); lifetimeAndLimits();
     dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false);
+    metadataOwnership(kernel, false);
     windowCopyRuns(kernel, false); paeAddressSpaces();
     print("Process memory tests: "); number(checks); print(" checks, "); number(failures); print(" failures\n");
     return failures ? 1 : 0;

@@ -537,13 +537,21 @@ bool ProcessAddressSpace::MetadataLayout() const {
         || metadataPages * 4096 > AddressLimit - metadataBase
         || !KernelAlias(metadataBase, metadataPages * 4096, true)) return false;
     if (IsMetadataFrame(directory) || IsMetadataFrame(kernelDirectory)) return false;
-    for (uint32_t i = 0; i < metadataPages; ++i)
-        if (!frames->isAllocatedLocked(metadataBase + i * 4096)) return false;
+    if (!frames->isAllocatedRunLocked(metadataBase >> 12, metadataPages, false)) return false;
     for (uint32_t i = 0; i < 4; ++i)
         if (IsMetadataFrame(directories[i]) || IsMetadataFrame(kernel->directories[i])) return false;
-    for (uint32_t di = 0; di < DirectoryCount(); ++di)
-        if (IsMetadataFrame(OwnTable(di)) || IsMetadataFrame(DirectoryEntry(di, true) & AddressMask))
-            return false;
+    // Owned tables cover only the user arena. Shared entries cover the
+    // whole address space, one directory at a time under PAE.
+    const uint32_t userTables = (UserLimit - UserBase) >> (kernel->pae ? 21 : 22);
+    for (uint32_t i = 0; i < userTables; ++i)
+        if (IsMetadataFrame(tables[i])) return false;
+    const uint32_t stride = kernel->pae ? 2 : 1;
+    const uint32_t levels = kernel->pae ? 4 : 1;
+    for (uint32_t i = 0; i < levels; ++i) {
+        const uint32_t* words = (const uint32_t*)(kernel->pae ? kernel->directories[i] : kernelDirectory);
+        for (uint32_t word = 0; word < 1024; word += stride)
+            if (IsMetadataFrame(words[word] & AddressMask)) return false;
+    }
     return true;
 }
 bool ProcessAddressSpace::LayoutRoot() const {
