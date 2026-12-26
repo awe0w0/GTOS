@@ -7,10 +7,12 @@
 #include <limits>
 #include <common/version.h>
 #include <process/cpu_clock_abi.h>
+#include <process/profile_space_abi.h>
 #include <process/scheduling_abi.h>
 #include <process/system_memory_abi.h>
 
 #include "base/cpu.h"
+#include "base/files/file_path.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/page_size.h"
 #include "base/numerics/safe_conversions.h"
@@ -122,9 +124,30 @@ ByteSize SysInfo::AmountOfVirtualMemory() {
 }
 
 std::optional<SysInfo::DiskSpaceInfo> SysInfo::AmountOfDiskSpace(
-    const FilePath&) {
-  // The file service reports file sizes but exposes no volume usage query.
-  return std::nullopt;
+    const FilePath& path) {
+  const FilePath canonical = path.StripTrailingSeparators();
+  if (!canonical.IsAbsolute() || canonical.ReferencesParent() ||
+      canonical.value().size() >= GTOS_PROFILE_PATH_LIMIT) {
+    return std::nullopt;
+  }
+  // Ask the file endpoint to select the mount. Never count the read-only
+  // resources on the same disk towards a site's writable storage budget.
+  GtosProfileSpace info{};
+  const GtosProfileSpaceRequest request{
+      GTOS_PROFILE_SPACE_VERSION, reinterpret_cast<unsigned>(canonical.value().c_str()),
+      static_cast<unsigned>(canonical.value().size() + 1),
+      reinterpret_cast<unsigned>(&info), sizeof(info)};
+  unsigned operation = GTOS_SYS_PROFILE_SPACE;
+  asm volatile("int $0x80" : "+a"(operation)
+               : "b"(&request), "c"(sizeof(request)) : "memory", "cc");
+  if (operation || info.version != GTOS_PROFILE_SPACE_VERSION ||
+      !info.total_blocks || !info.block_bytes ||
+      info.available_blocks > info.total_blocks) {
+    return std::nullopt;
+  }
+  const uint64_t block_bytes = info.block_bytes;
+  return DiskSpaceInfo{ByteSize(block_bytes * info.total_blocks),
+                       ByteSize(block_bytes * info.available_blocks)};
 }
 
 std::optional<int64_t> SysInfo::AmountOfFreeDiskSpace(const FilePath& path) {

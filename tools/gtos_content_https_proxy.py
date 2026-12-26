@@ -14,7 +14,7 @@ from pathlib import Path
 DOMAIN = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+'
 REQUEST = re.compile(rb'CONNECT (' + DOMAIN.encode('ascii') + rb'):443 HTTP/1\.[01]', re.I)
 MAX_HEADER = 8192
-MAX_CLIENTS = 16
+MAX_CLIENTS = 32
 IDLE_TIMEOUT = 300
 HOST_DNS_MAPPINGS = (ipaddress.ip_network('198.18.0.0/15'),
                      ipaddress.ip_network('2001:2::/48'))
@@ -44,8 +44,11 @@ def public_ip(address, host_mapped=False):
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
-async def connect_public(name, host_mapped=False):
+async def connect_public(name, host_mapped=False, *, ipv4_only=False):
     loop = asyncio.get_running_loop()
+    # Some host mappers provide only IPv4 endpoints for this test network.
+    # Select that family before DNS and keep it fixed across both attempts.
+    family = socket.AF_INET if ipv4_only else socket.AF_UNSPEC
     # Retry transient failures only before acknowledging the tunnel. Once a
     # client has started TLS, never reconnect or replay its bytes.
     deadline = loop.time() + 30
@@ -62,13 +65,16 @@ async def connect_public(name, host_mapped=False):
         timeout = remaining(10)
         try:
             entries = await asyncio.wait_for(
-                loop.getaddrinfo(name, 443, family=socket.AF_UNSPEC,
+                loop.getaddrinfo(name, 443, family=family,
                                  type=socket.SOCK_STREAM), timeout)
         except (socket.gaierror, asyncio.TimeoutError) as error:
             if attempt or (isinstance(error, socket.gaierror) and error.errno != socket.EAI_AGAIN):
                 raise
         else:
             addresses = {entry[4][0] for entry in entries}
+            if ipv4_only and any(ipaddress.ip_address(address).version != 4
+                                 for address in addresses):
+                raise OSError(errno.EACCES, 'Unexpected address family')
             if not addresses or any(not public_ip(address, host_mapped) for address in addresses):
                 raise OSError(errno.EACCES, 'Destination resolved outside the public network')
             # Recheck the entire answer on every lookup, and dial only numeric peers.
@@ -117,13 +123,15 @@ async def wait_for_idle(activity):
 
 
 class ConnectProxy:
-    def __init__(self, allowed_domains, host_mapped=False):
+    def __init__(self, allowed_domains, host_mapped=False, *, ipv4_only=False):
         self.allowed_domains = allowed_domains
         self.host_mapped = host_mapped
+        self.ipv4_only = ipv4_only
         self.clients = set()
 
     async def handle(self, reader, writer):
         if len(self.clients) >= MAX_CLIENTS:
+            print('CONNECT_LIMIT', flush=True)
             writer.close()
             return
         task = asyncio.current_task()
@@ -139,7 +147,8 @@ class ConnectProxy:
                 print('CONNECT_REFUSED', flush=True)
                 return
             try:
-                remote_reader, remote_writer = await connect_public(name, self.host_mapped)
+                remote_reader, remote_writer = await connect_public(
+                    name, self.host_mapped, ipv4_only=self.ipv4_only)
             except (OSError, asyncio.TimeoutError) as error:
                 await send_reply(writer, '502 Bad Gateway')
                 print('CONNECT_UNREACHABLE', name, type(error).__name__,
@@ -177,8 +186,8 @@ class ConnectProxy:
             writer.close()
 
 
-async def serve(path, seconds, allowed_domains, host_mapped=False):
-    proxy = ConnectProxy(allowed_domains, host_mapped)
+async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=False):
+    proxy = ConnectProxy(allowed_domains, host_mapped, ipv4_only=ipv4_only)
     old_mask = os.umask(0o177)
     try:
         server = await asyncio.start_unix_server(
@@ -205,6 +214,8 @@ def main():
     parser.add_argument('--allow', action='append', required=True, metavar='DOMAIN')
     parser.add_argument('--host-mapped-dns', action='store_true',
                         help='permit benchmark-range DNS mappings provided by the host network')
+    parser.add_argument('--ipv4-only', action='store_true',
+                        help='request and connect only to IPv4 destinations')
     args = parser.parse_args()
     if not 1 <= args.seconds <= 5400:
         parser.error('expected a relay lifetime from 1 to 5400 seconds')
@@ -215,7 +226,8 @@ def main():
             not args.socket.parent.is_dir() or os.path.lexists(args.socket) or
             len(os.fsencode(args.socket)) >= 108):
         parser.error('expected a new absolute Unix socket in an existing directory')
-    asyncio.run(serve(args.socket, args.seconds, domains, args.host_mapped_dns))
+    asyncio.run(serve(args.socket, args.seconds, domains, args.host_mapped_dns,
+                      ipv4_only=args.ipv4_only))
 
 
 if __name__ == '__main__':

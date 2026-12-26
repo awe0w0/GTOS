@@ -37,6 +37,31 @@ class ConnectRequestTest(unittest.TestCase):
 
 
 class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_ipv4_mapping_keeps_the_family_across_retries(self):
+        loop = asyncio.get_running_loop()
+        record = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('198.18.3.165', 443))]
+        with mock.patch.object(loop, 'getaddrinfo', return_value=record) as dns, \
+                mock.patch('asyncio.open_connection',
+                           side_effect=[asyncio.TimeoutError(), ('reader', 'writer')]) as dial:
+            connection = await proxy.connect_public('example.com', True, ipv4_only=True)
+            self.assertEqual(connection, ('reader', 'writer'))
+            self.assertEqual(dns.await_args_list, [mock.call(
+                'example.com', 443, family=socket.AF_INET, type=socket.SOCK_STREAM)] * 2)
+            self.assertEqual(dial.await_args_list, [mock.call('198.18.3.165', 443)] * 2)
+
+    async def test_ipv4_mode_rejects_unexpected_answers_before_dial(self):
+        loop = asyncio.get_running_loop()
+        ipv4 = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))
+        private = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.1', 443))
+        ipv6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('2001:2::1', 443, 0, 0))
+        for records in ([], [ipv4, private], [ipv4, ipv6], [ipv6]):
+            with mock.patch.object(loop, 'getaddrinfo', return_value=records) as dns, \
+                    mock.patch('asyncio.open_connection') as dial:
+                with self.assertRaises(PermissionError):
+                    await proxy.connect_public('example.com', True, ipv4_only=True)
+                dns.assert_awaited_once()
+                dial.assert_not_called()
+
     async def test_temporary_lookup_and_connect_failures_recover(self):
         loop = asyncio.get_running_loop()
         first = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))]
@@ -122,7 +147,8 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             origin = await asyncio.start_unix_server(respond, origin_path)
             listener = await asyncio.start_unix_server(relay.handle, relay_path)
 
-            async def connect_local(name, host_mapped):
+            async def connect_local(name, host_mapped, *, ipv4_only):
+                self.assertFalse(ipv4_only)
                 return await asyncio.open_unix_connection(origin_path)
 
             async with origin, listener:
@@ -133,7 +159,7 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
                     connect.assert_not_called()
                     reply = await self.exchange(relay_path, 'example.com', b'\x01abc')
                     self.assertEqual(reply, b'HTTP/1.1 200 Connection Established\r\n\r\ncba\x01')
-                    connect.assert_awaited_once_with('example.com', False)
+                    connect.assert_awaited_once_with('example.com', False, ipv4_only=False)
 
     async def exchange(self, path, name, payload):
         reader, writer = await asyncio.open_unix_connection(path)
@@ -146,8 +172,44 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             writer.close()
             await writer.wait_closed()
 
-    async def test_continuous_download_survives_an_idle_upload(self):
+    async def test_saturated_listener_recovers_after_disconnect(self):
         relay = proxy.ConnectProxy({'example.com'})
+        self.assertEqual(proxy.MAX_CLIENTS, 32)
+
+        async def wait_count(count):
+            for _ in range(200):
+                if len(relay.clients) == count:
+                    return
+                await asyncio.sleep(.01)
+            self.fail(f'{len(relay.clients)} clients, expected {count}')
+
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            path = str(Path(directory) / 'r')
+            listener = await asyncio.start_unix_server(relay.handle, path)
+            peers = []
+            async with listener:
+                try:
+                    for _ in range(proxy.MAX_CLIENTS):
+                        peers.append(await asyncio.open_unix_connection(path))
+                    await wait_count(proxy.MAX_CLIENTS)
+                    reader, writer = await asyncio.open_unix_connection(path)
+                    peers.append((reader, writer))
+                    self.assertEqual(await asyncio.wait_for(reader.read(1), 2), b'')
+                    await wait_count(proxy.MAX_CLIENTS)
+                    peers[0][1].close()
+                    await peers[0][1].wait_closed()
+                    await wait_count(proxy.MAX_CLIENTS - 1)
+                    # This request must reach the normal host policy again.
+                    reply = await self.exchange(path, 'outside.example', b'')
+                    self.assertEqual(reply, b'HTTP/1.1 403 Forbidden\r\n\r\n')
+                finally:
+                    for _, writer in peers:
+                        writer.close()
+                        await writer.wait_closed()
+                await wait_count(0)
+
+    async def test_continuous_download_survives_an_idle_upload(self):
+        relay = proxy.ConnectProxy({'example.com'}, ipv4_only=True)
 
         async def stream_video(reader, writer):
             try:
@@ -165,7 +227,8 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             origin = await asyncio.start_unix_server(stream_video, origin_path)
             listener = await asyncio.start_unix_server(relay.handle, relay_path)
 
-            async def connect_local(name, host_mapped):
+            async def connect_local(name, host_mapped, *, ipv4_only):
+                self.assertTrue(ipv4_only)
                 return await asyncio.open_unix_connection(origin_path)
 
             async with origin, listener:

@@ -1,0 +1,48 @@
+--- a/third_party/skia/src/ports/SkFontMgr_custom.cpp
++++ b/third_party/skia/src/ports/SkFontMgr_custom.cpp
+@@ -23,6 +23,14 @@
+ #include <limits>
+ #include <memory>
+
++#if defined(SK_BUILD_FOR_GTOS)
++#include "base/base_paths.h"
++#include "base/files/file.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "include/core/SkData.h"
++#endif
++
+ using namespace skia_private;
+
+ class SkData;
+@@ -192,6 +200,29 @@ sk_sp<SkTypeface> SkFontMgr_Custom::onMatchFamilyStyleCharacter(
+     const char familyName[], const SkFontStyle&,
+     const char* bcp47[], int bcp47Count,
+-    SkUnichar) const
++    SkUnichar character) const
+ {
++#if defined(SK_BUILD_FOR_GTOS)
++    // Keep the regular Roboto path cheap. The immutable Han face is shared by
++    // all fallback requests in this process and never opened for Latin text.
++    if ((character >= 0x2000 && character <= 0x9fff) ||
++        (character >= 0xf900 && character <= 0xfaff) ||
++        (character >= 0xfe00 && character <= 0xffef)) {
++        static const base::NoDestructor<sk_sp<SkTypeface>> han([this]() -> sk_sp<SkTypeface> {
++            base::FilePath assets;
++            if (!base::PathService::Get(base::DIR_ASSETS, &assets)) {
++                return nullptr;
++            }
++            base::File file(assets.AppendASCII("GTOSHanWeb.otf"),
++                            base::File::FLAG_OPEN | base::File::FLAG_READ);
++            if (!file.IsValid() || file.GetLength() > 12 * 1024 * 1024) {
++                return nullptr;
++            }
++            return this->makeFromData(SkData::MakeFromFD(file.GetPlatformFile()));
++        }());
++        if (*han && (*han)->unicharToGlyph(character)) {
++            return *han;
++        }
++    }
++#endif
+     return nullptr;
+ }

@@ -98,6 +98,27 @@ uint32_t FileStore::OpenCount() const {
     for (uint32_t i=0;i<handleLimit;i++) if (slots[i].handle) count++;
     return count;
 }
+int32_t FileStore::MeasureSpace(Space& result,uint8_t* bitmap,uint32_t bytes) {
+    InterruptGuard guard;
+    if (!mounted) return LFS_ERR_BADF;
+    const uint32_t blocks=config.block_count,needed=(blocks+7)/8;
+    if (!bitmap||bytes<needed) return LFS_ERR_INVAL;
+    // Open files and committed data can share CTZ blocks. Count each once,
+    // without disturbing the allocator's lookahead or any user file cursor.
+    struct Usage { uint8_t* map;uint32_t count,used; } usage={bitmap,blocks,0};
+    gtos_lfs_memset(bitmap,0,needed);
+    const int32_t error=lfs_fs_traverse(&filesystem,[](void* data,lfs_block_t block)->int {
+        Usage& usage=*static_cast<Usage*>(data);
+        if (block>=usage.count) return LFS_ERR_CORRUPT;
+        uint8_t& byte=usage.map[block/8];
+        const uint8_t mask=1U<<(block%8);
+        if (!(byte&mask)) { byte|=mask;++usage.used; }
+        return 0;
+    },&usage);
+    if (error) return error;
+    result={config.block_size,blocks,readOnly?0U:blocks-usage.used};
+    return 0;
+}
 int32_t FileStore::Unmount() {
     InterruptGuard guard;if (!mounted) return LFS_ERR_BADF;
     if (OpenCount()) return Busy;

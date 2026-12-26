@@ -12,6 +12,7 @@
 #include <process/scheduling_abi.h>
 #include <process/info_abi.h>
 #include <process/file_abi.h>
+#include <process/profile_space_abi.h>
 #include <process/shared_memory_abi.h>
 #include <process/system_memory_abi.h>
 #include <process/elf32.h>
@@ -1240,6 +1241,7 @@ CPUState* NativeRuntime::HandleSyscall(CPUState* cpu) {
     case GTOS_SYS_FILE_DUP:
     case GTOS_SYS_FILE_TRY_LOCK:
     case GTOS_SYS_FILE_UNLOCK:
+    case GTOS_SYS_PROFILE_SPACE:
         if (!files) cpu->eax = static_cast<uint32_t>(GTOS_FILE_ERR_UNAVAILABLE);
         else if (renderer) cpu->eax = static_cast<uint32_t>(
             files->CallContentAsset(slot->status.id, slot->space, cpu->eax, cpu->ebx, cpu->ecx));

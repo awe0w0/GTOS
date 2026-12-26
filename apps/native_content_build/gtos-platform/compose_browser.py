@@ -1111,6 +1111,7 @@ if platform:
                         'content/browser/child_process_launcher_helper.h',
                         'content/child/child_thread_impl.cc',
                         'third_party/skia/src/core/SkThreadID.cpp',
+                        'third_party/skia/src/ports/SkFontMgr_custom.cpp',
                         'v8/tools/gtos_isolate_diagnostic/runtime/condition-variable-core.cc'):
                 target = port.private_target(view.resolve(), rel)
                 assert target.is_symlink(), rel
@@ -1137,6 +1138,7 @@ if platform:
                         'build/config/gtos/include/gtos_condition_variable.h',
                         'build/config/gtos/include/process/thread_abi.h',
                         'build/config/gtos/include/process/file_abi.h',
+                        'build/config/gtos/include/process/profile_space_abi.h',
                         'build/config/gtos/runtime/BUILD.gn',
                         'build/config/gtos/runtime/ffmpeg/pthread.cc',
                         'build/config/gtos/runtime/posix_file.cpp',

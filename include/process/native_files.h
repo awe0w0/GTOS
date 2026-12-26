@@ -4,7 +4,11 @@
 #include <process/file_abi.h>
 namespace gtos { namespace storage { class FileStore; } }
 namespace gtos { namespace process {
-struct NativeFileStatistics { uint32_t calls,reclaims,released,reclaimFailures;int32_t lastReclaimError; };
+struct NativeFileStatistics {
+    uint32_t calls,reclaims,released,reclaimFailures;
+    int32_t lastReclaimError;
+    uint32_t profileQueries,profileTotalKiB,profileFreeKiB;
+};
 class NativeFiles:public NativeFileEndpoint {
     storage::FileStore& store;
     storage::FileStore* const profile;

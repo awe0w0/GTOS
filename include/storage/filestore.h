@@ -20,6 +20,7 @@ public:
     enum Error { Busy=-16, TooManyHandles=-24, ReadOnly=-30, Overflow=-75 };
     enum OpenFlag { Read=1, Write=2, ReadWrite=3, Create=0x100, Exclusive=0x200, Truncate=0x400, Append=0x800, Temporary=0x1000, Locked=0x2000 };
     struct Info { uint32_t type,size;char name[256]; };
+    struct Space { uint32_t blockBytes,totalBlocks,availableBlocks; };
     struct ReclaimResult { uint32_t released;int32_t error; };
     struct AllocationLookahead { uint8_t bytes[32*1024]; };
     enum HandleStream { NormalHandles, OddHandles, EvenHandles };
@@ -93,6 +94,7 @@ public:
     int32_t Unmount();
     bool Mounted() const { return mounted; }
     uint32_t OpenCount() const;
+    int32_t MeasureSpace(Space& result,uint8_t* bitmap,uint32_t bytes);
     int32_t Open(uint32_t owner,const char* path,uint32_t flags);
     int32_t OpenDirectory(uint32_t owner,const char* path);
     int32_t Duplicate(uint32_t owner,uint32_t handle);

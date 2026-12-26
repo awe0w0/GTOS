@@ -1374,21 +1374,41 @@ bool StartContentTcp(TaskManager& tasks, InterruptsManager& interrupts, const Cp
         const auto bar = pci.GetBaseAddressRegister(0, slot, 0, 0);
         if (bar.type != InputOutput || !bar.address) continue;
         device.portBase = reinterpret_cast<uint32_t>(bar.address);
-        void* storage = heap->malloc(sizeof(ContentTcpNetwork));
-        if (!storage) return false;
+        // The TCP rings and port history live as long as the adapter. Like
+        // the browser's loopback pool, keep them out of the small GUI heap.
+        constexpr uint32_t pages = (sizeof(ContentTcpNetwork) + 4095) / 4096;
+        LogValue("CONTENT TCP STORAGE BYTES ", sizeof(ContentTcpNetwork));
+        LogValue("CONTENT TCP HEAP LARGEST ", heap->getStatistics().largestFreeBlock);
+        uint32_t address = 0;
+        if (!frames.allocateContiguous(pages, address, 1,
+                                       memory::ProcessAddressSpace::UserBase - 1)) {
+            printf("CONTENT TCP STORAGE ALLOCATION FAILED\n");
+            return false;
+        }
+        auto release = [address]() {
+            if (!frames.freeContiguous(address, pages))
+                printf("CONTENT TCP STORAGE REAP FAILED\n");
+        };
+        if (!paging.mappedBytes(address, sizeof(ContentTcpNetwork), true)) {
+            release();
+            printf("CONTENT TCP STORAGE MAPPING FAILED\n");
+            return false;
+        }
         auto* adapter = static_cast<amd_am79c973*>(pci.GetDriver(device, &interrupts));
         if (!adapter) {
-            heap->free(storage);
+            release();
+            printf("CONTENT TCP ADAPTER ALLOCATION FAILED\n");
             return false;
         }
         adapter->SetIPAddress(ContentTcpLocal);
-        auto* network = new (storage) ContentTcpNetwork(*adapter, tasks, seed);
+        auto* network = new (reinterpret_cast<void*>(address)) ContentTcpNetwork(*adapter, tasks, seed);
         adapter->Activate();
         if (!adapter->IsActive() || !nativeRuntime.AttachTcp(network->endpoint)) {
             network->~ContentTcpNetwork();
             adapter->~amd_am79c973();
             heap->free(adapter);
-            heap->free(storage);
+            release();
+            printf("CONTENT TCP ATTACH FAILED\n");
             return false;
         }
         Port8Bit mask(0xa1);
@@ -1637,6 +1657,14 @@ static void ServiceContentApplication(bool chromium) {
         const uint32_t reaped = nativeRuntime.Reap();
         const uint32_t slotsAfter = nativeRuntime.OccupiedSlots();
         const unsigned tcpAfter = contentTcp ? contentTcp->endpoint.ActiveSockets() : 0;
+        if (chromium && contentVolumeFiles) {
+            const auto files = contentVolumeFiles->Statistics();
+            LogValue("CHROMIUM PROFILE SPACE QUERIES ", files.profileQueries);
+            if (files.profileQueries) {
+                LogValue("CHROMIUM PROFILE TOTAL KIB ", files.profileTotalKiB);
+                LogValue("CHROMIUM PROFILE LAST FREE KIB ", files.profileFreeKiB);
+            }
+        }
         if (contentTcp) {
             LogValue("CONTENT TCP OPENED ", contentTcp->endpoint.OpenedSockets());
             LogValue("CONTENT TCP PEAK ", contentTcp->endpoint.PeakSockets());

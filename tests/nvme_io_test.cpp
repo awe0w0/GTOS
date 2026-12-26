@@ -533,19 +533,38 @@ static void SplitVolumes(NvmeDisk& disk) {
     static FileStore assets(nullptr,FileStore::OddHandles);
     static FileStore profile(nullptr,FileStore::EvenHandles);
     constexpr uint32_t first=8, assetSectors=1024, profileSectors=1016;
+    uint8_t bitmap[17];
+    FileStore::Space before={1,2,3},after={};
+    Check(profile.MeasureSpace(before,bitmap,sizeof(bitmap))==LFS_ERR_BADF
+          &&before.blockBytes==1&&before.totalBlocks==2&&before.availableBlocks==3,
+          "unmounted space queries publish nothing");
     Check(assets.Format(&cache,first,assetSectors)==0
           &&profile.Format(&cache,first+assetSectors,profileSectors)==0,
           "format two disjoint volumes on the same NVMe namespace");
     Check(assets.Mount(&cache,first,assetSectors)==0
           &&profile.Mount(&cache,first+assetSectors,profileSectors)==0,
           "mount both NVMe volumes");
+    const uint32_t beforeQueries=F::commands;
+    Check(profile.MeasureSpace(before,bitmap,15)==LFS_ERR_INVAL
+          &&profile.MeasureSpace(before,nullptr,16)==LFS_ERR_INVAL&&F::commands==beforeQueries,
+          "space query rejects an undersized or missing bitmap before disk I/O");
+    Fill(bitmap,0xff,sizeof(bitmap));
+    Check(!profile.MeasureSpace(before,bitmap,16)&&bitmap[16]==0xff&&before.blockBytes==4096
+          &&before.totalBlocks==127&&before.availableBlocks==125,
+          "empty profile excludes the metadata pair and the separate asset volume");
     const int32_t a=assets.Open(17,"/state",FileStore::Create|FileStore::ReadWrite);
     const int32_t p=profile.Open(17,"/state",FileStore::Create|FileStore::ReadWrite);
     Check(a>0&&(a&1)&&p>0&&!(p&1),"handles identify their own volumes");
     Check(assets.WriteFile(17,a,input,4096)==4096&&profile.WriteFile(17,p,input+1,4096)==4096,
           "identical paths store independent data");
+    Check(!profile.MeasureSpace(after,bitmap,16)&&after.availableBlocks==before.availableBlocks-1
+          &&profile.Seek(17,p,0,1)==4096,"space query counts the dirty file without moving its cursor");
+    Check(!profile.Sync(17,p)&&!profile.MeasureSpace(after,bitmap,16)
+          &&after.availableBlocks==before.availableBlocks-1,"sync counts the same block only once");
     Check(assets.Close(17,a)==0&&assets.Unmount()==0&&assets.Mount(&cache,first,assetSectors,true)==0,
           "remount only the asset volume read-only");
+    Check(!assets.MeasureSpace(after,bitmap,16)&&after.totalBlocks==128&&!after.availableBlocks,
+          "read-only assets offer no writable capacity");
     const int32_t reader=assets.Open(17,"/state",FileStore::Read);
     const int32_t duplicate=profile.Duplicate(17,p);
     Check(reader>0&&(reader&1)&&duplicate>0&&!(duplicate&1)&&duplicate!=p,
@@ -563,6 +582,10 @@ static void SplitVolumes(NvmeDisk& disk) {
     const auto assetReap=assets.Reclaim(23), profileReap=profile.Reclaim(17);
     Check(assetReap.released==1&&!assetReap.error&&profileReap.released==2&&!profileReap.error
           &&!assets.OpenCount()&&!profile.OpenCount(),"reclaim closes both independent handle sets");
+    Check(!profile.MeasureSpace(after,bitmap,16)&&after.availableBlocks==before.availableBlocks-1
+          &&!profile.Remove("/state")&&!profile.MeasureSpace(after,bitmap,16)
+          &&after.availableBlocks==before.availableBlocks,"profile recovers space after unlink");
+    puts("NVME PROFILE SPACE CHECKED");
     Check(profile.Unmount()==0&&assets.Unmount()==0,"both volumes unmount after reclaim");
     puts("NVME SPLIT PROFILE VOLUME CHECKED");
 }

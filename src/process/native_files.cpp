@@ -1,5 +1,6 @@
 #include <process/native_files.h>
 #include <process/abi.h>
+#include <process/profile_space_abi.h>
 #include <storage/filestore.h>
 #include <storage/content_volume_layout.h>
 #include <memory/criticalsection.h>
@@ -7,6 +8,8 @@ using namespace gtos::process;
 using gtos::memory::ProcessAddressSpace;
 using gtos::memory::InterruptGuard;
 using gtos::storage::FileStore;
+static_assert(GTOS_PROFILE_SPACE_VERSION==GTOS_FILE_ABI_VERSION&&GTOS_PROFILE_PATH_LIMIT==GTOS_FILE_PATH_LIMIT,
+    "Profile queries use the file request snapshot and path checks");
 static_assert(FileStore::Read==GTOS_FILE_READ&&FileStore::Write==GTOS_FILE_WRITE
     &&FileStore::ReadWrite==GTOS_FILE_READ_WRITE&&FileStore::Create==GTOS_FILE_CREATE
     &&FileStore::Exclusive==GTOS_FILE_EXCLUSIVE&&FileStore::Truncate==GTOS_FILE_TRUNCATE
@@ -34,6 +37,7 @@ namespace {
             GTOS_CONTENT_ASSET_DIRECTORY "/chrome_200_percent.pak",
             GTOS_CONTENT_ASSET_DIRECTORY "/locales/en-US.pak",
             GTOS_CONTENT_ASSET_DIRECTORY "/Roboto-Regular.ttf",
+            GTOS_CONTENT_ASSET_DIRECTORY "/GTOSHanWeb.otf",
         };
         for (const char* asset:assets) if (SamePath(path,asset)) return true;
         return stat&&(SamePath(path,GTOS_CONTENT_ASSET_DIRECTORY)
@@ -105,6 +109,22 @@ int32_t NativeFiles::Dispatch(uint32_t owner,ProcessAddressSpace& space,uint32_t
     // After Snapshot audits the layout, reuse it under this interrupt guard.
     // File operations preserve the process mappings.
     switch (operation) {
+    case GTOS_SYS_PROFILE_SPACE: {
+        if (!profile||contentAssetsOnly) return GTOS_FILE_ERR_UNAVAILABLE;
+        GtosProfileSpaceRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
+        error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;
+        if (&PathStore(paths[0])!=profile) return GTOS_CONTENT_LAUNCH_ERR_DENIED;
+        if (request.result_bytes!=sizeof(GtosProfileSpace)) return GTOS_FILE_ERR_INVALID;
+        if (!space.CheckCopyRange(request.result,sizeof(GtosProfileSpace),true)) return GTOS_FILE_ERR_BAD_ADDRESS;
+        FileStore::Space value;
+        error=profile->MeasureSpace(value,bounce,sizeof(bounce));if (error) return error;
+        const GtosProfileSpace result={GTOS_PROFILE_SPACE_VERSION,value.blockBytes,value.totalBlocks,value.availableBlocks};
+        if (!space.CopyToUserWithCheckedLayout(request.result,&result,sizeof(result))) return GTOS_FILE_ERR_BAD_ADDRESS;
+        ++statistics.profileQueries;
+        statistics.profileTotalKiB=value.totalBlocks*(value.blockBytes/1024);
+        statistics.profileFreeKiB=value.availableBlocks*(value.blockBytes/1024);
+        return 0;
+    }
     case GTOS_SYS_FILE_OPEN: {
         GtosFileOpenRequest request;int32_t error=Snapshot(space,address,bytes,request);if (error) return error;
         error=ReadPathWithCheckedLayout(space,request.path,request.path_bytes);if (error) return error;

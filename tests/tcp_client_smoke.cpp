@@ -199,7 +199,7 @@ namespace {
                 Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, close) == GTOS_TCP_ERR_BAD_HANDLE,
                 "TCP ABI reclaims only the stopped owner's handle");
         CheckSourcePorts();
-        static_assert(TcpClient::MaximumConnections >= 16, "browser relay concurrency");
+        static_assert(TcpClient::MaximumConnections == 32, "browser relay concurrency");
         unsigned handles[TcpClient::MaximumConnections];
         for (unsigned i = 0; i < TcpClient::MaximumConnections; ++i) {
             const int opened = Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CONNECT, connect);
