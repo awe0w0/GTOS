@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <process/content_launch_abi.h>
+#include <process/loopback_abi.h>
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
@@ -33,6 +34,7 @@ constexpr std::string_view kPipeName = "gtos-mojo-test";
 constexpr std::array<uint8_t, 5> kReply{0x47, 0, 0x54, 0x4f, 0x53};
 constexpr uint8_t kAck = 0xa5;
 constexpr uint8_t kHello = 0x52;
+constexpr unsigned kGrantBurst = GTOS_LOOPBACK_SHARED_LIMIT + 4;
 
 void Say(std::string_view text) {
   unsigned operation = 0x4701;
@@ -88,6 +90,55 @@ bool WriteByte(mojo::MessagePipeHandle pipe, uint8_t byte) {
       MOJO_RESULT_OK;
 }
 
+// Interleave grant-free frames and more than one queue of handles. Send
+// the whole burst without waiting for a reply between frames.
+bool SendBurst(mojo::MessagePipeHandle pipe) {
+  for (unsigned i = 0; i < kGrantBurst; ++i) {
+    const uint8_t tag = ByteAt(i);
+    if (!WriteByte(pipe, tag)) {
+      return false;
+    }
+    auto memory = base::ReadOnlySharedMemoryRegion::Create(kSharedBytes);
+    if (!memory.IsValid()) {
+      return false;
+    }
+    memory.mapping.GetMemoryAsSpan<uint8_t>().front() = tag;
+    auto region = mojo::WrapReadOnlySharedMemoryRegion(std::move(memory.region));
+    if (!region.is_valid()) {
+      return false;
+    }
+    const MojoHandle capability = region.release().value();
+    if (mojo::WriteMessageRaw(pipe, &tag, 1, &capability, 1, MOJO_WRITE_MESSAGE_FLAG_NONE) !=
+        MOJO_RESULT_OK) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool ReceiveBurst(mojo::MessagePipeHandle pipe) {
+  for (unsigned i = 0; i < kGrantBurst; ++i) {
+    std::vector<uint8_t> payload;
+    std::vector<mojo::ScopedHandle> handles;
+    const uint8_t tag = ByteAt(i);
+    if (!Read(pipe, "BURST DATA", payload, &handles) || !handles.empty() ||
+        payload.size() != 1 || payload.front() != tag ||
+        !Read(pipe, "BURST GRANT", payload, &handles) || handles.size() != 1 ||
+        payload.size() != 1 || payload.front() != tag) {
+      return false;
+    }
+    auto region = mojo::UnwrapReadOnlySharedMemoryRegion(
+        mojo::ScopedSharedBufferHandle::From(std::move(handles.front())));
+    auto mapping = region.Map();
+    if (!mapping.IsValid() || mapping.size() != kSharedBytes ||
+        mapping.GetMemoryAsSpan<const uint8_t>().front() != tag) {
+      return false;
+    }
+  }
+  Say("GTOS MOJO INTERLEAVED GRANTS PASS\n");
+  return true;
+}
+
 int Child(const base::CommandLine& command) {
   auto endpoint = mojo::PlatformChannel::RecoverPassedEndpointFromCommandLine(command);
   if (!endpoint.is_valid() ||
@@ -104,6 +155,9 @@ int Child(const base::CommandLine& command) {
     return 27;
   }
   Say("GTOS MOJO CHILD HELLO PASS\n");
+  if (!ReceiveBurst(pipe.get())) {
+    return 28;
+  }
   if (!Read(pipe.get(), "CHILD PAYLOAD", payload, &handles) ||
       payload.size() != kPayloadBytes || handles.size() != 1) {
     return 21;
@@ -174,6 +228,9 @@ int Parent(bool invalid) {
     return 39;
   }
   Say("GTOS MOJO PARENT HELLO PASS\n");
+  if (!SendBurst(pipe.get())) {
+    return 40;
+  }
 
   auto memory = base::ReadOnlySharedMemoryRegion::Create(kSharedBytes);
   if (!memory.IsValid()) {

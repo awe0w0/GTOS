@@ -510,14 +510,16 @@ class ChannelGtos final : public Channel,
   void DrainReads() {
     size_t total = 0;
     while (total < kDispatchBudget && !stopped_) {
-      if (!ReceiveGrants()) {
-        Fail(Error::kReceivedMalformedData);
-        return;
-      }
       auto data = header_received_ < sizeof(FrameHeader)
           ? base::as_writable_byte_span(base::span_from_ref(incoming_)).subspan(header_received_)
           : base::as_writable_byte_span(base::span(inbound_)).subspan(payload_received_);
       if (data.empty()) {
+        // The sender queues handles before the frame header. A complete
+        // frame without handles never needs to poll the grant queue.
+        if (received_.size() < incoming_.grants && !ReceiveGrants()) {
+          Fail(Error::kReceivedMalformedData);
+          return;
+        }
         if (received_.size() < incoming_.grants || !DispatchFrame()) {
           Fail(Error::kReceivedMalformedData);
           return;
@@ -528,6 +530,12 @@ class ChannelGtos final : public Channel,
       }
       const int count = Transfer(GTOS_SYS_LOOPBACK_READ, data);
       if (count == GTOS_LOOPBACK_ERR_AGAIN) {
+        // A grant alone also signals kRead. Drain it before arming so a
+        // sender waiting for grant space can finish sending the header.
+        if (!ReceiveGrants()) {
+          Fail(Error::kReceivedMalformedData);
+          return;
+        }
         waiter_->Arm(kRead);
         return;
       }
