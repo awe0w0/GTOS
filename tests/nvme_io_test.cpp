@@ -487,6 +487,44 @@ static void SplitHeaderReads(NvmeDisk& disk) {
           "cross-boundary write invalidates a small header and preserves the flush");
 }
 
+static void AssetHeaderConflicts(NvmeDisk& disk) {
+    F::Setup(disk);
+    NvmeBlockDevice device(disk);
+    static BlockHeaderCache::AssetHeaders headers;
+    constexpr uint32_t first=8,stride=FileStore::SectorsPerBlock;
+    // These two blocks collide in the 128-entry cache. Use 4 KiB blocks
+    // so both fit on the fixture's 2048-sector device.
+    constexpr uint32_t other=first+129*stride;
+    BlockHeaderCache cache(device,stride,first);
+    Fill(F::media+first*512,0x52,512);
+    Fill(F::media+other*512,0x83,512);
+    Check(cache.ReadSector(first,output)&&cache.ReadSector(other,output)&&
+          cache.ReadSector(first,output)&&F::reads==3,"small cache reloads colliding headers");
+    cache.UseAssetHeaders(headers);
+    Check(cache.ReadSectors(first,2,output)&&cache.ReadSector(other,output)&&F::reads==5,
+          "cold asset cache takes headers from both batches and single reads");
+    for (uint32_t i=0;i<4;i++)
+        Check(cache.ReadSector(first,output)&&output[0]==0x52&&cache.ReadSector(other,output)&&
+              output[511]==0x83&&F::reads==5,"asset headers no longer evict each other");
+    Check(cache.ReadSector(first+1,output)&&F::reads==6,"non-header reads still reach NVMe");
+    Check(cache.WriteSectors(other-1,2,input)&&cache.Flush()&&F::flushes==1&&
+          cache.ReadSector(other,output)&&Equal(output,input+512,512)&&F::reads==7,
+          "multi-sector write invalidates the asset header and preserves flush");
+    F::failAt=F::commands;
+    Check(!cache.WriteSector(first,input)&&!cache.ReadSector(first,output),
+          "a failed write cannot leave stale header data available");
+    F::Setup(disk);
+    Fill(F::media+other*512,0x9c,512);
+    Check(cache.Identify()&&cache.ReadSector(other,output)&&output[0]==0x9c&&F::reads==1,
+          "re-identification discards the previous asset header");
+    Fill(F::media+other*512,0x37,512);
+    BlockHeaderCache remount(device,stride,first);
+    remount.UseAssetHeaders(headers);
+    Check(remount.ReadSector(other,output)&&output[0]==0x37&&F::reads==2,
+          "a new mount starts cold even with reused asset storage");
+    puts("NVME ASSET HEADER CONFLICTS CHECKED");
+}
+
 static void SplitVolumes(NvmeDisk& disk) {
     F::Setup(disk);
     Fill(F::media,0xA5,sizeof(F::media));
@@ -535,7 +573,7 @@ int main() {
     Transfers(disk);Refusals(disk);Volume(disk);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES);
-    SplitHeaderReads(disk);SplitVolumes(disk);ProfileMetadata(disk);
+    SplitHeaderReads(disk);AssetHeaderConflicts(disk);SplitVolumes(disk);ProfileMetadata(disk);
     puts(failures?"NVME IO FAIL":"NVME IO PASS: queues, DMA, read/write/flush, refusals and FileStore");
     return failures?1:0;
 }

@@ -722,6 +722,10 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
 
+        using Headers = storage::BlockHeaderCache::AssetHeaders;
+        static_assert(sizeof(Headers) % 4096 == 0, "asset headers require whole pages");
+        storage::FileStore::BlockCaches headers{0,nullptr,sizeof(Headers)};
+
         Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split,
                uint32_t profileFirst, uint32_t profileSize)
             :disk(source,size/storage::FileStore::SectorSize,GTOS_CONTENT_VOLUME_FIRST_SECTOR),
@@ -734,6 +738,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
             if (store.Mounted()) store.Unmount();
             if (profile && profile->store.Mounted()) profile->store.Unmount();
             ReleaseContentCaches(caches);
+            ReleaseContentCaches(headers);
             delete profile;
             delete browserHandles;
         }
@@ -755,6 +760,10 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         return false;
     }
     storage::FileStore::Info info;
+    // A Chromium asset walk cycles through hundreds of CTZ headers. Only
+    // enlarge the read-only side of a split mount, after essential buffers.
+    if (splitProfile && AllocateContentCaches(volume->headers))
+        volume->disk.UseAssetHeaders(*new (volume->headers.buffer) Volume::Headers);
     const int32_t mounted = volume->store.Mount(&volume->disk, GTOS_CONTENT_VOLUME_FIRST_SECTOR,
         assetSectors, !writable || splitProfile, writable && !splitProfile ? &volume->allocation : nullptr,
         &volume->caches);
@@ -780,6 +789,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         LogValue("CONTENT ASSET BLOCK BYTES ",blockBytes);
         LogValue("CONTENT ASSET CACHE PAGES ",volume->caches.length / 4096);
         if (splitProfile) {
+            LogValue("CONTENT ASSET HEADER PAGES ",volume->headers.buffer ? volume->headers.length / 4096 : 0);
             LogValue("CONTENT PROFILE VOLUME FIRST SECTOR ",profileStart);
             LogValue("CONTENT PROFILE VOLUME SECTORS ",GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS);
             LogValue("CONTENT PROFILE BLOCK BYTES ",profileBlockBytes);

@@ -12,22 +12,40 @@ class BlockHeaderCache : public BlockDevice {
         uint32_t sector;
         uint8_t bytes[FileStore::SectorSize];
     };
+public:
+    // Optional mount-owned storage for the browser's large, read-only volume.
+    // Keep the regular cache small for profiles and other FileStore users.
+    struct AssetHeaders { Entry slots[1024]; };
+private:
     BlockDevice& device;
     const uint32_t sectorsPerBlock;
     const uint32_t firstSector;
     Entry entries[Entries];
+    AssetHeaders* assets=nullptr;
 
     void Clear() {
-        for (uint32_t i=0;i<Entries;i++) entries[i].sector=Empty;
+        if (assets) {
+            for (auto& entry:assets->slots) entry.sector=Empty;
+        } else {
+            for (auto& entry:entries) entry.sector=Empty;
+        }
+    }
+    template<uint32_t Count>
+    static Entry* Slot(Entry (&table)[Count],uint32_t block) {
+        return &table[(block^(block/Count))%Count];
     }
     Entry* Find(uint32_t sector) {
         if (sector<firstSector||!sectorsPerBlock||(sector-firstSector)%sectorsPerBlock) return 0;
         const uint32_t block=(sector-firstSector)/sectorsPerBlock;
-        return &entries[(block^(block/Entries))%Entries];
+        return assets?Slot(assets->slots,block):Slot(entries,block);
     }
 public:
     explicit BlockHeaderCache(BlockDevice& source,uint32_t blockSectors=FileStore::SectorsPerBlock,
                               uint32_t first=0):device(source),sectorsPerBlock(blockSectors),firstSector(first) { Clear(); }
+    void UseAssetHeaders(AssetHeaders& headers) {
+        assets=&headers;
+        Clear();
+    }
     bool Identify() override {
         Clear();
         return device.Identify();
