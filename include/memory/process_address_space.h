@@ -120,6 +120,7 @@ namespace gtos { namespace memory {
         enum ContentLayoutState : uint8_t { LayoutUnchecked, LayoutCopyChecked, LayoutFullyChecked };
         mutable ContentLayoutState contentLayout;
         mutable uint32_t layoutSlots;
+        mutable uint32_t linearImagePages;
         mutable bool denseLayoutAddresses;
         struct FrameIndexRange { uint32_t first, count; };
         mutable FrameIndexRange frameIndexRanges[2];
@@ -153,7 +154,8 @@ namespace gtos { namespace memory {
         };
         bool LayoutDirectories(LeafAudit* audit) const;
         bool CheckLeafCount(uint32_t expected, const LeafAudit& audit) const;
-        bool PrepareLayoutAddressIndex(uint32_t slots) const;
+        bool PrepareLayoutAddressIndex(uint32_t slots, LeafAudit* audit) const;
+        bool LinearImageTable(uint32_t first, uint32_t table) const;
         uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const;
         template<bool IndexedPae>
         bool AuditPageRecords(uint16_t* sharedCounts, LeafAudit* audit,

@@ -146,7 +146,7 @@ ProcessAddressSpace::ProcessAddressSpace() : kernel(0), frames(0), imageSource(0
     metadataBase(0), metadataPages(0), dynamicLimit(DynamicLimit),
     regions(inlineRegions), regionLimit(MaximumRegions), pendingPageCount(0), pendingTableCount(0),
     prepared(false), sealed(false), contentLayout(LayoutUnchecked), layoutSlots(0),
-    denseLayoutAddresses(false), frameIndexRanges{}, error(ProcessMemoryOk) {
+    linearImagePages(0), denseLayoutAddresses(false), frameIndexRanges{}, error(ProcessMemoryOk) {
     for (uint32_t& frame : directories) frame = 0;
     for (uint32_t& frame : tables) frame = 0;
     for (uint32_t i = 0; i < MaximumPages; ++i) {
@@ -479,6 +479,9 @@ int ProcessAddressSpace::IndexedLayoutPage(uint32_t key, bool byFrame) const {
     if (!slots) return -1;
     if (!byFrame && denseLayoutAddresses) {
         if (!UserPage(key)) return -1;
+        const uint32_t index = (key - UserBase) >> 12;
+        if (index < linearImagePages)
+            return index < pageCount && pages[index].address == key ? (int)index : -1;
         const uint32_t directory = kernel->directoryIndex(key) - kernel->directoryIndex(UserBase);
         const uint32_t offset = entries[directory], leaf = kernel->leafIndex(key);
         if (!offset || offset >= slots || leaf >= slots - offset) return -1;
@@ -645,9 +648,29 @@ bool ProcessAddressSpace::CheckLeafCount(uint32_t expected, const LeafAudit& aud
     // extra nonzero entry, including one without Present, must be refused.
     return nonzero == expected || Fail(ProcessMemoryBadMapping);
 }
-bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
+bool ProcessAddressSpace::LinearImageTable(uint32_t first, uint32_t table) const {
+    // The record number itself indexes this table. Check every record and
+    // both halves of each live leaf. AuditFrames still proves ownership.
+    const uint32_t* entries = reinterpret_cast<const uint32_t*>(table);
+    const Page* records = pages + first;
+    const uint32_t base = UserBase + first * 4096;
+    const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
+    const bool borrowed = records[0].borrowedImage;
+    if (borrowed && !imageSource) return false;
+    uint32_t difference = 0;
+    for (uint32_t i = 0; i < 512; ++i) {
+        const Page& page = records[i];
+        difference |= (page.address ^ (base + i * 4096)) | page.region | page.regionSlot;
+        difference |= !page.present | page.writable | (page.borrowedImage != borrowed);
+        difference |= (page.frameNumber >> 20) | entries[2 * i + 1];
+        difference |= (entries[2 * i] & ~hardwareBits) ^ (uint32_t)PageEntry(page.frameNumber, false);
+    }
+    return !difference;
+}
+bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots, LeafAudit* audit) const {
     uint32_t* const entries = LayoutIndex(false);
     denseLayoutAddresses = false;
+    linearImagePages = 0;
     if (pageLimit > MaximumCapacityPages && pageCount) {
         const uint32_t shift = kernel->pae ? 21 : 22;
         const uint32_t directories = (UserLimit - UserBase) >> shift;
@@ -663,7 +686,21 @@ bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
             end += leaves;
         }
         if (end) {
-            ClearIndex(entries + directories, end - directories);
+            // Only the initial run can stay in place when removing dynamic
+            // pages swaps the last record into a hole. A zero directory slot
+            // rejects any later record claiming an address in this run.
+            if (audit && kernel->pae) {
+                const uint32_t imageLimit = (DynamicBase - UserBase) >> 12;
+                while (linearImagePages < imageLimit && pageCount - linearImagePages >= 512) {
+                    const uint32_t table = linearImagePages >> 9;
+                    if (!entries[table] || !LinearImageTable(linearImagePages, tables[table])) break;
+                    audit->pending[table / 32] &= ~(1U << (table % 32));
+                    entries[table] = 0;
+                    linearImagePages += 512;
+                }
+            }
+            const uint32_t start = directories + linearImagePages;
+            ClearIndex(entries + start, end - start);
             // The leaf audit below fills these slots as it validates each page.
             denseLayoutAddresses = true;
             return true;
@@ -899,7 +936,7 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
     const Page* const records = pages;
     const uint32_t directoryShift = (IndexedPae || kernel->pae) ? 21 : 22;
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
-    for (uint32_t i = 0; i < pageCount; ++i) {
+    for (uint32_t i = IndexedPae ? linearImagePages : 0; i < pageCount; ++i) {
         const Page& page = records[i];
         if (IndexedPae && page.address < DynamicBase && !page.region && !page.writable &&
             page.present && !HighFrame(page.frameNumber)) {
@@ -1025,7 +1062,7 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
     LeafAudit leaves = {};
     LeafAudit* pending = complete ? &leaves : nullptr;
     const bool validPages = LayoutDirectories(pending)
-        && PrepareLayoutAddressIndex(slots)
+        && PrepareLayoutAddressIndex(slots, pending)
         && (kernel->pae && denseLayoutAddresses
             ? AuditPageRecords<true>(sharedCounts, pending, hasUnreservedDynamicPages)
             : AuditPageRecords<false>(sharedCounts, pending, hasUnreservedDynamicPages));

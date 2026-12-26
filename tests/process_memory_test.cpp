@@ -7,6 +7,14 @@ namespace gtos { namespace memory {
         static bool DenseAddressIndex(const ProcessAddressSpace& space) {
             return space.denseLayoutAddresses;
         }
+        static uint32_t LinearImagePages(const ProcessAddressSpace& space) {
+            return space.linearImagePages;
+        }
+        static void ExchangeRecords(ProcessAddressSpace& space, uint32_t a, uint32_t b) {
+            const auto saved = space.pages[a];
+            space.pages[a] = space.pages[b];
+            space.pages[b] = saved;
+        }
         static bool DirectFrameIndex(const ProcessAddressSpace& space) {
             return space.frameIndexRanges[0].count || space.frameIndexRanges[1].count;
         }
@@ -1371,6 +1379,53 @@ namespace {
             CHECK(first.Destroy() && used() == prior);
         }
     }
+    void contentImagePrefix() {
+        const uint32_t prior = used(), bytes = 1024 * 4096, tail = UserBase + bytes;
+        CHECK(first.PrepareContent(paeKernel, frames, ProcessAddressSpace::MaximumCapacityPages + 1,
+                                   ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(UserBase, bytes + 4096, false) && first.Seal());
+        CHECK(ProcessMemoryTest::LinearImagePages(first) == 1024);
+        const uint32_t leaves[] = {0, 1, 255, 511, 512, 1023};
+        for (uint32_t i : leaves) {
+            const uint32_t address = UserBase + i * 4096;
+            CHECK(ProcessMemoryTest::IndexedFrame(first, address));
+            const uint64_t original = ProcessMemoryTest::ChangeLeaf(first, address, 0);
+            const uint64_t faults[] = {0, original | 2, original | (1ULL << 32), original ^ 4096};
+            for (uint64_t value : faults) {
+                ProcessMemoryTest::ChangeLeaf(first, address, value);
+                CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+            }
+            ProcessMemoryTest::ChangeLeaf(first, address, original | 0x60);
+            CHECK(first.Seal() && ProcessMemoryTest::LinearImagePages(first) == 1024);
+        }
+        // A later record cannot claim an already indexed address. The
+        // final partial table must still reject unaccounted live entries.
+        CHECK(ProcessMemoryTest::ChangePageAddress(first, 1024, UserBase) == tail);
+        CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangePageAddress(first, 1024, tail);
+        CHECK(!ProcessMemoryTest::ChangeLeaf(first, tail + 4096, 0x40));
+        CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangeLeaf(first, tail + 4096, 0);
+        // Out-of-order records are legal. Only complete leading tables
+        // with the original record order can use direct lookup.
+        ProcessMemoryTest::ExchangeRecords(first, 512, 1024);
+        CHECK(first.Seal() && ProcessMemoryTest::LinearImagePages(first) == 512);
+        CHECK(ProcessMemoryTest::IndexedFrame(first, tail));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase + bytes / 2));
+        ProcessMemoryTest::ExchangeRecords(first, 512, 1024);
+        CHECK(first.Seal() && ProcessMemoryTest::LinearImagePages(first) == 1024);
+        CHECK(first.ValidateUserRange(tail - 4096, 8192, false));
+        CHECK(!first.ValidateUserRange(tail - 4096, 8192, true));
+        uint32_t base = 0, handle = 0;
+        CHECK(first.Reserve(8192, 4096, 0, base, handle));
+        CHECK(first.SetPermissions(handle, 0, 8192, ProcessMemoryReadWrite));
+        CHECK(first.Decommit(handle, 0, 4096));
+        CHECK(ProcessMemoryTest::LinearImagePages(first) == 1024);
+        CHECK(ProcessMemoryTest::IndexedFrame(first, base + 4096));
+        CHECK(!ProcessMemoryTest::IndexedFrame(first, base));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase));
+        CHECK(first.Release(handle) && first.Destroy() && used() == prior);
+    }
     void contentCommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
@@ -1769,6 +1824,7 @@ namespace {
         contentRegionOrder(paeKernel);
         contentAddressIndex(paeKernel, true);
         contentImageTables();
+        contentImagePrefix();
         contentCommitIndex();
         contentDiscardIndex();
         contentDecommitIndex();
