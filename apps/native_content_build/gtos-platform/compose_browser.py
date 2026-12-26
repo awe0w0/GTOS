@@ -576,6 +576,13 @@ if platform:
             (b'void AXTreeFixingServicesRouter::IdentifyHeadings(',
              b'#endif\n\nvoid AXTreeFixingServicesRouter::IdentifyHeadings('),
         ])
+        # A remote suggestion per keystroke competes with navigations for
+        # the same TCP pool. Keep local matches and the user's override.
+        replace('chrome/browser/profiles/profile.cc',
+                '13a9b5ac3be17740b30ad4925c697328c58096a014cf23452fe86e1e4d669ab4', [
+            (b'      prefs::kSearchSuggestEnabled,\n      true,\n',
+             b'      prefs::kSearchSuggestEnabled,\n      !BUILDFLAG(IS_GTOS),\n'),
+        ])
         replace('chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc',
                 '14095a24209d175c922f860d30537ebde31112db7508fa4fbda3515b10481608', [
             (b'#include "build/build_config.h"\n',

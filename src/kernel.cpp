@@ -1521,9 +1521,12 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     static const char chromiumLocalLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
         "GTOS_CONTENT_ARG_07=--disable-background-networking\0"
         "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
-    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
+    // Do not spend a TCP slot speculatively connecting to the default search
+    // engine on tab activation. Explicit navigations still use the proxy.
+    static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(9)
         "GTOS_CONTENT_ARG_07=--proxy-server=http://10.0.2.100:8080\0"
-        "GTOS_CONTENT_ARG_08=about:blank\0";
+        "GTOS_CONTENT_ARG_08=--disable-features=PreconnectToSearch\0"
+        "GTOS_CONTENT_ARG_09=about:blank\0";
 #undef GTOS_CHROMIUM_LAUNCH_PARAMETERS
     const uint32_t runtimePages = 64 * 1024;
     const uint32_t stackPages = 128;
