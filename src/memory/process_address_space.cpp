@@ -39,6 +39,29 @@ namespace {
         const uint32_t hash = number * 2654435761U;
         return (hash ^ (hash >> 16)) & (slots - 1);
     }
+    // Only sort scratch indices. Slots must stay stable, including after a
+    // release and reuse. A heap bounds the work even for descending hints.
+    template<typename Key>
+    void SortRegionSlots(uint32_t* order, uint32_t count, Key key) {
+        const auto sift = [=](uint32_t root, uint32_t end) {
+            const uint32_t item = order[root], value = key(item);
+            while (root < end / 2) {
+                uint32_t child = 2 * root + 1;
+                if (child + 1 < end && key(order[child]) < key(order[child + 1])) ++child;
+                if (value >= key(order[child])) break;
+                order[root] = order[child];
+                root = child;
+            }
+            order[root] = item;
+        };
+        for (uint32_t i = count / 2; i; --i) sift(i - 1, count);
+        for (uint32_t end = count; end > 1; ) {
+            const uint32_t largest = order[0];
+            order[0] = order[--end];
+            order[end] = largest;
+            sift(0, end);
+        }
+    }
 #ifdef GTOS_PROCESS_MEMORY_TEST
     // The host harness substitutes hardware registers only, never mapping policy.
     extern "C" uint32_t gtos_process_memory_test_cr0, gtos_process_memory_test_cr3;
@@ -922,6 +945,13 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         return Fail(ProcessMemoryBadState);
     if (!LayoutRoot()) return false;
     if (!MetadataLayout()) return Fail(ProcessMemoryBadAlias);
+    // PrepareLayoutAddressIndex rebuilds this workspace below. Most runs
+    // already have strictly increasing handles and disjoint ordered ranges.
+    static_assert(MaximumContentRegions <= DefaultIndexSlots && MaximumRegions <= DefaultIndexSlots,
+                  "region audit fits the smallest address index");
+    uint32_t* const order = LayoutIndex(false);
+    uint32_t active = 0;
+    bool orderedHandles = true, orderedRanges = true;
     for (uint32_t i = 0; i < regionLimit; ++i) {
         const Region& region = regions[i];
         if (!region.handle) {
@@ -933,11 +963,25 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
             || region.base >= dynamicLimit || region.bytes > dynamicLimit - region.base
             || (region.sharedFrames & 4095))
             return Fail(ProcessMemoryBadMapping);
-        for (uint32_t previous = 0; previous < i; ++previous) {
-            const Region& other = regions[previous];
-            if (other.handle && (other.handle == region.handle
-                || (region.base < other.base + other.bytes
-                    && other.base < region.base + region.bytes))) return Fail(ProcessMemoryBadMapping);
+        if (active) {
+            const Region& previous = regions[order[active - 1]];
+            if (region.handle <= previous.handle) orderedHandles = false;
+            if (region.base < previous.base + previous.bytes) orderedRanges = false;
+        }
+        order[active++] = i;
+    }
+    if (!orderedHandles) {
+        SortRegionSlots(order, active, [this](uint32_t slot) { return regions[slot].handle; });
+        for (uint32_t i = 1; i < active; ++i)
+            if (regions[order[i]].handle == regions[order[i - 1]].handle)
+                return Fail(ProcessMemoryBadMapping);
+    }
+    if (!orderedRanges) {
+        SortRegionSlots(order, active, [this](uint32_t slot) { return regions[slot].base; });
+        for (uint32_t i = 1; i < active; ++i) {
+            const Region& previous = regions[order[i - 1]];
+            if (regions[order[i]].base < previous.base + previous.bytes)
+                return Fail(ProcessMemoryBadMapping);
         }
     }
     // The BSP keeps IRQs masked, and neither pass can change the records,

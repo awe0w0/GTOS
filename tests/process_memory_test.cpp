@@ -42,6 +42,16 @@ namespace gtos { namespace memory {
             space.pages[slot].address = address;
             return previous;
         }
+        static uint32_t ChangeRegionBase(ProcessAddressSpace& space, uint32_t slot, uint32_t base) {
+            const uint32_t previous = space.regions[slot].base;
+            space.regions[slot].base = base;
+            return previous;
+        }
+        static uint32_t ChangeRegionHandle(ProcessAddressSpace& space, uint32_t slot, uint32_t handle) {
+            const uint32_t previous = space.regions[slot].handle;
+            space.regions[slot].handle = handle;
+            return previous;
+        }
     };
 } }
 using namespace gtos::memory;
@@ -969,11 +979,49 @@ namespace {
         CHECK(first.Release(handles[0]));
         CHECK(first.Reserve(4096, 4096, 0, base, extra));
         CHECK(base == ProcessAddressSpace::DynamicBase && extra == handles[limit - 1] + 1);
+        CHECK(region(first, extra).base == base);
+        ProcessMemoryRegionInfo info = {};
+        CHECK(ProcessMemoryTest::ChangeRegionHandle(first, 0, handles[limit - 1]) == extra);
+        CHECK(!first.QueryRegion(handles[1], info) && first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeRegionHandle(first, 0, extra) == handles[limit - 1]);
+        CHECK(region(first, handles[limit - 1]).residentPages == 1);
         CHECK(first.Destroy() && used() == baseline);
         CHECK(first.Prepare(kernel, frames));
         CHECK(first.CapacityRegions() == ProcessAddressSpace::MaximumRegions && first.Seal());
         CHECK(first.Reserve(4096, 4096, 0, base, extra) && base == ProcessAddressSpace::DynamicBase);
         CHECK(first.Destroy() && used() == baseline);
+    }
+    void contentRegionOrder(KernelPaging& paging) {
+        const uint32_t before = used(), low = ProcessAddressSpace::DynamicBase;
+        CHECK(first.PrepareContent(paging, frames, ProcessAddressSpace::MaximumCapacityPages + 1,
+                                   ProcessAddressSpace::DynamicLimit));
+        CHECK(first.Seal());
+        // Touching ranges in permuted address order, then a recycled slot
+        // and a hole. Neither slot order nor handle order reflects addresses.
+        uint32_t handles[101], base = 0;
+        for (uint32_t i = 0; i < 101; ++i) {
+            const uint32_t hint = low + ((i * 37) % 101) * 8192;
+            CHECK(first.Reserve(8192, 4096, hint, base, handles[i]) && base == hint);
+        }
+        CHECK(first.Release(handles[0]) && first.Release(handles[50]));
+        CHECK(first.Reserve(8192, 4096, low, base, handles[0]) && base == low);
+        const uint32_t empty = used();
+        ProcessMemoryRegionInfo info = {};
+        CHECK(first.QueryRegion(handles[100], info) && info.bytes == 8192);
+        CHECK(ProcessMemoryTest::ChangeRegionHandle(first, 100, handles[0]) == handles[100]);
+        CHECK(!first.QueryRegion(handles[1], info) && first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeRegionHandle(first, 100, handles[100]) == handles[0]);
+        const uint32_t original = info.base;
+        for (uint32_t offset = 0; offset <= 4096; offset += 4096) {
+            CHECK(ProcessMemoryTest::ChangeRegionBase(first, 100, low + offset) == original);
+            CHECK(!first.SetPermissions(handles[1], 0, 4096, ProcessMemoryReadWrite));
+            CHECK(first.GetLastError() == ProcessMemoryBadMapping && used() == empty);
+            CHECK(ProcessMemoryTest::ChangeRegionBase(first, 100, original) == low + offset);
+        }
+        CHECK(first.SetPermissions(handles[1], 0, 4096, ProcessMemoryReadWrite));
+        CHECK(region(first, handles[1]).residentPages == 1);
+        CHECK(region(first, handles[100]).base == original);
+        CHECK(first.Destroy() && used() == before);
     }
     void contentIndexSizing() {
         // The capacity places both index arrays. The number of live pages can
@@ -1432,6 +1480,7 @@ namespace {
         indexedOwnership();
         contentCopies(); contentRegionCapacity(); contentIndexSizing(); contentLargeCommit(); partialTableRelease();
         contentFrameRuns(kernel);
+        contentRegionOrder(kernel);
         contentAddressIndex(kernel, false);
     }
     uint64_t* paeDirectory(uint32_t root, uint32_t address) {
@@ -1561,6 +1610,7 @@ namespace {
         sharedKernelAliasSeam(paeKernel, true);
         windowCopyRuns(paeKernel, true);
         contentFrameRuns(paeKernel);
+        contentRegionOrder(paeKernel);
         contentAddressIndex(paeKernel, true);
         contentCommitIndex();
         contentDecommitIndex();
