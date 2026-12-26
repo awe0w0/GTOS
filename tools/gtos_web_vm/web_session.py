@@ -1,0 +1,80 @@
+"""Lifetime of the packaged GTOS viewer, guest and its HTTPS relay."""
+import math
+import struct
+import time
+
+
+SESSION_SECONDS = 8 * 60 * 60
+HEARTBEAT_SECONDS = 12
+VIEWER_TIMEOUT = 90
+SELF_TEST_SECONDS = 600
+WARNING_SECONDS = 10 * 60
+
+
+class WheelPaging:
+    """Translate a wheel detent to a single focused-page key pair on this image."""
+
+    def __init__(self):
+        self.partial = 0
+        self.last = None
+
+    def packet(self, delta, now, *, enabled, busy):
+        # No synthetic keys in the middle of drags, shortcuts or text input.
+        if busy or not enabled or not delta:
+            self.partial = 0
+            return b''
+        if self.partial * delta < 0:
+            self.partial = 0
+        self.partial += delta
+        if abs(self.partial) < 120:
+            return b''
+        self.partial = 0
+        # Drop fast repeats instead of accumulating pages after the user stops.
+        if self.last is not None and now - self.last < .15:
+            return b''
+        self.last = now
+        symbol = 0xff55 if delta > 0 else 0xff56  # X11 Prior / Next
+        return b''.join(struct.pack('>BB2xI', 4, down, symbol) for down in (1, 0))
+
+
+def limits(mode):
+    """Stop the guest first, then its guard, then the private relay."""
+    if mode == 'test':
+        guard = SELF_TEST_SECONDS
+    elif mode == 'show':
+        guard = SESSION_SECONDS + 60
+    else:
+        raise ValueError('Unexpected session mode')
+    return guard, guard + 60
+
+
+def warning_minutes(elapsed):
+    remaining = SESSION_SECONDS - elapsed
+    if remaining > WARNING_SECONDS:
+        return None
+    return max(0, math.ceil(remaining / 60))
+
+
+def watch_viewer(control, proc):
+    """Only a changing heartbeat counts. A stale file must not pin QEMU."""
+    beat = control / 'viewer-alive'
+    last = None
+    start = time.monotonic()
+    deadline = start + VIEWER_TIMEOUT
+    while not (control / 'close').exists():
+        if proc.poll() is not None:
+            raise RuntimeError('QEMU stopped unexpectedly')
+        now = time.monotonic()
+        if now - start >= SESSION_SECONDS:
+            return 'expired'
+        try:
+            stamp = beat.stat().st_mtime_ns
+        except FileNotFoundError:
+            stamp = None
+        if stamp is not None and stamp != last:
+            last = stamp
+            deadline = now + VIEWER_TIMEOUT
+        elif now >= deadline:
+            raise RuntimeError('No local viewer heartbeat')
+        time.sleep(.5)
+    return 'closed'

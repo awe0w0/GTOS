@@ -1,0 +1,346 @@
+import json
+import struct
+import subprocess
+import threading
+import traceback
+import tkinter as tk
+from PIL import Image, ImageTk
+
+import time
+from tkinter import messagebox, simpledialog
+from extra_sites import allow_for_session, public_name
+from web_session import HEARTBEAT_SECONDS, WheelPaging, warning_minutes
+
+started = time.monotonic()
+display_socket = stage + '/vm/screen.sock'
+bridge_code = """
+import os, socket, sys, threading, time
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    for attempt in range(200):
+        try:
+            sock.connect(sys.argv[1])
+            break
+        except (FileNotFoundError, ConnectionRefusedError):
+            time.sleep(0.25)
+    else:
+        raise RuntimeError('GTOS display socket did not appear')
+    def input_loop():
+        try:
+            while True:
+                data = os.read(0, 65536)
+                if not data:
+                    sock.shutdown(socket.SHUT_RDWR)
+                    break
+                sock.sendall(data)
+        except OSError:
+            pass
+    threading.Thread(target=input_loop, daemon=True).start()
+    while True:
+        data = sock.recv(65536)
+        if not data:
+            break
+        rest = memoryview(data)
+        while rest:
+            rest = rest[os.write(1, rest):]
+"""
+bridge = subprocess.Popen(
+    [wsl, '-d', dist, '--exec',
+     '/usr/bin/python3', '-I', '-B', '-u', '-c', bridge_code, display_socket],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    stderr=(directory / 'viewer-bridge.log').open('wb'),
+    creationflags=subprocess.CREATE_NO_WINDOW)
+
+lock = threading.Lock()
+latest = None
+failure = None
+seq = 0
+transform = None
+displayed = None
+photo = None
+previous_size = None
+buttons = 0
+last_pointer = 0, 0
+keys = set()
+win = tk.Tk()
+title = 'GTOS · Chromium 网页测试 · 8 核 · 8 GiB · 临时会话'
+win.title(title)
+win.geometry('1000x750')
+
+
+def add_site():
+    if closing or vm.poll() is not None:
+        return
+    release(None)
+    value = simpledialog.askstring('本次会话临时放行',
+        '输入要访问的公网域名，例如 docs.python.org。\n'
+        '仅允许 HTTPS，网站用到的图片和视频可能来自其他域名。', parent=win)
+    if not value:
+        return
+    try:
+        name = public_name(value)
+        if messagebox.askokcancel('确认临时放行',
+                f'本次运行允许访问 {name} 及其子域名吗？\n关闭虚拟机后失效。', parent=win):
+            allow_for_session(directory, name)
+            messagebox.showinfo('已放行', f'已添加 {name}。请刷新网页或重新打开网址。', parent=win)
+    except (ValueError, OSError) as error:
+        messagebox.showerror('未添加站点', str(error), parent=win)
+    canvas.focus_set()
+
+
+menu = tk.Menu(win)
+web = tk.Menu(menu, tearoff=False)
+web.add_command(label='临时放行站点…', command=add_site)
+wheel_enabled = tk.BooleanVar(master=win, value=True)
+wheel = WheelPaging()
+web.add_checkbutton(label='滚轮翻页（当前焦点）', variable=wheel_enabled)
+menu.add_cascade(label='网页', menu=web)
+win.configure(menu=menu)
+canvas = tk.Canvas(win, bg='#111822', highlightthickness=0, takefocus=True)
+canvas.pack(fill='both', expand=True)
+win.update_idletasks()
+
+def receive(size):
+    data = bridge.stdout.read(size)
+    if len(data) != size:
+        raise EOFError('GTOS display connection closed')
+    return data
+
+def send(data):
+    with lock:
+        bridge.stdin.write(data)
+        bridge.stdin.flush()
+
+def packed(pattern, *values):
+    send(struct.pack(pattern, *values))
+
+def updates():
+    global latest, failure, seq
+    try:
+        if receive(12) != b'RFB 003.008\n':
+            raise RuntimeError('Unexpected QEMU display protocol')
+        send(b'RFB 003.008\n')
+        if 1 not in receive(receive(1)[0]):
+            raise RuntimeError('QEMU local display authentication mismatch')
+        send(b'\x01')
+        if receive(4) != b'\x00\x00\x00\x00':
+            raise RuntimeError('QEMU local display rejected the window')
+        send(b'\x01')
+        init = receive(24)
+        width, height = struct.unpack_from('>HH', init)
+        receive(struct.unpack_from('>I', init, 20)[0])
+        packed('>B3xBBBBHHHBBB3x', 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+        packed('>BxHii', 2, 2, 0, -223)
+        frame = Image.new('RGB', (width, height))
+        incremental = 0
+        while True:
+            packed('>BBHHHH', 3, incremental, 0, 0, width, height)
+            kind = receive(1)[0]
+            if kind == 2:
+                continue
+            if kind == 3:
+                receive(struct.unpack('>I', receive(7)[3:])[0])
+                continue
+            if kind != 0:
+                raise RuntimeError('Unexpected QEMU screen message: ' + str(kind))
+            rects = struct.unpack('>xH', receive(3))[0]
+            incremental = 1
+            for _ in range(rects):
+                x, y, w, h, mode = struct.unpack('>HHHHi', receive(12))
+                if mode == -223:
+                    width, height = w, h
+                    frame = Image.new('RGB', (w, h))
+                    incremental = 0
+                elif mode == 0:
+                    pixels = receive(w * h * 4)
+                    frame.paste(Image.frombytes('RGB', (w, h), pixels, 'raw', 'BGRX'), (x, y))
+                else:
+                    raise RuntimeError('Unexpected QEMU screen encoding: ' + str(mode))
+            seq += 1
+            latest = (seq, frame.copy())
+    except Exception as error:
+        if closing and isinstance(error, (EOFError, OSError)):
+            return
+        failure = str(error)
+        (directory / 'viewer-error.log').write_text(traceback.format_exc(), encoding='utf-8')
+
+def draw():
+    global photo, displayed, transform, previous_size
+    if closing:
+        return
+    if vm.poll() is not None:
+        end = directory / 'session-end.txt'
+        expired = vm.returncode == 0 and end.is_file() and end.read_text() == 'expired'
+        text = ('本次临时会话已到时。请重新启动 GTOS。' if expired else
+                '虚拟机已停止，请查看 ' + str(directory / 'launch.log'))
+        canvas.delete('screen')
+        canvas.create_text(canvas.winfo_width()//2, canvas.winfo_height()//2,
+                           text=text, fill='white', width=max(200,canvas.winfo_width()-80), tags='screen')
+        return
+    if latest is None or failure:
+        if failure:
+            text = '画面连接失败 · ' + failure
+        else:
+            text = '正在连接 GTOS 虚拟机…'
+        canvas.delete('screen')
+        canvas.create_text(max(1, canvas.winfo_width()) // 2, max(1, canvas.winfo_height()) // 2,
+                           text=text, fill='white', tags='screen', font=('Microsoft YaHei UI', 13))
+    else:
+        number, screen = latest
+        room = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
+        signature = number, room
+        if signature != displayed:
+            width, height = screen.size
+            ratio = min(room[0] / width, room[1] / height)
+            target = max(1, int(width * ratio)), max(1, int(height * ratio))
+            left, top = (room[0] - target[0]) // 2, (room[1] - target[1]) // 2
+            transform = (left, top, target[0], target[1], width, height)
+            scaled = screen if target == screen.size else screen.resize(target, Image.Resampling.BILINEAR)
+            photo = ImageTk.PhotoImage(scaled)
+            canvas.delete('screen')
+            canvas.create_image(left, top, anchor='nw', image=photo, tags='screen')
+            displayed = signature
+            if screen.size != previous_size:
+                previous_size = screen.size
+                (directory / 'viewer.json').write_text(json.dumps({
+                    'visible': True, 'width': width, 'height': height,
+                    'host_window': int(win.winfo_id()),
+                    'frames': number}, indent=2), encoding='utf-8')
+    win.after(48, draw)
+
+def pointer(event):
+    global last_pointer
+    if closing or failure or not transform:
+        return
+    left, top, dw, dh, w, h = transform
+    px = min(w - 1, max(0, (event.x - left) * w // dw))
+    py = min(h - 1, max(0, (event.y - top) * h // dh))
+    last_pointer = px, py
+    try:
+        packed('>BBHH', 5, buttons, px, py)
+    except OSError:
+        pass
+
+def mouse(event, pressed):
+    global buttons
+    canvas.focus_set()
+    mask = 1 << (event.num - 1)
+    buttons = (buttons | mask) if pressed else (buttons & ~mask)
+    pointer(event)
+    return 'break'
+
+def scroll(event):
+    global buttons
+    if not transform or failure or closing:
+        return 'break'
+    # The PS/2 driver on cm329 only understands three-byte packets. Use
+    # focused-window paging until the native window ABI carries wheel events.
+    paging = wheel_enabled.get()
+    modifiers = 0x0001 | 0x0004 | 0x0008 | 0x20000  # Shift, Ctrl, Mod1, Windows Alt
+    packet = wheel.packet(event.delta, time.monotonic(), enabled=paging,
+                          busy=bool(buttons or keys or event.state & modifiers))
+    if paging:
+        if packet:
+            try:
+                send(packet)
+            except OSError:
+                pass
+        return 'break'
+    mask = 8 if event.delta > 0 else 16
+    buttons |= mask
+    pointer(event)
+    buttons &= ~mask
+    pointer(event)
+    return 'break'
+
+def key(event, pressed):
+    try:
+        symbol = int(event.keysym_num)
+    except (ValueError, TypeError):
+        return 'break'
+    if closing or failure or not symbol or not latest:
+        return 'break'
+    if pressed:
+        keys.add(symbol)
+    else:
+        keys.discard(symbol)
+    try:
+        packed('>BB2xI', 4, int(pressed), symbol)
+    except OSError:
+        pass
+    return 'break'
+
+def release(_event):
+    global buttons
+    wheel.partial = 0
+    for symbol in tuple(keys):
+        try:
+            packed('>BB2xI', 4, 0, symbol)
+        except OSError:
+            break
+    keys.clear()
+    if buttons:
+        buttons = 0
+        try:
+            packed('>BBHH', 5, 0, *last_pointer)
+        except OSError:
+            pass
+
+def ping():
+    if closing or failure or vm.poll() is not None:
+        return
+    minutes = warning_minutes(time.monotonic() - started)
+    if minutes is not None:
+        win.title(f'临时会话剩余约 {minutes} 分钟 · 请保存需要的内容 · GTOS Chromium')
+    try:
+        if control.exists():
+            (control / 'viewer-alive').touch()
+    except OSError:
+        pass
+    win.after(HEARTBEAT_SECONDS * 1000, ping)
+
+closing = False
+
+
+def close():
+    global closing
+    if closing:
+        return
+    closing = True
+    win.title('GTOS · 正在结束临时会话')
+    canvas.delete('screen')
+    canvas.create_text(canvas.winfo_width() // 2, canvas.winfo_height() // 2,
+                       text='正在关闭虚拟机，请稍候…', fill='white', tags='screen')
+    deadline = time.monotonic() + 60
+
+    def wait_for_exit():
+        status = vm.poll()
+        if status is None and time.monotonic() < deadline:
+            try:
+                if not (control / 'close').exists():
+                    (control / 'close').touch()
+            except OSError:
+                pass
+            win.after(200, wait_for_exit)
+            return
+        if bridge.poll() is None:
+            bridge.terminate()
+        if status != 0:
+            messagebox.showerror('GTOS 退出失败', '请查看本次启动日志。', parent=win)
+        win.destroy()
+
+    wait_for_exit()
+
+canvas.bind('<Motion>', pointer)
+canvas.bind('<MouseWheel>', scroll)
+for button in (1, 2, 3):
+    canvas.bind('<ButtonPress-%d>' % button, lambda event: mouse(event, True))
+    canvas.bind('<ButtonRelease-%d>' % button, lambda event: mouse(event, False))
+win.bind('<KeyPress>', lambda event: key(event, True))
+win.bind('<KeyRelease>', lambda event: key(event, False))
+win.bind('<FocusOut>', release)
+canvas.focus_set()
+win.protocol('WM_DELETE_WINDOW', close)
+threading.Thread(target=updates, daemon=True).start()
+win.after(0, draw)
+win.after(3000, ping)
+win.mainloop()

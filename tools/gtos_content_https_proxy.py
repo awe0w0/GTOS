@@ -8,6 +8,8 @@ import ipaddress
 import os
 import re
 import socket
+import stat
+import sys
 from pathlib import Path
 
 
@@ -20,16 +22,22 @@ HOST_DNS_MAPPINGS = (ipaddress.ip_network('198.18.0.0/15'),
                      ipaddress.ip_network('2001:2::/48'))
 
 
-def allowed_host(header, allowed_domains):
+def request_host(header):
     first_line = header.split(b'\r\n', 1)[0]
     match = REQUEST.fullmatch(first_line)
     if not match:
         return None
     name = match[1].decode('ascii').lower()
-    if len(name) <= 253 and any(
-            name == domain or name.endswith('.' + domain) for domain in allowed_domains):
-        return name
-    return None
+    return name if len(name) <= 253 else None
+
+
+def is_allowed(name, domains):
+    return any(name == domain or name.endswith('.' + domain) for domain in domains)
+
+
+def allowed_host(header, allowed_domains):
+    name = request_host(header)
+    return name if name and is_allowed(name, allowed_domains) else None
 
 
 def public_ip(address, host_mapped=False):
@@ -123,10 +131,12 @@ async def wait_for_idle(activity):
 
 
 class ConnectProxy:
-    def __init__(self, allowed_domains, host_mapped=False, *, ipv4_only=False):
+    def __init__(self, allowed_domains, host_mapped=False, *, ipv4_only=False,
+                 session_domains=None):
         self.allowed_domains = allowed_domains
         self.host_mapped = host_mapped
         self.ipv4_only = ipv4_only
+        self.session_domains = session_domains
         self.clients = set()
 
     async def handle(self, reader, writer):
@@ -141,10 +151,26 @@ class ConnectProxy:
         totals = [0, 0]
         try:
             header = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), 10)
-            name = allowed_host(header, self.allowed_domains)
-            if name is None or len(header) > MAX_HEADER:
+            name = allowed_host(header, self.allowed_domains) if len(header) <= MAX_HEADER else None
+            requested = None
+            if not name and self.session_domains and len(header) <= MAX_HEADER:
+                requested = request_host(header)
+            if requested:
+                # UI grants are checked only for new tunnels. Never block the
+                # asyncio thread on a shared filesystem while streaming media.
+                try:
+                    extra = await asyncio.wait_for(
+                        asyncio.get_running_loop().run_in_executor(None, self.session_domains), 3)
+                    if is_allowed(requested, extra):
+                        name = requested
+                except (OSError, ValueError, asyncio.TimeoutError):
+                    pass
+            if name is None:
                 await send_reply(writer, '403 Forbidden')
-                print('CONNECT_REFUSED', flush=True)
+                if requested:
+                    print('CONNECT_REFUSED', requested, flush=True)
+                else:
+                    print('CONNECT_REFUSED', flush=True)
                 return
             try:
                 remote_reader, remote_writer = await connect_public(
@@ -186,8 +212,10 @@ class ConnectProxy:
             writer.close()
 
 
-async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=False):
-    proxy = ConnectProxy(allowed_domains, host_mapped, ipv4_only=ipv4_only)
+async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=False,
+                parent_pipe=None, session_domains=None):
+    proxy = ConnectProxy(allowed_domains, host_mapped, ipv4_only=ipv4_only,
+                         session_domains=session_domains)
     old_mask = os.umask(0o177)
     try:
         server = await asyncio.start_unix_server(
@@ -196,7 +224,20 @@ async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=
         os.umask(old_mask)
     try:
         print('CONNECT_PROXY_READY', path, flush=True)
-        await asyncio.sleep(seconds)
+        if parent_pipe is None:
+            await asyncio.sleep(seconds)
+        else:
+            # The VM launcher holds the only write end. Close all tunnels on
+            # EOF even if the launcher itself was killed without cleanup.
+            loop = asyncio.get_running_loop()
+            stop = asyncio.Event()
+            loop.add_reader(parent_pipe, stop.set)
+            try:
+                await asyncio.wait_for(stop.wait(), seconds)
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                loop.remove_reader(parent_pipe)
     finally:
         server.close()
         await server.wait_closed()
@@ -204,21 +245,29 @@ async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        path.unlink()
+        path.unlink(missing_ok=True)
 
 
-def main():
+def main(*, session_domains=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', type=Path, required=True)
-    parser.add_argument('--seconds', type=int, default=1800, metavar='1..5400')
+    parser.add_argument('--seconds', type=int, default=1800)
+    parser.add_argument('--parent-pipe', action='store_true',
+                        help='stop on launcher stdin EOF, required for extended VM sessions')
     parser.add_argument('--allow', action='append', required=True, metavar='DOMAIN')
     parser.add_argument('--host-mapped-dns', action='store_true',
                         help='permit benchmark-range DNS mappings provided by the host network')
     parser.add_argument('--ipv4-only', action='store_true',
                         help='request and connect only to IPv4 destinations')
     args = parser.parse_args()
-    if not 1 <= args.seconds <= 5400:
-        parser.error('expected a relay lifetime from 1 to 5400 seconds')
+    parent_pipe = None
+    if args.parent_pipe:
+        parent_pipe = sys.stdin.fileno()
+        if not stat.S_ISFIFO(os.fstat(parent_pipe).st_mode):
+            parser.error('expected a launcher pipe on stdin')
+    limit = 8 * 3600 + 120 if args.parent_pipe else 5400
+    if not 1 <= args.seconds <= limit:
+        parser.error(f'expected a relay lifetime from 1 to {limit} seconds')
     domains = set(domain.lower() for domain in args.allow)
     if any(not re.fullmatch(DOMAIN, domain) for domain in domains):
         parser.error('expected DNS names without schemes, ports or wildcards')
@@ -227,7 +276,8 @@ def main():
             len(os.fsencode(args.socket)) >= 108):
         parser.error('expected a new absolute Unix socket in an existing directory')
     asyncio.run(serve(args.socket, args.seconds, domains, args.host_mapped_dns,
-                      ipv4_only=args.ipv4_only))
+                      ipv4_only=args.ipv4_only, parent_pipe=parent_pipe,
+                      session_domains=session_domains))
 
 
 if __name__ == '__main__':

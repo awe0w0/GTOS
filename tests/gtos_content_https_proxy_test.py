@@ -1,5 +1,8 @@
 import asyncio
+import contextlib
 import errno
+import io
+import os
 from pathlib import Path
 import socket
 import sys
@@ -13,6 +16,27 @@ import gtos_content_https_proxy as proxy
 
 
 class ConnectRequestTest(unittest.TestCase):
+    def test_extended_duration_needs_a_launcher_pipe_and_has_a_limit(self):
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            cmd = ['proxy', '--socket', str(Path(directory) / 'sock'),
+                   '--allow', 'example.com', '--seconds']
+            read_fd, write_fd = os.pipe()
+            with os.fdopen(read_fd) as pipe, os.fdopen(write_fd, 'w'), \
+                    tempfile.TemporaryFile() as file, contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch.object(proxy, 'serve', new_callable=mock.Mock) as serve, \
+                    mock.patch.object(asyncio, 'run'):
+                for stdin, extra in [(pipe, ['5401']), (file, ['5401', '--parent-pipe']),
+                                     (pipe, ['28921', '--parent-pipe'])]:
+                    with mock.patch.object(sys, 'stdin', stdin), \
+                            mock.patch.object(sys, 'argv', cmd + extra), self.assertRaises(SystemExit):
+                        proxy.main()
+                serve.assert_not_called()
+                with mock.patch.object(sys, 'stdin', pipe), \
+                        mock.patch.object(sys, 'argv', cmd + ['28920', '--parent-pipe']):
+                    proxy.main()
+                self.assertEqual(serve.call_args.kwargs['parent_pipe'], read_fd)
+                self.assertEqual(serve.call_args.args[1], 28920)
+
     def test_only_https_connect_to_listed_domains(self):
         domains = {'example.com'}
         for hostname in ('example.com', 'MEDIA.EXAMPLE.COM'):
@@ -37,6 +61,67 @@ class ConnectRequestTest(unittest.TestCase):
 
 
 class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_session_domains_take_effect_on_new_tunnels_only(self):
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            path = str(Path(directory) / 'r')
+            session = mock.Mock(return_value=[])
+            relay = proxy.ConnectProxy({'fixed.org'}, session_domains=session)
+            listener = await asyncio.start_unix_server(relay.handle, path)
+            async with listener:
+                # An admitted domain must still go through the existing DNS
+                # and numeric peer checks. No external connection is made.
+                dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 443))]
+                with mock.patch.object(asyncio.get_running_loop(), 'getaddrinfo', return_value=dns) as lookup, \
+                        mock.patch('asyncio.open_connection') as dial:
+                    async def expect(host, status):
+                        response = await self.exchange(path, host, b'')
+                        self.assertTrue(response.startswith(b'HTTP/1.1 ' + status), response)
+
+                    await expect('fixed.org', b'502')
+                    session.assert_not_called()
+                    await expect('docs.example.org', b'403')
+                    session.return_value = ['example.org']
+                    await expect('docs.example.org', b'502')
+                    await expect('example.org.bad.org', b'403')
+                    await expect('badexample.org', b'403')
+                    session.side_effect = ValueError('invalid domain')
+                    await expect('docs.example.org', b'403')
+                    session.side_effect = OSError('unavailable')
+                    await expect('docs.example.org', b'403')
+                    await expect('fixed.org', b'502')
+                    self.assertEqual(lookup.await_count, 3)
+                    dial.assert_not_called()
+
+    async def test_launcher_exit_closes_relay_and_pending_clients(self):
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            path = Path(directory) / 'sock'
+            read_fd, write_fd = os.pipe()
+            with os.fdopen(read_fd) as pipe, os.fdopen(write_fd, 'w') as owner:
+                server = asyncio.create_task(proxy.serve(path, 28920, {'example.com'},
+                                                        parent_pipe=pipe.fileno()))
+                try:
+                    for _ in range(200):
+                        if path.is_socket() or server.done():
+                            break
+                        await asyncio.sleep(.01)
+                    self.assertFalse(server.done())
+                    reader, writer = await asyncio.open_unix_connection(str(path))
+                    try:
+                        writer.write(b'CONNECT example.com:443 ')
+                        await writer.drain()
+                        await asyncio.sleep(.05)
+                        self.assertFalse(reader.at_eof())
+                        owner.close()
+                        await asyncio.wait_for(server, 2)
+                        self.assertEqual(await asyncio.wait_for(reader.read(), 2), b'')
+                        self.assertFalse(path.exists())
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+                finally:
+                    server.cancel()
+                    await asyncio.gather(server, return_exceptions=True)
+
     async def test_explicit_ipv4_mapping_keeps_the_family_across_retries(self):
         loop = asyncio.get_running_loop()
         record = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('198.18.3.165', 443))]
