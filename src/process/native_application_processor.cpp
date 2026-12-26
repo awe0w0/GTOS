@@ -1,4 +1,6 @@
 #include <process/native_runtime.h>
+#include <process/event_abi.h>
+#include <process/loopback_abi.h>
 #include <hardwarecommunication/cpu_work_pool.h>
 #include <memory/criticalsection.h>
 
@@ -173,19 +175,27 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
         }
         if (!lane.running && !lane.pending && !lane.limited) idle |= 1U << (i + 1);
     }
-    // A trapped thread holds its own saved frame. Deliver one trap through
-    // the ordinary BSP handlers, rotating the first worker examined.
-    const Task* relayed = nullptr;
+    // After a synchronous return, service at most one more IPC or event
+    // request in round-robin order. Leave faults and heavier work for a new turn.
+    const uint32_t first = ap.nextReturn;
+    const Task* relayed[2] = {};
+    unsigned completed = 0;
     for (uint32_t offset = 0; offset < ap.count; ++offset) {
-        const uint32_t index = (ap.nextReturn + offset) % ap.count;
+        const uint32_t index = (first + offset) % ap.count;
         ApplicationProcessorLane& lane = ap.lanes[index];
         if (!lane.pending) continue;
         Slot& thread = *lane.pending;
-        lane.pending = 0;
-        ap.nextReturn = (index + 1) % ap.count;
         const int slot = scheduler.IndexOf(&thread.task);
         if (slot < 0 || !thread.status.live || thread.task.state != TaskOnApplicationProcessor)
             runtime.fp.Panic("application processor trap owner");
+        if (completed) {
+            const CPUState& trap = *thread.task.cpustate;
+            const bool event = trap.eax >= GTOS_SYS_EVENT_CREATE && trap.eax <= GTOS_SYS_EVENT_WAIT;
+            const bool ipc = trap.eax >= GTOS_SYS_LOOPBACK_OPEN && trap.eax <= GTOS_SYS_LOOPBACK_PAIR;
+            if (trap.vector != 0x80 || (!event && !ipc)) break;
+        }
+        lane.pending = 0;
+        ap.nextReturn = (index + 1) % ap.count;
         Task* const interrupted = scheduler.CurrentTask();
         CPUState* frame = scheduler.DispatchReady(slot);
         const bool syscall = frame->vector == 0x80;
@@ -208,21 +218,22 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             if (!interrupted || interruptedSlot >= 0) {
                 scheduler.SetTaskState(thread.task, TaskReady);
                 scheduler.currentTask = interruptedSlot;
-                relayed = &thread.task;
-                // Handling a syscall can release the returning lane and
-                // recall other workers. Use the resulting state for this
-                // dispatch, keeping the relayed thread in the BSP rotation.
-                idle = 0;
-                for (uint32_t i = 0; i < ap.count; ++i) {
-                    const ApplicationProcessorLane& spare = ap.lanes[i];
-                    if (!spare.running && !spare.pending && !spare.limited) idle |= 1U << (i + 1);
-                }
-                break;
+                relayed[completed++] = &thread.task;
+                if (completed == 2) break;
+                continue;
             }
         }
         return next;
     }
 
+    if (completed) {
+        // Syscalls can recall other workers. Recompute idle lanes once.
+        idle = 0;
+        for (uint32_t i = 0; i < ap.count; ++i) {
+            const ApplicationProcessorLane& spare = ap.lanes[i];
+            if (!spare.running && !spare.pending && !spare.limited) idle |= 1U << (i + 1);
+        }
+    }
     if (!idle) return 0;
     // Leave a runnable thread on the BSP. The first AP normally receives
     // recently syscall-active threads. When it is occupied, another process
@@ -250,7 +261,7 @@ CPUState* NativeRuntime::ScheduleApplicationProcessor(NativeRuntime& runtime, bo
             reservedForBootstrap = true;
             continue;
         }
-        if (&task == relayed) continue;
+        if (&task == relayed[0] || &task == relayed[1]) continue;
         uint32_t eligible = idle & task.affinityMask;
         if (task.statistics.runTicks - thread.syscallRunTick < 2) {
             const Slot* primary = ap.lanes[0].running;
