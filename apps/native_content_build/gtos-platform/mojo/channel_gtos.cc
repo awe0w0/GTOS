@@ -36,6 +36,8 @@ constexpr size_t kFrameLimit = 16 * 1024 * 1024;
 constexpr size_t kQueueLimit = 32 * 1024 * 1024;
 constexpr size_t kDispatchBudget = 64 * 1024;
 constexpr size_t kGrantLimit = GTOS_LOOPBACK_SHARED_LIMIT;
+constexpr size_t kSmallFrameBytes = 512;
+static_assert(kSmallFrameBytes <= GTOS_LOOPBACK_TRANSFER_LIMIT);
 
 template <class Request>
 int NativeCall(unsigned operation, const Request& request) {
@@ -397,11 +399,22 @@ class ChannelGtos final : public Channel,
           ++item.next_grant;
           continue;
         }
-        // Some Chromium messages reserve backing storage past their wire size.
-        const auto data = item.offset < sizeof(FrameHeader)
-            ? base::as_byte_span(base::span_from_ref(item.header)).subspan(item.offset)
-            : base::as_byte_span(item.bytes->data_span().first(item.header.bytes))
-                  .subspan(item.offset - sizeof(FrameHeader));
+        // Send a small frame with one syscall. On a short write the offset
+        // still counts wire bytes, even if it falls inside the header.
+        const auto header = base::as_byte_span(base::span_from_ref(item.header));
+        const auto payload = base::as_byte_span(item.bytes->data_span().first(item.header.bytes));
+        std::array<uint8_t, kSmallFrameBytes> frame;
+        base::span<const uint8_t> data;
+        if (!item.offset && payload.size() <= frame.size() - header.size()) {
+          auto packed = base::span(frame).first(header.size() + payload.size());
+          packed.first(header.size()).copy_from(header);
+          packed.subspan(header.size()).copy_from(payload);
+          data = packed;
+        } else if (item.offset < header.size()) {
+          data = header.subspan(item.offset);
+        } else {
+          data = payload.subspan(item.offset - header.size());
+        }
         const int count = Transfer(GTOS_SYS_LOOPBACK_WRITE, data);
         if (count == GTOS_LOOPBACK_ERR_AGAIN) {
           wait = kWrite;
@@ -507,6 +520,29 @@ class ChannelGtos final : public Channel,
         consumed == bytes.size() && DispatchDelayedMessages();
   }
 
+  int ReadBytes(base::span<uint8_t> data) {
+    // One read can contain the header, its payload and part of a later
+    // frame. Keep any suffix across dispatches, including budget yields.
+    if (read_begin_ == read_end_) {
+      if (data.size() >= read_buffer_.size()) {
+        return Transfer(GTOS_SYS_LOOPBACK_READ, data);
+      }
+      const int count = Transfer(GTOS_SYS_LOOPBACK_READ, base::span<uint8_t>(read_buffer_));
+      if (count <= 0) {
+        return count;
+      }
+      if (static_cast<size_t>(count) > read_buffer_.size()) {
+        return GTOS_LOOPBACK_ERR_INVALID;
+      }
+      read_begin_ = 0;
+      read_end_ = static_cast<size_t>(count);
+    }
+    const size_t bytes = std::min(data.size(), read_end_ - read_begin_);
+    data.first(bytes).copy_from(base::span(read_buffer_).subspan(read_begin_, bytes));
+    read_begin_ += bytes;
+    return static_cast<int>(bytes);
+  }
+
   void DrainReads() {
     size_t total = 0;
     while (total < kDispatchBudget && !stopped_) {
@@ -528,7 +564,7 @@ class ChannelGtos final : public Channel,
         header_received_ = payload_received_ = 0;
         continue;
       }
-      const int count = Transfer(GTOS_SYS_LOOPBACK_READ, data);
+      const int count = ReadBytes(data);
       if (count == GTOS_LOOPBACK_ERR_AGAIN) {
         // A grant alone also signals kRead. Drain it before arming so a
         // sender waiting for grant space can finish sending the header.
@@ -577,6 +613,9 @@ class ChannelGtos final : public Channel,
   bool write_scheduled_ GUARDED_BY(outgoing_lock_) = false;
   bool accept_writes_ GUARDED_BY(outgoing_lock_) = true;
 
+  std::array<uint8_t, kSmallFrameBytes> read_buffer_;
+  size_t read_begin_ = 0;
+  size_t read_end_ = 0;
   FrameHeader incoming_{};
   size_t header_received_ = 0;
   size_t payload_received_ = 0;

@@ -35,6 +35,11 @@ constexpr std::array<uint8_t, 5> kReply{0x47, 0, 0x54, 0x4f, 0x53};
 constexpr uint8_t kAck = 0xa5;
 constexpr uint8_t kHello = 0x52;
 constexpr unsigned kGrantBurst = GTOS_LOOPBACK_SHARED_LIMIT + 4;
+// Send more than a dispatch budget without waiting between messages.
+// Vary alignment and cross the small-frame and native ring sizes.
+constexpr std::array<size_t, 12> kMessageSizes{
+    1, 13, 127, 231, 382, 445, 497, 512, 513, 1003, 4095, 4097};
+constexpr unsigned kRounds = 8;
 
 void Say(std::string_view text) {
   unsigned operation = 0x4701;
@@ -88,6 +93,44 @@ bool Read(mojo::MessagePipeHandle pipe, std::string_view label, std::vector<uint
 bool WriteByte(mojo::MessagePipeHandle pipe, uint8_t byte) {
   return mojo::WriteMessageRaw(pipe, &byte, 1, nullptr, 0, MOJO_WRITE_MESSAGE_FLAG_NONE) ==
       MOJO_RESULT_OK;
+}
+
+bool SendSequence(mojo::MessagePipeHandle pipe) {
+  size_t sequence = 0;
+  for (unsigned i = 0; i < kRounds; ++i) {
+    for (size_t size : kMessageSizes) {
+      std::vector<uint8_t> payload(size);
+      for (auto& byte : payload) {
+        byte = ByteAt(sequence++);
+      }
+      if (mojo::WriteMessageRaw(pipe, payload.data(), size, nullptr, 0,
+                                MOJO_WRITE_MESSAGE_FLAG_NONE) != MOJO_RESULT_OK) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool ReceiveSequence(mojo::MessagePipeHandle pipe) {
+  size_t sequence = 0;
+  for (unsigned i = 0; i < kRounds; ++i) {
+    for (size_t size : kMessageSizes) {
+      std::vector<uint8_t> payload;
+      std::vector<mojo::ScopedHandle> handles;
+      if (!Read(pipe, "FRAME SEQUENCE", payload, &handles) || !handles.empty() ||
+          payload.size() != size) {
+        return false;
+      }
+      for (uint8_t byte : payload) {
+        if (byte != ByteAt(sequence++)) {
+          return false;
+        }
+      }
+    }
+  }
+  Say("GTOS MOJO FRAME SEQUENCE PASS\n");
+  return true;
 }
 
 // Interleave grant-free frames and more than one queue of handles. Send
@@ -155,7 +198,7 @@ int Child(const base::CommandLine& command) {
     return 27;
   }
   Say("GTOS MOJO CHILD HELLO PASS\n");
-  if (!ReceiveBurst(pipe.get())) {
+  if (!ReceiveSequence(pipe.get()) || !ReceiveBurst(pipe.get())) {
     return 28;
   }
   if (!Read(pipe.get(), "CHILD PAYLOAD", payload, &handles) ||
@@ -228,7 +271,7 @@ int Parent(bool invalid) {
     return 39;
   }
   Say("GTOS MOJO PARENT HELLO PASS\n");
-  if (!SendBurst(pipe.get())) {
+  if (!SendSequence(pipe.get()) || !SendBurst(pipe.get())) {
     return 40;
   }
 
