@@ -1619,9 +1619,13 @@ bool ProcessAddressSpace::Discard(uint32_t handle, uint32_t offset, uint32_t byt
         const int index = IndexedLayoutPage(address);
         if (index < 0 || pages[index].region != handle) return Fail(ProcessMemoryNotMapped);
     }
-    for (uint32_t i = 0; i < pageCount; ++i)
-        if (pages[i].region == handle && pages[i].address >= base && pages[i].address < end)
-            ClearDataFrame(pages[i].frameNumber);
+    // Check the entire range before clearing its first byte. Neither the
+    // mappings nor their indices can change under the BSP interrupt guard.
+    for (uint32_t address = base; address < end; address += 4096)
+        ClearDataFrame(pages[IndexedLayoutPage(address)].frameNumber);
+    // Discard writes data only. The full audit in RuntimeMutable still
+    // covers every leaf when an AP next enters this address space.
+    if (contentLayout == LayoutCopyChecked) contentLayout = LayoutFullyChecked;
     error = ProcessMemoryOk;
     return true;
 }

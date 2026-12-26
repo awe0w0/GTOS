@@ -1415,6 +1415,43 @@ namespace {
         CHECK(first.Release(handle));
         CHECK(first.Destroy() && used() == prior);
     }
+    void contentDiscardIndex() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewPage(UserBase, false) && first.Seal());
+        const uint32_t hint = ProcessAddressSpace::DynamicBase + 510 * 4096;
+        uint32_t base = 0, handle = 0;
+        CHECK(first.Reserve(5 * 4096, 4096, hint, base, handle) && base == hint);
+        // Commit out of address order. Keep a hole and a resident page
+        // without permissions on the far side of a PAE table boundary.
+        CHECK(first.SetPermissions(handle, 8192, 8192, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(handle, 0, 8192, ProcessMemoryReadWrite));
+        fill(input, sizeof(input), 0x6B);
+        CHECK(first.CopyToUser(base, input, 8192) && first.CopyToUser(base + 8192, input, 8192));
+        CHECK(first.SetPermissions(handle, 8192, 4096, ProcessMemoryNone));
+        const uint32_t resident = used();
+        CHECK(!first.Discard(handle, 4096, 4 * 4096));
+        CHECK(first.GetLastError() == ProcessMemoryNotMapped && !ProcessMemoryTest::FullLayout(first));
+        CHECK(first.CopyFromUser(output, base, 8192) && all(output, 8192, 0x6B));
+        CHECK(first.Discard(handle, 4096, 8192) && ProcessMemoryTest::FullLayout(first));
+        CHECK(used() == resident && !first.ValidateUserRange(base + 8192, 1, false));
+        for (uint32_t i = 0; i < 4; ++i)
+            CHECK(ProcessMemoryTest::IndexedFrame(first, base + i * 4096));
+        ProcessAddressSpace::RemoteExecution execution;
+        CHECK(first.RetainRemoteExecution(execution, UserBase, base + 4096));
+        CHECK(!first.Discard(handle, 0, 4096) && first.GetLastError() == ProcessMemoryActive);
+        CHECK(first.ReleaseRemoteExecution(execution));
+        CHECK(first.SetPermissions(handle, 8192, 4096, ProcessMemoryRead));
+        CHECK(first.CopyFromUser(output, base + 4096, 8192) && all(output, 8192, 0));
+        CHECK(first.CopyFromUser(output, base + 12288, 4096) && all(output, 4096, 0x6B));
+        // A second discard still audits unrelated leaves before clearing.
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, UserBase + 4096, 0x20) == 0);
+        CHECK(!first.Discard(handle, 0, 4096) && first.GetLastError() == ProcessMemoryBadMapping);
+        CHECK(ProcessMemoryTest::ChangeLeaf(first, UserBase + 4096, 0) == 0x20);
+        CHECK(first.CopyFromUser(output, base, 4096) && all(output, 4096, 0x6B));
+        CHECK(first.Discard(handle, 0, 4096) && ProcessMemoryTest::FullLayout(first));
+        CHECK(first.Release(handle) && first.Destroy() && used() == prior);
+    }
     void contentDecommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
@@ -1698,6 +1735,7 @@ namespace {
         contentAddressIndex(paeKernel, true);
         contentImageTables();
         contentCommitIndex();
+        contentDiscardIndex();
         contentDecommitIndex();
         contentSharedMappingIndex();
         // Exercise the exact QEMU access-bit update on the live kernel root.
