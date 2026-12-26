@@ -41,6 +41,9 @@ class GtosCanvas : public SurfaceOzoneCanvas {
     const auto info = SkImageInfo::MakeN32Premul(viewport.width(),
                                                viewport.height());
     pixels_.assign(info.computeMinByteSize(), 0);
+    // Pack each damage rect into the front of a full RGBA frame. Shrinking
+    // this buffer on small updates would zero-fill it again on a large one.
+    window_pixels_.resize(pixels_.size());
     surface_ = SkSurfaces::WrapPixels(info, pixels_.data(), info.minRowBytes());
     CHECK(surface_);
   }
@@ -103,7 +106,6 @@ class GtosCanvas : public SurfaceOzoneCanvas {
     const auto info = SkImageInfo::Make(region.width(), region.height(),
                                         kRGBA_8888_SkColorType,
                                         kPremul_SkAlphaType);
-    window_pixels_.resize(info.computeMinByteSize());
     CHECK(surface_->readPixels(info, window_pixels_.data(), info.minRowBytes(),
                                region.x(), region.y()));
   }
