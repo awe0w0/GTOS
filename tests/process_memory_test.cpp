@@ -1336,6 +1336,41 @@ namespace {
         gtos_process_memory_test_cr3 = savedDirectory;
         CHECK(first.Destroy() && used() == before);
     }
+    void contentImageTables() {
+        const uint32_t prior = used(), bytes = 512 * 4096;
+        const uint32_t tables[] = {0, 31, 32, 511};
+        for (uint32_t table : tables) {
+            const uint32_t base = UserBase + table * bytes;
+            const uint32_t neighbor = table == 511 ? base - bytes : base + bytes;
+            CHECK(first.PrepareContent(paeKernel, frames, ProcessAddressSpace::MaximumCapacityPages + 1,
+                                       ProcessAddressSpace::DynamicLimit));
+            // Cross the fixture's reserved physical page at Arena + 2 MiB
+            // before allocating the contiguous image span under test.
+            CHECK(first.MapNewRange(neighbor, bytes - 4096, false));
+            CHECK(first.MapNewRange(base, bytes, false));
+            CHECK(first.Seal() && ProcessMemoryTest::DenseAddressIndex(first));
+            CHECK(ProcessMemoryTest::DataFrame(first, base + bytes - 4096)
+                  == ProcessMemoryTest::DataFrame(first, base) + bytes - 4096);
+            const uint32_t leaves[] = {0, 255, 511};
+            for (uint32_t leaf : leaves) {
+                const uint32_t address = base + leaf * 4096;
+                const uint64_t original = ProcessMemoryTest::ChangeLeaf(first, address, 0);
+                CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+                ProcessMemoryTest::ChangeLeaf(first, address, original | (1ULL << 32));
+                CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+                ProcessMemoryTest::ChangeLeaf(first, address, original | 0x60);
+                CHECK(first.Seal() && ProcessMemoryTest::IndexedFrame(first, address));
+            }
+            // The adjacent table is one page short. Count even a high word
+            // with no Present bit, including after a previous complete audit.
+            const uint32_t hole = neighbor + bytes - 4096;
+            CHECK(!ProcessMemoryTest::ChangeLeaf(first, hole, 1ULL << 32));
+            CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+            ProcessMemoryTest::ChangeLeaf(first, hole, 0);
+            CHECK(first.Seal());
+            CHECK(first.Destroy() && used() == prior);
+        }
+    }
     void contentCommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
@@ -1661,6 +1696,7 @@ namespace {
         contentFrameRuns(paeKernel);
         contentRegionOrder(paeKernel);
         contentAddressIndex(paeKernel, true);
+        contentImageTables();
         contentCommitIndex();
         contentDecommitIndex();
         contentSharedMappingIndex();

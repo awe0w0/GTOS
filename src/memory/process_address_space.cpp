@@ -566,7 +566,7 @@ bool ProcessAddressSpace::LayoutRoot() const {
     if (!ValidPaeRoot(*frames, directory, directories)) return Fail(ProcessMemoryBadMapping);
     return true;
 }
-bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
+bool ProcessAddressSpace::LayoutDirectories(LeafAudit* audit) const {
     // LayoutRoot has checked the supervisor aliases (and all four PAE roots).
     // Audit the contiguous shared spans separately from the user tables.
     // Copies need the full audit even when their ownership index is cached.
@@ -599,7 +599,8 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
         if (!sharedMatches(0, begin)) return Fail(ProcessMemoryBadMapping);
         for (uint32_t i = begin; i < end; ++i) {
             const uint32_t word = i * stride;
-            const uint32_t table = tables[first + i - firstUser];
+            const uint32_t index = first + i - firstUser;
+            const uint32_t table = tables[index];
             if (sharedEntries[word] || (pae && sharedEntries[word + 1]))
                 return Fail(table ? ProcessMemoryBadMapping : ProcessMemoryBadTemplate);
             const uint32_t own = ownEntries[word];
@@ -611,18 +612,7 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
             if (!frames->isAllocatedLocked(table) || !KernelPageAlias(table, true)
                 || (own & ~Accessed) != (table | Present | Writable | User))
                 return Fail(ProcessMemoryBadMapping);
-            if (nonzeroLeaves) {
-                const uint32_t* leaves = (const uint32_t*)table;
-                uint32_t used = 0;
-                if (pae) {
-                    for (uint32_t ti = 0; ti < count; ++ti)
-                        used += (leaves[2 * ti] | leaves[2 * ti + 1]) != 0;
-                } else {
-                    for (uint32_t ti = 0; ti < count; ++ti)
-                        used += leaves[ti] != 0;
-                }
-                *nonzeroLeaves += used;
-            }
+            if (audit) audit->pending[index / 32] |= 1U << (index % 32);
         }
         return sharedMatches(end, count) || Fail(ProcessMemoryBadMapping);
     };
@@ -631,6 +621,29 @@ bool ProcessAddressSpace::LayoutDirectories(uint32_t* nonzeroLeaves) const {
         if (!check(kernel->directories[i], directories[i], i * 512, 512)) return false;
     }
     return true;
+}
+bool ProcessAddressSpace::CheckLeafCount(uint32_t expected, const LeafAudit& audit) const {
+    uint32_t nonzero = 0;
+    uint32_t first = 0;
+    for (uint32_t word : audit.pending) {
+        while (word) {
+            const uint32_t* leaves = (const uint32_t*)tables[first + __builtin_ctz(word)];
+            uint32_t used = 0;
+            if (kernel->pae) {
+                for (uint32_t ti = 0; ti < 512; ++ti)
+                    used += (leaves[2 * ti] | leaves[2 * ti + 1]) != 0;
+            } else {
+                for (uint32_t ti = 0; ti < 1024; ++ti)
+                    used += leaves[ti] != 0;
+            }
+            nonzero += used;
+            word &= word - 1;
+        }
+        first += 32;
+    }
+    // Exact, distinct live mappings account for every present page. Any
+    // extra nonzero entry, including one without Present, must be refused.
+    return nonzero == expected || Fail(ProcessMemoryBadMapping);
 }
 bool ProcessAddressSpace::PrepareLayoutAddressIndex(uint32_t slots) const {
     uint32_t* const entries = LayoutIndex(false);
@@ -878,8 +891,9 @@ uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* l
 }
 
 template<bool IndexedPae>
-bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, uint32_t& presentPages,
+bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* audit,
                                           bool& hasUnreservedDynamicPages) const {
+    uint32_t presentPages = 0;
     uint32_t* const layoutAddresses = (IndexedPae || denseLayoutAddresses)
         ? LayoutIndex(false) : nullptr;
     const Page* const records = pages;
@@ -891,7 +905,14 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, uint32_t& pre
             page.present && !HighFrame(page.frameNumber)) {
             const uint32_t count = AuditReadOnlyImageSpan(i, layoutAddresses);
             if (!count) return Fail(ProcessMemoryBadMapping);
-            presentPages += count;
+            // A span stops at the end of its PAE table. Only a full span
+            // proves all 512 live PTEs, including both halves of each PTE.
+            if (audit && count == 512) {
+                const uint32_t table = (page.address - UserBase) >> 21;
+                audit->pending[table / 32] &= ~(1U << (table % 32));
+            } else {
+                presentPages += count;
+            }
             i += count - 1;
             continue;
         }
@@ -942,7 +963,7 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, uint32_t& pre
             return Fail(ProcessMemoryBadMapping);
         presentPages += page.present;
     }
-    return true;
+    return !audit || CheckLeafCount(presentPages, *audit);
 }
 bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) const {
     contentLayout = LayoutUnchecked;
@@ -999,19 +1020,17 @@ bool ProcessAddressSpace::Layout(bool complete, bool* unreservedDynamicPages) co
         ? startFrameAudit(*this) : nullptr;
     if (!audit && !AuditFrames()) return Fail(ProcessMemoryBadMapping);
     const uint32_t slots = IndexSlots(pageCount);
-    uint32_t nonzeroLeaves = 0, presentPages = 0;
     uint16_t sharedCounts[MaximumContentRegions] = {};
     bool hasUnreservedDynamicPages = false;
-    const bool validPages = LayoutDirectories(complete ? &nonzeroLeaves : nullptr)
+    LeafAudit leaves = {};
+    LeafAudit* pending = complete ? &leaves : nullptr;
+    const bool validPages = LayoutDirectories(pending)
         && PrepareLayoutAddressIndex(slots)
         && (kernel->pae && denseLayoutAddresses
-            ? AuditPageRecords<true>(sharedCounts, presentPages, hasUnreservedDynamicPages)
-            : AuditPageRecords<false>(sharedCounts, presentPages, hasUnreservedDynamicPages));
+            ? AuditPageRecords<true>(sharedCounts, pending, hasUnreservedDynamicPages)
+            : AuditPageRecords<false>(sharedCounts, pending, hasUnreservedDynamicPages));
     if (audit && !audit->Finish()) return Fail(ProcessMemoryBadMapping);
     if (!validPages) return false;
-    // Unique addresses and exact leaves above account for every present page.
-    // A larger table count means an unowned or nonpresent nonzero entry.
-    if (complete && presentPages != nonzeroLeaves) return Fail(ProcessMemoryBadMapping);
     for (uint32_t i = 0; i < regionLimit; ++i)
         if (regions[i].sharedFrames && sharedCounts[i] != regions[i].bytes / 4096)
             return Fail(ProcessMemoryBadMapping);

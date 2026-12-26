@@ -148,11 +148,15 @@ namespace gtos { namespace memory {
         bool AllocateRoot();
         void FreeRoot();
         bool LayoutRoot() const;
-        bool LayoutDirectories(uint32_t* nonzeroLeaves) const;
+        struct LeafAudit {
+            uint32_t pending[((UserLimit - UserBase) >> 21) / 32];
+        };
+        bool LayoutDirectories(LeafAudit* audit) const;
+        bool CheckLeafCount(uint32_t expected, const LeafAudit& audit) const;
         bool PrepareLayoutAddressIndex(uint32_t slots) const;
         uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const;
         template<bool IndexedPae>
-        bool AuditPageRecords(uint16_t* sharedCounts, uint32_t& presentPages,
+        bool AuditPageRecords(uint16_t* sharedCounts, LeafAudit* audit,
                               bool& hasUnreservedDynamicPages) const;
         bool Layout(bool complete, bool* unreservedDynamicPages = nullptr) const;
         bool Range(uint32_t address, uint32_t length, bool writable) const;
