@@ -39,6 +39,8 @@ if mode == 'test':
 
 
 def smoke(proc):
+    session_checks = runpy.run_path(str(Path(__file__).with_name('web_session.py')))
+
     def receive():
         data = proc.stdout.readline()
         if not data:
@@ -61,11 +63,27 @@ def smoke(proc):
             for down, seq in [(True, keys), (False, reversed(keys))] for k in seq])
         time.sleep(.19)
 
+    def navigate(url):
+        symbols = {'.': 'dot', '/': 'slash', ',': 'comma', ';': 'semicolon', '=': 'equal',
+                   '[': 'bracket_left', ']': 'bracket_right', "'": 'apostrophe'}
+        shifted = {':': 'semicolon', '<': 'comma', '>': 'dot',
+                   '(': '9', ')': '0', '+': 'equal', '%': '5', '&': '7'}
+        key('ctrl', 'l')
+        time.sleep(.6)
+        for ch in url:
+            if ch in shifted or ch.isupper():
+                key('shift', shifted.get(ch, ch.lower()))
+            else:
+                key(symbols.get(ch, ch))
+        key('ret')
+
     def wait_for(predicate, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if (control/'close').exists() or proc.poll() is not None:
                 raise RuntimeError('Stopped before expected browser state')
+            if log.exists():
+                session_checks['check_browser_faults'](log.read_bytes().splitlines())
             qmp('screendump', filename=str(work/'test.ppm'))
             frame = (work/'test.ppm').read_bytes().split(b'\n', 3)
             if (frame[:3] == [b'P6', b'800 600', b'255'] and len(frame[-1]) == 1440000
@@ -81,14 +99,20 @@ def smoke(proc):
     wait_for(lambda frame: screen.is_socket() and b'CHROMIUM BROWSER CPL3 ' in log.read_bytes()
              and all(frame[(y*800+240)*3:(y*800+560)*3] == white for y in range(380,480)), 200)
     print('Chromium started', flush=True)
-    key('ctrl', 'l')
-    time.sleep(.6)
-    for ch in 'https://news.ycombinator.com/':
-        if ch == ':':
-            key('shift', 'semicolon')
-        else:
-            key({'/':'slash','.':'dot'}.get(ch, ch))
-    key('ret')
+    # Keep distinct functions live together. The old IA32 reservation table
+    # ran out before this point, even with ample space in the JavaScript heap.
+    navigate("data:text/html,<body><script>a=[];for(i=0;i<40000;i++)"
+             "a.push(Function('return%20'+i));if(a.length==40000&&a.every((f,i)=>f()==i))"
+             "document.body.bgColor='teal'</script>")
+
+    def dispatch_complete(frame):
+        teal = b'\x00\x80\x80' * 290
+        return all(frame[(y*800+280)*3:(y*800+570)*3] == teal for y in range(345,485))
+
+    wait_for(dispatch_complete, 90)
+    (work/'test.ppm').rename(work/'dispatch.ppm')
+    print('V8 dispatched 40000 functions', flush=True)
+    navigate('https://news.ycombinator.com/')
 
     def visible(frame):
         header = b''.join(frame[(y*800+226)*3:(y*800+647)*3] for y in range(294,425))
@@ -100,8 +124,7 @@ def smoke(proc):
     for _ in range(300):
         lines = log.read_bytes().splitlines()
         if b'CHROMIUM BROWSER CLEANUP PASS' in lines:
-            if b'CHROMIUM BROWSER EXIT 00000000' not in lines:
-                raise RuntimeError('Missing normal exit')
+            session_checks['verify_browser_exit'](lines)
             print('GTOS WEB SMOKE PASS', flush=True)
             return
         time.sleep(.5)

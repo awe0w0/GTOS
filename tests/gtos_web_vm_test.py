@@ -11,6 +11,39 @@ from extra_sites import allow_for_session, read_extra
 import web_session as session
 
 
+class BrowserExitTest(unittest.TestCase):
+    normal = b"""CHROMIUM BROWSER EXIT 00000000
+CONTENT TCP HANDLES AFTER REAP 00000000
+CONTENT SHELL SLOTS AFTER REAP 00000000
+CONTENT SHELL TASKS CREATED 0000015A
+CONTENT SHELL TASKS RETIRED 0000015A
+CONTENT AP FAULTS 00000000
+CONTENT AP FAILURES 00000000
+CONTENT SHELL FREE BASELINE 0003DBEA
+CONTENT SHELL FREE AFTER REAP 0003DBEA
+CONTENT EVENT OBJECTS AFTER REAP 00000000
+CONTENT EVENT HANDLES AFTER REAP 00000000
+CHROMIUM BROWSER CLEANUP PASS""".splitlines()
+
+    def test_clean_exit(self):
+        session.verify_browser_exit(self.normal)
+
+    def test_dead_renderer_despite_normal_browser_exit(self):
+        for msg in (b'[308:308:ERROR:v8_oom.cc:49] V8 javascript OOM (CALL_AND_RETRY_LAST).',
+                    b'NATIVE USER FAULT id=00000134 vector=0000000D',
+                    b'CONTENT SHELL FAULT TASK 00000134 PROCESS 00000134 PC 45813A18',
+                    b'[7:7:FATAL:example.cc:12] failed'):
+            with self.subTest(msg=msg), self.assertRaisesRegex(RuntimeError, 'Browser fault'):
+                session.verify_browser_exit([msg] + self.normal)
+
+    def test_missing_changed_or_repeated_exit_records(self):
+        for i, line in enumerate(self.normal):
+            changed = line[:-1] + (b'1' if line.endswith(b'0') else b'0')
+            for replacement in ([], [changed], [line, line]):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(self.normal[:i] + replacement + self.normal[i+1:])
+
+
 class SessionTest(unittest.TestCase):
     def test_time_limits_and_warning(self):
         self.assertEqual(session.limits('test'), (600, 660))

@@ -55,6 +55,43 @@ def warning_minutes(elapsed):
     return max(0, math.ceil(remaining / 60))
 
 
+def check_browser_faults(lines):
+    """One renderer can die while the main process still shuts down cleanly."""
+    faults = (b'NATIVE USER FAULT', b'CONTENT SHELL FAULT', b'V8 javascript OOM',
+              b'V8 process OOM', b':FATAL:')
+    for line in lines:
+        if any(marker in line for marker in faults):
+            raise RuntimeError('Browser fault: ' + line[:240].decode('utf-8', 'replace'))
+
+
+def verify_browser_exit(lines):
+    check_browser_faults(lines)
+    exits = [line for line in lines if line.startswith(b'CHROMIUM BROWSER EXIT ')]
+    cleanup = b'CHROMIUM BROWSER CLEANUP PASS'
+    if (exits != [b'CHROMIUM BROWSER EXIT 00000000'] or lines.count(cleanup) != 1 or
+            lines[-1] != cleanup):
+        raise RuntimeError('Missing clean browser exit')
+
+    def counter(name):
+        values = [line[len(name):] for line in lines if line.startswith(name)]
+        if len(values) != 1 or len(values[0]) != 8 or not all(
+                byte in b'0123456789ABCDEF' for byte in values[0]):
+            raise RuntimeError('Missing or invalid counter: ' + name.decode())
+        return int(values[0], 16)
+
+    for name in (b'CONTENT AP FAULTS ', b'CONTENT AP FAILURES ', b'CONTENT SHELL SLOTS AFTER REAP ',
+                 b'CONTENT TCP HANDLES AFTER REAP ', b'CONTENT EVENT OBJECTS AFTER REAP ',
+                 b'CONTENT EVENT HANDLES AFTER REAP '):
+        if counter(name):
+            raise RuntimeError('Nonzero counter: ' + name.decode())
+    created = counter(b'CONTENT SHELL TASKS CREATED ')
+    baseline = counter(b'CONTENT SHELL FREE BASELINE ')
+    if not created or created != counter(b'CONTENT SHELL TASKS RETIRED '):
+        raise RuntimeError('Browser tasks not retired')
+    if not baseline or baseline != counter(b'CONTENT SHELL FREE AFTER REAP '):
+        raise RuntimeError('Guest pages not reclaimed')
+
+
 def watch_viewer(control, proc):
     """Only a changing heartbeat counts. A stale file must not pin QEMU."""
     beat = control / 'viewer-alive'
