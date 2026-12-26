@@ -7,10 +7,35 @@ namespace gtos { namespace process {
 static_assert(net::TcpClient::Again == GTOS_TCP_ERR_AGAIN, "TCP pending ABI");
 static_assert(net::TcpClient::TimedOut == GTOS_TCP_ERR_TIMEOUT, "TCP timeout ABI");
 
+uint16_t TcpSourcePorts::Next(uint32_t ticks) const {
+    if (fresh < First + Count) return static_cast<uint16_t>(fresh);
+    // Keep the tuple quiet for two 120 s segment lifetimes even on resets.
+    // Unsigned subtraction also covers a wrap of the BSP tick counter.
+    constexpr uint32_t quietTicks = 240000000U / GTOS_CLOCK_RESOLUTION_US;
+    if (!closed || ticks - released[head] < quietTicks) return 0;
+    return ports[head];
+}
+
+void TcpSourcePorts::Commit() {
+    if (fresh < First + Count) {
+        ++fresh;
+    } else {
+        head = (head + 1) % Count;
+        --closed;
+    }
+}
+
+void TcpSourcePorts::Release(uint16_t port, uint32_t ticks) {
+    const uint32_t tail = (head + closed) % Count;
+    ports[tail] = port;
+    released[tail] = ticks;
+    ++closed;
+}
+
 NativeTcp::NativeTcp(net::TcpClient& transport, TaskManager& scheduler,
                      uint32_t local, uint32_t peer, uint16_t port, uint32_t sequenceSeed)
     : client(transport), tasks(scheduler), localAddress(local), peerAddress(peer),
-      peerPort(port), sockets{}, nextPort(49152), sequence(sequenceSeed) {}
+      peerPort(port), sockets{}, sequence(sequenceSeed), opened(0), limits(0), peak(0) {}
 
 NativeTcp::Socket* NativeTcp::Find(uint32_t owner, uint32_t handle) {
     for (auto& socket : sockets)
@@ -24,23 +49,29 @@ int32_t NativeTcp::Connect(uint32_t owner, const GtosTcpConnectRequest& request)
         || request.peer_port > 65535) return GTOS_TCP_ERR_INVALID;
     if (request.peer_ipv4 != peerAddress || request.peer_port != peerPort)
         return GTOS_TCP_ERR_DENIED;
-    if (nextPort > 65535) return GTOS_TCP_ERR_LIMIT;
     for (auto& socket : sockets) {
         if (socket.owner) continue;
-        const uint16_t port = static_cast<uint16_t>(nextPort);
-        client.Poll(tasks.Ticks() * (GTOS_CLOCK_RESOLUTION_US / 1000));
+        const uint32_t ticks = tasks.Ticks();
+        const uint16_t port = ports.Next(ticks);
+        if (!port) break;
+        client.Poll(ticks * (GTOS_CLOCK_RESOLUTION_US / 1000));
         const int handle = client.Open(peerAddress, peerPort, port, sequence);
+        if (handle == net::TcpClient::Exhausted) break;
         if (handle <= 0) return handle;
-        ++nextPort;
+        ports.Commit();
+        ++opened;
         sequence += 0x9e3779b9U;
         socket = {owner, handle, port};
+        const unsigned active = ActiveSockets();
+        if (active > peak) peak = active;
         return handle;
     }
+    ++limits;
     return GTOS_TCP_ERR_LIMIT;
 }
 
 void NativeTcp::Release(Socket& socket) {
-    client.Close(socket.handle);
+    if (client.Close(socket.handle)) ports.Release(socket.port, tasks.Ticks());
     socket = {};
 }
 

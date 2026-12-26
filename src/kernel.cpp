@@ -1639,6 +1639,8 @@ static void ServiceContentApplication(bool chromium) {
         const unsigned tcpAfter = contentTcp ? contentTcp->endpoint.ActiveSockets() : 0;
         if (contentTcp) {
             LogValue("CONTENT TCP OPENED ", contentTcp->endpoint.OpenedSockets());
+            LogValue("CONTENT TCP PEAK ", contentTcp->endpoint.PeakSockets());
+            LogValue("CONTENT TCP LIMIT HITS ", contentTcp->endpoint.ConnectionLimits());
             LogValue("CONTENT TCP HANDLES AFTER REAP ", tcpAfter);
         }
         const process::NativeStatistics counts = nativeRuntime.Statistics();

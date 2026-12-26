@@ -2,6 +2,7 @@
 #include "pcnet_smoke.cpp"
 #undef NativeProcessSmoke
 #include <net/tcp_client.h>
+#include <process/clock_abi.h>
 #include <process/native_tcp.h>
 
 extern "C" uint8_t kernel_start, kernel_end, kernel_readonly_start, kernel_readonly_end;
@@ -48,6 +49,36 @@ namespace {
     constexpr unsigned Owner = 1, OtherOwner = 2;
     constexpr unsigned RequestAddress = memory::ProcessAddressSpace::UserBase;
     constexpr unsigned ResultAddress = RequestAddress + 4096;
+
+    void CheckSourcePorts() {
+        using Ports = process::TcpSourcePorts;
+        static Ports ports;
+        constexpr uint32_t then = 0xffffffe0U;
+        constexpr uint32_t delay = 240000000U / GTOS_CLOCK_RESOLUTION_US;
+        for (uint32_t i = 0; i < Ports::Count; ++i) {
+            const uint16_t port = ports.Next(then);
+            Require(port == Ports::First + i && ports.Next(then) == port,
+                    "TCP rejected opens do not consume the source port");
+            ports.Commit();
+            if (i != 0) ports.Release(port, then);
+        }
+        Require(!ports.Next(then) && !ports.Next(then + delay - 1),
+                "TCP does not recycle live or cooling ports across tick wrap");
+        const uint32_t now = then + delay;
+        Require(ports.Next(now) == Ports::First + 1,
+                "TCP port exhaustion recovers without reusing a live port");
+        ports.Release(Ports::First, now);
+        for (uint32_t i = 1; i < Ports::Count; ++i) {
+            Require(ports.Next(now) == Ports::First + i, "TCP port release order");
+            ports.Commit();
+        }
+        Require(!ports.Next(now + delay - 1) && ports.Next(now + delay) == Ports::First,
+                "TCP quiet interval starts at close, not at open");
+        ports.Commit();
+        Require(!ports.Next(now + delay), "TCP does not allocate any live port twice");
+        ports.Release(65535, now + delay);
+        Require(ports.Next(now + 2 * delay) == 65535, "TCP release queue wraps");
+    }
 
     template<class Request>
     int Invoke(process::NativeTcp& endpoint, unsigned owner, memory::ProcessAddressSpace& space,
@@ -167,6 +198,33 @@ namespace {
         Require(!endpoint.ActiveSockets() &&
                 Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, close) == GTOS_TCP_ERR_BAD_HANDLE,
                 "TCP ABI reclaims only the stopped owner's handle");
+        CheckSourcePorts();
+        static_assert(TcpClient::MaximumConnections >= 16, "browser relay concurrency");
+        unsigned handles[TcpClient::MaximumConnections];
+        for (unsigned i = 0; i < TcpClient::MaximumConnections; ++i) {
+            const int opened = Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CONNECT, connect);
+            Require(opened > handle, "TCP ABI opens concurrent sockets");
+            handles[i] = static_cast<unsigned>(opened);
+            query.handle = handles[i];
+            Require(Invoke(endpoint, Owner, first, GTOS_SYS_TCP_INFO, query) == 0 &&
+                    first.CopyFromUser(&info, ResultAddress, sizeof(info)) && info.local_port == 49153 + i,
+                    "TCP ABI assigns distinct ports after owner teardown");
+        }
+        Require(Invoke(endpoint, OtherOwner, second, GTOS_SYS_TCP_CONNECT, connect) == GTOS_TCP_ERR_LIMIT &&
+                endpoint.ActiveSockets() == TcpClient::MaximumConnections &&
+                endpoint.PeakSockets() == TcpClient::MaximumConnections && endpoint.ConnectionLimits() == 1,
+                "TCP ABI saturation is a bounded resource error");
+        GtosTcpControlRequest release{GTOS_TCP_ABI_VERSION, handles[4]};
+        Require(!Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, release) &&
+                Invoke(endpoint, OtherOwner, second, GTOS_SYS_TCP_CONNECT, connect) > 0 &&
+                Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, release) == GTOS_TCP_ERR_BAD_HANDLE,
+                "TCP ABI restores capacity without accepting a stale handle");
+        endpoint.ReclaimOwner(Owner);
+        Require(endpoint.ActiveSockets() == 1 && endpoint.OpenedSockets() == TcpClient::MaximumConnections + 2,
+                "TCP ABI counts only successful opens");
+        endpoint.ReclaimOwner(OtherOwner);
+        Require(!endpoint.ActiveSockets(), "TCP ABI reclaim after saturation");
+        printf((char*)"TCP PORT RECOVERY AND SATURATION PASS\n");
         Require(first.Destroy() && second.Destroy() && frames.getStatistics().freeFrames == baseline,
                 "TCP ABI address-space teardown restores baseline");
         printf((char*)"TCP NATIVE ENDPOINT PASS\n");
@@ -188,7 +246,9 @@ extern "C" void NativeProcessSmoke(void* boot, unsigned magic) {
     AddressResolutionProtocol arp(&link);
     InternetProtocolProvider ip(&link, &arp, 0, 0x00ffffff);
     Require(ip.IsOnLink(FixtureIP) && !ip.IsOnLink(0x016433c6), "TCP distinguishes directly connected peers");
-    TcpClient client(ip);
+    // Leave the test loader's fixed stack available to interrupt handlers.
+    alignas(TcpClient) static uint8_t storage[sizeof(TcpClient)];
+    auto& client = *new (storage) TcpClient(ip);
     Timer timer(interrupts);
     adapter.Activate();
     Unmask(descriptor.interrupt);

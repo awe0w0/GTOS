@@ -190,7 +190,8 @@ def exercise_tcp(publication, output, identity):
                         child.kill()
         if guest.read_text().splitlines() != [
                 'AMD am79c973', 'TCP CONNECTED AFTER ARP', 'TCP HTTP RESPONSE VERIFIED',
-                'TCP NATIVE TRANSFERS VERIFIED', 'TCP NATIVE ENDPOINT PASS',
+                'TCP NATIVE TRANSFERS VERIFIED', 'TCP PORT RECOVERY AND SATURATION PASS',
+                'TCP NATIVE ENDPOINT PASS',
                 'PCNET TCP HTTP PASS', 'PCNET GUEST PASS']:
             raise RuntimeError(f'Unexpected TCP guest transcript: {guest}')
         print('PCNET TCP', level, 'PASS', file_identity(guest))

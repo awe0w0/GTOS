@@ -19,7 +19,9 @@ public:
         TimedOut = -110,
         Refused = -111,
     };
-    static const unsigned MaximumConnections = 8;
+    // The HTTPS relay accepts sixteen simultaneous tunnels. A tab may hold
+    // several of them while other origins are opening new connections.
+    static const unsigned MaximumConnections = 16;
 
     explicit TcpClient(InternetProtocolProvider& ip);
     int Open(uint32_t remoteIP, uint16_t remotePort, uint16_t localPort, uint32_t initialSequence);
