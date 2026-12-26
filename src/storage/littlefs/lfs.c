@@ -3377,6 +3377,18 @@ static int lfs_file_outline(lfs_t *lfs, lfs_file_t *file) {
 }
 #endif
 
+#ifndef LFS_READONLY
+static int lfs_file_extend(lfs_t *lfs, lfs_file_t *file) {
+    lfs_alloc_ckpoint(lfs);
+    int err = lfs_ctz_extend(lfs, &file->cache, &lfs->rcache,
+            file->block, file->pos, &file->block, &file->off);
+    if (err) {
+        file->flags |= LFS_F_ERRED;
+    }
+    return err;
+}
+#endif
+
 static int lfs_file_flush(lfs_t *lfs, lfs_file_t *file) {
     if (file->flags & LFS_F_READING) {
         if (!(file->flags & LFS_F_INLINE)) {
@@ -3405,15 +3417,19 @@ static int lfs_file_flush(lfs_t *lfs, lfs_file_t *file) {
             uint8_t data[512];
             while (file->pos < file->ctz.size) {
                 lfs_size_t chunk = lfs_min(sizeof(data), file->ctz.size - file->pos);
-                // Stop at the cache boundary so a validated program does not
-                // evict data just fetched from the following sector. A new
-                // block may start with CTZ links instead of file data.
-                lfs_off_t off = file->off;
-                if (off == lfs->cfg->block_size) {
-                    off = file->pos;
-                    lfs_ctz_index(lfs, &off);
+                // Extending a full block can read skip links into the same
+                // buffer as orig.cache. Finish those reads before fetching
+                // any bytes of the next suffix block.
+                if (file->off == lfs->cfg->block_size) {
+                    int err = lfs_file_extend(lfs, file);
+                    if (err) {
+                        return err;
+                    }
+                    lfs_cache_drop(lfs, &orig.cache);
+                    lfs_cache_drop(lfs, &lfs->rcache);
                 }
-                chunk = lfs_min(chunk, lfs->cfg->cache_size - off % lfs->cfg->cache_size);
+                // A validated program may also reuse the shared buffer.
+                chunk = lfs_min(chunk, lfs->cfg->cache_size - file->off % lfs->cfg->cache_size);
                 lfs_ssize_t res = lfs_file_flushedread(lfs, &orig, data, chunk, true);
                 if (res != (lfs_ssize_t)chunk) {
                     return res < 0 ? res : LFS_ERR_IO;
@@ -3649,12 +3665,8 @@ static lfs_ssize_t lfs_file_flushedwrite(lfs_t *lfs, lfs_file_t *file,
                 }
 
                 // extend file with new blocks
-                lfs_alloc_ckpoint(lfs);
-                int err = lfs_ctz_extend(lfs, &file->cache, &lfs->rcache,
-                        file->block, file->pos,
-                        &file->block, &file->off);
+                int err = lfs_file_extend(lfs, file);
                 if (err) {
-                    file->flags |= LFS_F_ERRED;
                     return err;
                 }
             } else {

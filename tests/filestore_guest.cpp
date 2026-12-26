@@ -42,6 +42,7 @@ namespace {
         AdvancedTechnologyAttachment device;
     public:
         uint32_t reads,writes,flushes,lowStack;
+        uint32_t blockReads=0,tailReads=0;
         bool failRead,failWrite,failFlush;
         ObservedDisk():device(0x1f0,true),reads(0),writes(0),flushes(0),lowStack(0xffffffffU),
             failRead(false),failWrite(false),failFlush(false) {}
@@ -65,6 +66,11 @@ namespace {
         }
         virtual bool ReadSector(uint32_t s,uint8_t* p) {
             Stack();reads++;return !failRead&&device.ReadSector(s,p);
+        }
+        bool ReadSectors(uint32_t first,uint32_t count,uint8_t* p) override {
+            if (count==8&&first%8==0) blockReads++;
+            if (count==7&&first%8==1) tailReads++;
+            return BlockDevice::ReadSectors(first,count,p);
         }
         virtual bool WriteSector(uint32_t s,const uint8_t* p) {
             Stack();writes++;if (writes<=64) { Print("W n=");Hex(writes);Print(" s=");Hex(s);Print("\n"); }
@@ -355,6 +361,23 @@ namespace {
         Require(files.Mount(&disk,8,2048,true,nullptr,&supplied)==LFS_ERR_INVAL,
                 "reject a cache shorter than the expanded table requires");
         supplied.length=cacheBytes;
+        Require(files.Mount(&disk,8,2048,false,&allocation,&supplied)==0,"writable block cache mount");
+        // The third block has two CTZ links. Extending the new branch
+        // reads a link just as we start copying this block from the old one.
+        int32_t f=files.Open(55,"/tail.bin",FileStore::ReadWrite|FileStore::Create);
+        Require(f>0&&files.WriteFile(55,f,data,sizeof(data))==sizeof(data)&&files.Sync(55,f)==0,
+                "persist a three-block file");
+        Require(files.Seek(55,f,0,0)==0&&files.WriteFile(55,f,"NEW",3)==3,"start block cache rewrite");
+        const uint32_t full=disk.blockReads,tails=disk.tailReads;
+        Require(files.Sync(55,f)==0&&files.Seek(55,f,0,1)==3,"sync without moving the write cursor");
+        Require(disk.blockReads>full&&disk.tailReads==tails,"do not reread seven sectors of the same suffix block");
+        Require(files.Close(55,f)==0&&files.Unmount()==0,"release block cache after overwrite");
+        Require(files.Mount(&disk,8,2048,false,&allocation,&supplied)==0,"remount block cache");
+        f=files.Open(55,"/tail.bin",FileStore::Read);
+        Require(f>0&&files.ReadFile(55,f,copy,sizeof(copy))==sizeof(copy)&&Equal(copy,"NEW",3)
+                &&Equal(copy+3,data+3,sizeof(copy)-3),"remount preserves every suffix byte");
+        Require(files.Close(55,f)==0&&files.Remove("/tail.bin")==0&&files.Unmount()==0,
+                "remove block cache fixture");
         Require(files.Mount(&disk,8,2048,true,nullptr,&supplied)==0,"mount expanded browser table");
         int32_t first=0;
         for (uint32_t i=1;i<capacity;i++) {
