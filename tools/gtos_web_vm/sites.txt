@@ -2,6 +2,8 @@ daringfireball.net
 www.mathsisfun.com
 news.ycombinator.com
 www.wikipedia.org
+zh.wikipedia.org
+en.wikipedia.org
 upload.wikimedia.org
 www.w3.org
 media.w3.org
@@ -16,6 +18,8 @@ api.bilibili.com
 www.youtube.com
 i.ytimg.com
 www.gstatic.com
+fonts.gstatic.com
+fonts.googleapis.com
 developer.mozilla.org
 interactive-examples.mdn.mozilla.net
 go.dev
@@ -24,6 +28,11 @@ www.runoob.com
 www.sina.com.cn
 www.zhihu.com
 www.bing.com
+cn.bing.com
+r.bing.com
+th.bing.com
+s2.tc.bing.net
+ts1.tc.mm.bing.net
 www.cloudflare.com
 www.mozilla.org
 pss.bdstatic.com

@@ -16,6 +16,21 @@ import gtos_content_https_proxy as proxy
 
 
 class ConnectRequestTest(unittest.TestCase):
+    def test_browser_redirects_and_static_hosts_keep_the_https_boundary(self):
+        sites = Path(proxy.__file__).with_name('gtos_web_vm') / 'sites.txt'
+        domains = set(sites.read_text(encoding='ascii').split())
+        for name in ('www.bing.com', 'cn.bing.com', 'r.bing.com', 'th.bing.com',
+                     's2.tc.bing.net', 'ts1.tc.mm.bing.net', 'www.wikipedia.org',
+                     'zh.wikipedia.org', 'en.wikipedia.org', 'upload.wikimedia.org',
+                     'fonts.gstatic.com', 'fonts.googleapis.com'):
+            request = f'CONNECT {name}:443 HTTP/1.1\r\n\r\n'.encode()
+            self.assertEqual(proxy.allowed_host(request, domains), name)
+        for destination in ('cn.bing.com:80', 'cn.bing.com.invalid.org:443',
+                            's2.tc.bing.net.example.org:443', 'unrelated.bing.net:443',
+                            'other.bing.com:443', 'other.wikipedia.org:443'):
+            request = f'CONNECT {destination} HTTP/1.1\r\n\r\n'.encode()
+            self.assertIsNone(proxy.allowed_host(request, domains))
+
     def test_extended_duration_needs_a_launcher_pipe_and_has_a_limit(self):
         with tempfile.TemporaryDirectory(prefix='cx') as directory:
             cmd = ['proxy', '--socket', str(Path(directory) / 'sock'),
