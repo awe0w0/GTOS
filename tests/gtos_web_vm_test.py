@@ -179,6 +179,20 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
                 with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
                     session.verify_browser_exit(pool[:i] + replacement + pool[i+1:] + self.normal)
 
+    def test_event_wait_cleanup_and_wrapped_counters(self):
+        waits = [b'CONTENT EVENT WAITS AT NOTIFICATION 00000004',
+                 b'CONTENT EVENT WAIT CANDIDATES FFFFFFFF',
+                 b'CONTENT EVENT WAITS AFTER REAP 00000000']
+        session.verify_browser_exit(self.normal)
+        session.verify_browser_exit(waits + self.normal)
+        for i, line in enumerate(waits):
+            for replacement in ([], [line, line], [line[:-1] + b'?']):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(waits[:i] + replacement + waits[i+1:] + self.normal)
+        with self.assertRaisesRegex(RuntimeError, 'Event waits left'):
+            session.verify_browser_exit(waits[:2] + [b'CONTENT EVENT WAITS AFTER REAP 00000001'] +
+                                        self.normal)
+
     def test_task_peak_and_refused_admissions(self):
         tasks = [b'CHROMIUM TASK SLOT LIMIT 00000180', b'CONTENT TASK PEAK SLOTS 000000EE',
                  b'CONTENT TASK SLOT LIMIT HITS 00000000', b'CONTENT PROCESS THREAD LIMIT HITS 00000000',

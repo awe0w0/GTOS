@@ -1008,22 +1008,27 @@ int NativeRuntime::TryJoin(Slot& caller, const GtosThreadJoinRequest& request) {
     }
     return GTOS_THREAD_ERR_NO_THREAD;
 }
-void NativeRuntime::EventNotification(void* context) {
-    ((NativeRuntime*)context)->WakeEventWaiters();
+void NativeRuntime::EventNotification(void* context, uint32_t bucket) {
+    ((NativeRuntime*)context)->WakeEventWaiters(bucket);
 }
 void NativeRuntime::ClearEventWait(Slot& thread) {
     if (!thread.eventWaitCount) return;
     const uint32_t index = (uint32_t)(&thread - slots);
-    eventWaiters[index / 32] &= ~(1U << (index % 32));
+    eventWaiters.Remove(index, thread.eventWaitMask);
+    --statistics.eventWaits;
+    thread.eventWaitMask = 0;
     thread.eventWaitCount = 0; thread.eventWaitFrame = 0;
 }
-void NativeRuntime::WakeEventWaiters() {
+void NativeRuntime::WakeEventWaiters(uint32_t bucket) {
     InterruptGuard guard;
-    if (!enabled || !scheduler || !events) return;
+    if (!enabled || !scheduler || !events || !statistics.eventWaits) return;
+    statistics.eventNotifyWaits += statistics.eventWaits;
     // Ascending slot order preserves selection when several waiters share an
     // auto-reset event. No slots without a registered wait are read.
+    const uint32_t* candidates = eventWaiters.Candidates(bucket);
     for (uint32_t word = 0; word < (slotCount + 31) / 32; ++word) {
-        for (uint32_t waiting = eventWaiters[word]; waiting; waiting &= waiting - 1) {
+        for (uint32_t waiting = candidates[word]; waiting; waiting &= waiting - 1) {
+            ++statistics.eventCandidates;
             Slot& thread = slots[word * 32 + __builtin_ctz(waiting)];
             // A timer may already have made this thread ready, or a kernel
             // manager may have put it to sleep for a different transaction.
@@ -1067,7 +1072,8 @@ CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
             request.count * sizeof(uint32_t))) {
         cpu->eax = (uint32_t)GTOS_EVENT_ERR_BAD_ADDRESS; return cpu;
     }
-    int32_t result = events->Select(thread.process->status.id, handles, request.count);
+    uint32_t mask;
+    int32_t result = events->Select(thread.process->status.id, handles, request.count, &mask);
     if (result != GTOS_EVENT_ERR_PENDING) { cpu->eax = (uint32_t)result; return cpu; }
     cpu->eax = (uint32_t)GTOS_EVENT_ERR_TIMEOUT;
     if (!request.timeout_ticks) return cpu;
@@ -1078,7 +1084,9 @@ CPUState* NativeRuntime::WaitForEvents(Slot& thread, CPUState* cpu) {
     thread.eventWaitCount = request.count; thread.eventWaitFrame = cpu;
     thread.eventWaitSleepCount = thread.task.statistics.sleeps;
     const uint32_t index = (uint32_t)(&thread - slots);
-    eventWaiters[index / 32] |= 1U << (index % 32);
+    thread.eventWaitMask = mask;
+    eventWaiters.Add(index, mask);
+    ++statistics.eventWaits;
     // State check, sleep publication and rescheduling are one BSP IF0 action.
     // Timeout IRQs return the prewritten TIMEOUT; Set/Close replace it on wake.
     return scheduler->Reschedule(cpu);

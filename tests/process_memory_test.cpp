@@ -318,8 +318,63 @@ namespace {
         CHECK(events.Statistics().closed == handles + 1 + objects && events.Statistics().limitHits == 3);
         CHECK(events.Statistics().handles == 0 && events.Statistics().objects == 0);
     }
+    void eventWaitIndex() {
+        using namespace gtos::process;
+        NativeEvents events;
+        CHECK(events.EnableContentProfile());
+        uint32_t bucket = 0xFFFFFFFFu;
+        CHECK(events.SetNotifier([](void* result, uint32_t value) {
+            *static_cast<uint32_t*>(result) = value;
+        }, &bucket));
+        uint32_t ids[33];
+        for (uint32_t i = 0; i < 33; ++i) {
+            int32_t id = events.CreateForOwner(1, 0);
+            CHECK(id > 0);
+            ids[i] = id;
+        }
+        const uint32_t alias = events.DuplicateForOwner(1, ids[31], 2, GTOS_EVENT_RIGHT_WAIT);
+        const uint32_t values[] = {ids[0], ids[31], ids[0]};
+        uint32_t first = 0, second = 0, other = 0;
+        CHECK(events.Select(1, values, 3, &first) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Select(2, &alias, 1, &second) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Select(1, &ids[1], 1, &other) == GTOS_EVENT_ERR_PENDING);
+        CHECK(first == 0x80000001u && second == 0x80000000u && other == 2);
+        NativeEventWaitIndex<NativeBrowserThreadSlots> waiting;
+        waiting.Add(31, first);
+        waiting.Add(32, second);
+        waiting.Add(383, other);
+        // A colliding object is only a hint. Select still checks each handle.
+        CHECK(events.Set(1, ids[32]) == 0 && bucket == 0);
+        CHECK(waiting.Candidates(bucket)[0] == 0x80000000u);
+        CHECK(!waiting.Candidates(bucket)[1] && !waiting.Candidates(bucket)[11]);
+        CHECK(events.Select(1, values, 3) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Set(1, ids[31]) == 0 && bucket == 31);
+        CHECK(waiting.Candidates(bucket)[0] == 0x80000000u && waiting.Candidates(bucket)[1] == 1);
+        CHECK(!waiting.Candidates(bucket)[11]);
+        CHECK(events.Select(1, values, 3) == 1);
+        waiting.Remove(31, first);
+        CHECK(!waiting.Candidates(0)[0] && !waiting.Candidates(31)[0]);
+        CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Close(1, ids[31]) == 0 && bucket == 31);
+        CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Close(2, alias) == 0 && bucket == 31);
+        uint32_t failed = ~0u;
+        CHECK(events.Select(2, &alias, 1, &failed) == GTOS_EVENT_ERR_BAD_HANDLE && !failed);
+        waiting.Remove(32, second);
+        waiting.Add(32, other);
+        CHECK(waiting.Candidates(1)[1] == 1 && !waiting.Candidates(31)[1]);
+        events.ReclaimOwner(1);
+        CHECK(bucket == NativeEventEndpoint::AllObjects);
+        CHECK(!waiting.Candidates(bucket)[0] && waiting.Candidates(bucket)[1] == 1 &&
+              waiting.Candidates(bucket)[11] == 0x80000000u);
+        waiting.Remove(32, other);
+        waiting.Remove(383, other);
+        for (uint32_t row = 0; row <= NativeEventEndpoint::AllObjects; ++row)
+            for (uint32_t i = 0; i < 12; ++i) CHECK(!waiting.Candidates(row)[i]);
+    }
     void browserEventCapacity() {
         using gtos::process::NativeEvents;
+        eventWaitIndex();
         NativeEvents::BrowserStorage storage;
         fill((uint8_t*)&storage, sizeof(storage), 0xA5);
         eventCapacity(32, 64, nullptr);

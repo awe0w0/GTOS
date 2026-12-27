@@ -42,6 +42,7 @@ namespace gtos { namespace process {
     struct NativeStatistics {
         uint32_t created, exited, faulted, reaped, writtenBytes;
         uint32_t peakSlots, slotLimitHits, processThreadLimitHits, schedulerRefusals;
+        uint32_t eventWaits, eventNotifyWaits, eventCandidates;
     };
     struct NativeApplicationProcessorStatistics {
         static constexpr uint32_t MaximumProcessors = 7;
@@ -93,7 +94,7 @@ namespace gtos { namespace process {
             uint32_t userStackBegin, userStackEnd, stackHandle;
             uint32_t syscallRunTick, clockPageBase, contentParent;
             NativeContentPolicy contentPolicy;
-            uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount;
+            uint32_t eventWaitHandles[GTOS_EVENT_WAIT_LIMIT], eventWaitCount, eventWaitSleepCount, eventWaitMask;
             CPUState* eventWaitFrame;
             struct CodeRange { uint32_t begin, end; } code[Elf32MaximumSegments];
             struct DataRange { uint32_t begin, end; } data[Elf32MaximumSegments];
@@ -102,7 +103,7 @@ namespace gtos { namespace process {
             Slot() : task((uint16_t)0, 0), process(this), userStackBegin(UserStackBottom),
                 userStackEnd(UserStackTop), stackHandle(0), syscallRunTick(0), clockPageBase(0), contentParent(0),
                 contentPolicy(NativeContentPolicy::Default),
-                eventWaitCount(0), eventWaitSleepCount(0), eventWaitFrame(0),
+                eventWaitCount(0), eventWaitSleepCount(0), eventWaitMask(0), eventWaitFrame(0),
                 codeCount(0), dataCount(0), occupied(false), content(false) {}
             memory::ProcessAddressSpace& Space() { return process->space; }
             const memory::ProcessAddressSpace& Space() const { return process->space; }
@@ -124,7 +125,7 @@ namespace gtos { namespace process {
         NativeLoopbackEndpoint* loopback;
         NativeTcpEndpoint* tcp;
         NativeEventEndpoint* events;
-        uint32_t eventWaiters[(NativeBrowserThreadSlots + 31) / 32];
+        NativeEventWaitIndex<NativeBrowserThreadSlots> eventWaiters;
         NativeSharedMemoryEndpoint* sharedMemory;
         struct ChildRecord {
             uint32_t id, references;
@@ -177,8 +178,8 @@ namespace gtos { namespace process {
         int TryJoin(Slot&, const GtosThreadJoinRequest&);
         CPUState* WaitForEvents(Slot&, CPUState*);
         void ClearEventWait(Slot&);
-        void WakeEventWaiters();
-        static void EventNotification(void*);
+        void WakeEventWaiters(uint32_t bucket);
+        static void EventNotification(void*, uint32_t bucket);
         bool StackPinned(const Slot&, uint32_t handle) const;
         bool ExecutableEntry(const Slot&, uint32_t entry) const;
         bool LoadedDataRange(const Slot&, uint32_t address, uint32_t bytes) const;

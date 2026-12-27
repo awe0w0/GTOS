@@ -1766,10 +1766,13 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);
         LogValue("CONTENT EVENT PEAK HANDLES ", events.peakHandles);
         LogValue("CONTENT EVENT LIMIT HITS ", events.limitHits);
+        LogValue("CONTENT EVENT WAITS AT NOTIFICATION ", counts.eventNotifyWaits);
+        LogValue("CONTENT EVENT WAIT CANDIDATES ", counts.eventCandidates);
+        LogValue("CONTENT EVENT WAITS AFTER REAP ", counts.eventWaits);
         LogValue("CONTENT EVENT OBJECTS AFTER REAP ", events.objects);
         LogValue("CONTENT EVENT HANDLES AFTER REAP ", events.handles);
         const bool clean = httpComplete && reaped && reaped == slotsBefore && !slotsAfter &&
-                           !events.objects && !events.handles && !tcpAfter &&
+                           !events.objects && !events.handles && !counts.eventWaits && !tcpAfter &&
                            counts.created == counts.reaped &&
                            freeAfter == contentShellFreeBeforeLaunch &&
                            highFreeAfter == contentHighFreeBeforeLaunch &&

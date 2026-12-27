@@ -184,6 +184,12 @@ def verify_browser_exit(lines, *, require_high=False, require_workers=False):
             peak = counter(b'CONTENT EVENT PEAK ' + name + b'S ')
             if not 0 < peak <= counter(b'CHROMIUM EVENT ' + name + b' LIMIT '):
                 raise RuntimeError('Invalid browser event peak')
+    if any(line.startswith(b'CONTENT EVENT WAIT') for line in lines):
+        # Both cumulative counts can wrap independently in a long session.
+        counter(b'CONTENT EVENT WAITS AT NOTIFICATION ')
+        counter(b'CONTENT EVENT WAIT CANDIDATES ')
+        if counter(b'CONTENT EVENT WAITS AFTER REAP '):
+            raise RuntimeError('Event waits left after browser exit')
     if any(line.startswith(b'CHROMIUM TASK SLOT LIMIT ') for line in lines):
         if not 0 < counter(b'CONTENT TASK PEAK SLOTS ') <= counter(b'CHROMIUM TASK SLOT LIMIT '):
             raise RuntimeError('Invalid browser task peak')

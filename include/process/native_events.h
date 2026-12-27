@@ -39,7 +39,7 @@ private:
     uint32_t handleLimit;
     uint32_t nextId;
     NativeEventStatistics statistics;
-    void (*notify)(void*);
+    void (*notify)(void*,uint32_t);
     void* notifyContext;
     int Find(uint32_t owner,uint32_t id) const;
     void InitializeSlots(uint32_t handleCount,uint32_t objectCount);
@@ -47,17 +47,18 @@ private:
     int PlanCreate(uint32_t owner,uint32_t flags,uint32_t rights,int& handle,int& object);
     uint32_t PublishCreate(uint32_t owner,uint32_t flags,uint32_t rights,int handle,int object);
     void Drop(uint32_t index);
-    void Notify();
+    void Notify(uint32_t bucket);
     NativeEvents(const NativeEvents&);
     NativeEvents& operator=(const NativeEvents&);
 public:
     NativeEvents();
     // Only the full browser supplies external storage. It must outlive the endpoint.
     bool EnableContentProfile(BrowserStorage* storage=nullptr);
-    virtual bool SetNotifier(void (*callback)(void*),void* context);
+    virtual bool SetNotifier(void (*callback)(void*,uint32_t),void* context);
     virtual int32_t Call(uint32_t owner,memory::ProcessAddressSpace& space,
         uint32_t operation,uint32_t request,uint32_t bytes);
-    virtual int32_t Select(uint32_t owner,const uint32_t* values,uint32_t count);
+    virtual int32_t Select(uint32_t owner,const uint32_t* values,uint32_t count,
+        uint32_t* pendingMask=nullptr);
     virtual void ReclaimOwner(uint32_t owner);
     // Trusted kernel admission only; not exposed as owner/PID syscall fields.
     int32_t CreateForOwner(uint32_t owner,uint32_t flags,uint32_t rights=GTOS_EVENT_RIGHT_ALL);

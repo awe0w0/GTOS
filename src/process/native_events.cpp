@@ -28,12 +28,12 @@ bool NativeEvents::EnableContentProfile(BrowserStorage* storage) {
     } else InitializeSlots(ContentMaximumHandles,ContentMaximumObjects);
     return true;
 }
-bool NativeEvents::SetNotifier(void (*callback)(void*),void* context) {
+bool NativeEvents::SetNotifier(void (*callback)(void*,uint32_t),void* context) {
     InterruptGuard guard;
     if (notify||!callback||!context) return false;
     notify=callback;notifyContext=context;return true;
 }
-void NativeEvents::Notify() {if (notify) notify(notifyContext);}
+void NativeEvents::Notify(uint32_t bucket) {if (notify) notify(notifyContext,bucket);}
 int NativeEvents::Find(uint32_t owner,uint32_t id) const {
     if (!owner||!id) return -1;
     for (uint16_t slot=handleHeads[id&(HandleBuckets-1)];slot;slot=handles[slot-1].next) {
@@ -99,20 +99,23 @@ void NativeEvents::Drop(uint32_t index) {
 }
 int32_t NativeEvents::Close(uint32_t owner,uint32_t id) {
     InterruptGuard guard;int index=Find(owner,id);if (index<0) return GTOS_EVENT_ERR_BAD_HANDLE;
-    Drop((uint32_t)index);Notify();return 0;
+    const uint32_t bucket=handles[index].object%AllObjects;
+    Drop((uint32_t)index);Notify(bucket);return 0;
 }
 int32_t NativeEvents::Set(uint32_t owner,uint32_t id) {
     InterruptGuard guard;int index=Find(owner,id);if (index<0) return GTOS_EVENT_ERR_BAD_HANDLE;
     if (!(handles[index].rights&GTOS_EVENT_RIGHT_SET)) return GTOS_EVENT_ERR_PERMISSION;
-    objects[handles[index].object].signalled=true;++statistics.signals;Notify();return 0;
+    const uint32_t object=handles[index].object;
+    objects[object].signalled=true;++statistics.signals;Notify(object%AllObjects);return 0;
 }
 int32_t NativeEvents::Reset(uint32_t owner,uint32_t id) {
     InterruptGuard guard;int index=Find(owner,id);if (index<0) return GTOS_EVENT_ERR_BAD_HANDLE;
     if (!(handles[index].rights&GTOS_EVENT_RIGHT_RESET)) return GTOS_EVENT_ERR_PERMISSION;
     objects[handles[index].object].signalled=false;return 0;
 }
-int32_t NativeEvents::Select(uint32_t owner,const uint32_t* values,uint32_t count) {
+int32_t NativeEvents::Select(uint32_t owner,const uint32_t* values,uint32_t count,uint32_t* pendingMask) {
     InterruptGuard guard;
+    if (pendingMask) *pendingMask=0;
     if (!values||!count||count>GTOS_EVENT_WAIT_LIMIT) return GTOS_EVENT_ERR_INVALID;
     int indices[GTOS_EVENT_WAIT_LIMIT];
     // Complete validation before any automatic event can lose its signal.
@@ -126,13 +129,18 @@ int32_t NativeEvents::Select(uint32_t owner,const uint32_t* values,uint32_t coun
         if (!value.manual) value.signalled=false;
         return (int32_t)i;
     }
+    if (pendingMask) {
+        uint32_t mask=0;
+        for (uint32_t i=0;i<count;++i) mask|=1U<<(handles[indices[i]].object%AllObjects);
+        *pendingMask=mask;
+    }
     return GTOS_EVENT_ERR_PENDING;
 }
 void NativeEvents::ReclaimOwner(uint32_t owner) {
     InterruptGuard guard;if (!owner) return;
     ++statistics.reclaims;
     for (uint32_t i=0;i<handleLimit;++i) if (handles[i].id&&handles[i].owner==owner) {Drop(i);++statistics.released;}
-    Notify();
+    Notify(AllObjects);
 }
 NativeEventStatistics NativeEvents::Statistics() const {InterruptGuard guard;return statistics;}
 int32_t NativeEvents::Call(uint32_t owner,ProcessAddressSpace& space,uint32_t operation,uint32_t address,uint32_t bytes) {
