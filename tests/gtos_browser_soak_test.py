@@ -180,17 +180,41 @@ class BrowserSoak(unittest.TestCase):
             check_switches(rows, self.actions + [['ctrl', '3']], cycles)
 
     def test_guest_reaped(self):
+        self.check_cleanup(self.debug)
+
+    def test_reject_renderer_fault_even_if_browser_exits_normally(self):
+        for problem in ('V8 javascript OOM (CALL_AND_RETRY_LAST)', 'V8 process OOM (Zone)',
+                        'GTOS Mojo frame exceeds the channel budget: 33554433',
+                        'GTOS Mojo outgoing queue exhausted admitting 256 bytes',
+                        'NATIVE USER FAULT id=00000134 vector=0000000D'):
+            with self.subTest(problem=problem), self.assertRaises(AssertionError):
+                self.check_cleanup(problem + '\n' + self.debug)
+        if 'CONTENT HIGH FREE BASELINE ' in self.debug:
+            for counter in ('BASELINE', 'AFTER REAP'):
+                with self.subTest(missing=counter), self.assertRaises(AssertionError):
+                    self.check_cleanup(self.debug.replace('CONTENT HIGH FREE ' + counter, 'missing'))
+            with self.assertRaises(AssertionError):
+                self.check_cleanup(re.sub('CONTENT HIGH FREE AFTER REAP [0-9A-F]{8}',
+                                          'CONTENT HIGH FREE AFTER REAP 00000000', self.debug))
+
+    def check_cleanup(self, debug):
         def counter(label):
-            matches = re.findall('^' + label + r' ([0-9A-F]{8})$', self.debug, re.M)
+            matches = re.findall('^' + label + r' ([0-9A-F]{8})$', debug, re.M)
             self.assertEqual(len(matches), 1, label)
             return int(matches[0], 16)
 
-        self.assertNotRegex(self.debug, r'USER FAULT|:FATAL:|Check failed|Unable to compute QuotaSettings')
-        self.assertIn('CHROMIUM BROWSER CLEANUP PASS', self.debug.splitlines())
+        self.assertNotRegex(debug, r'USER FAULT|:FATAL:|Check failed|Unable to compute QuotaSettings'
+                                   r'|CONTENT SHELL FAULT|V8 (javascript|process) OOM'
+                                   r'|GTOS Mojo (frame exceeds the channel budget|outgoing queue exhausted)')
+        self.assertEqual(debug.splitlines()[-1], 'CHROMIUM BROWSER CLEANUP PASS')
         self.assertGreater(counter('CHROMIUM BROWSER CPL3'), 0)
         self.assertGreater(counter('CHROMIUM PROFILE SPACE QUERIES'), 0)
         self.assertGreater(counter('CONTENT TCP OPENED'), 0)
-        for label in ('CHROMIUM BROWSER EXIT', 'CONTENT AP FAILURES', 'CONTENT TCP LIMIT HITS',
+        if 'CHROMIUM RENDERER RUNTIME PAGES ' in debug or 'CONTENT HIGH FREE ' in debug:
+            high = counter('CONTENT HIGH FREE BASELINE')
+            self.assertGreater(high, 0)
+            self.assertEqual(high, counter('CONTENT HIGH FREE AFTER REAP'))
+        for label in ('CHROMIUM BROWSER EXIT', 'CONTENT AP FAULTS', 'CONTENT AP FAILURES', 'CONTENT TCP LIMIT HITS',
                       'CONTENT TCP HANDLES AFTER REAP', 'CONTENT SHELL SLOTS AFTER REAP',
                       'CONTENT EVENT OBJECTS AFTER REAP', 'CONTENT EVENT HANDLES AFTER REAP'):
             self.assertEqual(counter(label), 0, label)
