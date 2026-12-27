@@ -1,5 +1,8 @@
 """Lifetime of the packaged GTOS viewer, guest and its HTTPS relay."""
+import errno
+import hashlib
 import math
+import shutil
 import struct
 import time
 
@@ -9,6 +12,63 @@ HEARTBEAT_SECONDS = 12
 VIEWER_TIMEOUT = 90
 SELF_TEST_SECONDS = 600
 WARNING_SECONDS = 10 * 60
+VM_FREE_RESERVE = 256 * 1024 ** 2
+
+
+def prepare_disk(source, destination, expected):
+    """Stage the immutable NVMe base in the private runtime directory if it fits."""
+    size = expected['bytes']
+    if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
+        raise ValueError('Invalid Chromium resource disk')
+    if shutil.disk_usage(destination.parent).free < size + VM_FREE_RESERVE:
+        return False
+    created = False
+    try:
+        with source.open('rb') as image, destination.open('xb') as copy:
+            created = True
+            shutil.copyfileobj(image, copy, 1024 * 1024)
+        destination.chmod(0o444)
+        digest = hashlib.sha256()
+        with destination.open('rb') as copy:
+            for chunk in iter(lambda: copy.read(1024 * 1024), b''):
+                digest.update(chunk)
+        if destination.stat().st_size != size or digest.hexdigest() != expected['sha256']:
+            raise ValueError('Chromium resource disk copy failed verification')
+        return True
+    except (OSError, ValueError) as error:
+        if created:
+            destination.unlink()
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            return False
+        raise
+
+
+class HoverMotion:
+    """Bound idle mouse traffic while keeping input transitions ordered."""
+
+    def __init__(self, timer, send):
+        self.timer = timer
+        self.send = send
+        self.pending = None
+        self.handle = None
+
+    def move(self, x, y):
+        self.pending = (x, y)
+        if self.handle is None:
+            self.handle = self.timer.after(8, self.emit)
+
+    def emit(self):
+        point = self.pending
+        self.pending = self.handle = None
+        if point is not None:
+            self.send(*point)
+
+    def flush(self, *, discard=False):
+        if self.handle is not None:
+            self.timer.after_cancel(self.handle)
+            if discard:
+                self.pending = None
+            self.emit()
 
 
 class WheelPaging:
@@ -18,21 +78,26 @@ class WheelPaging:
         self.partial = 0
         self.last = None
 
-    def packet(self, delta, now, *, enabled, busy):
+    def step(self, delta, now, *, enabled, busy):
         # No synthetic keys in the middle of drags, shortcuts or text input.
         if busy or not enabled or not delta:
             self.partial = 0
-            return b''
+            return False
         if self.partial * delta < 0:
             self.partial = 0
         self.partial += delta
         if abs(self.partial) < 120:
-            return b''
+            return False
         self.partial = 0
         # Drop fast repeats instead of accumulating pages after the user stops.
         if self.last is not None and now - self.last < .15:
-            return b''
+            return False
         self.last = now
+        return True
+
+    def packet(self, delta, now, *, enabled, busy):
+        if not self.step(delta, now, enabled=enabled, busy=busy):
+            return b''
         symbol = 0xff55 if delta > 0 else 0xff56  # X11 Prior / Next
         return b''.join(struct.pack('>BB2xI', 4, down, symbol) for down in (1, 0))
 
@@ -57,15 +122,17 @@ def warning_minutes(elapsed):
 
 def check_browser_faults(lines):
     """One renderer can die while the main process still shuts down cleanly."""
-    faults = (b'NATIVE USER FAULT', b'CONTENT SHELL FAULT', b'V8 javascript OOM',
-              b'V8 process OOM', b':FATAL:', b'GTOS Mojo frame exceeds the channel budget',
+    faults = (b'CONTENT AP SCHEDULER UNAVAILABLE', b'WORKER POOL LIMITED',
+              b'NATIVE USER FAULT', b'CONTENT SHELL FAULT', b'V8 javascript OOM',
+              b'V8 process OOM', b'GTOS CONTENT HEAP FAIL', b':FATAL:',
+              b'Native thread creation returned ', b'GTOS Mojo frame exceeds the channel budget',
               b'GTOS Mojo outgoing queue exhausted')
     for line in lines:
         if any(marker in line for marker in faults):
             raise RuntimeError('Browser fault: ' + line[:240].decode('utf-8', 'replace'))
 
 
-def verify_browser_exit(lines, *, require_high=False):
+def verify_browser_exit(lines, *, require_high=False, require_workers=False):
     check_browser_faults(lines)
     exits = [line for line in lines if line.startswith(b'CHROMIUM BROWSER EXIT ')]
     cleanup = b'CHROMIUM BROWSER CLEANUP PASS'
@@ -80,11 +147,37 @@ def verify_browser_exit(lines, *, require_high=False):
             raise RuntimeError('Missing or invalid counter: ' + name.decode())
         return int(values[0], 16)
 
+    if require_workers:
+        # A booted AP may still fail its memory-type check before accepting work.
+        for name in (b'WORKER READY ', b'WORKER VERIFIED CPUS ', b'CONTENT AP SCHEDULER WORKERS '):
+            if counter(name) != 7:
+                raise RuntimeError('Expected seven workers: ' + name.decode())
+        if counter(b'WORKER FAILED ') or counter(b'CONTENT AP EXECUTED CPU MASK ') != 0xfe:
+            raise RuntimeError('Incomplete browser CPU coverage')
+        entries = [counter(b'CONTENT AP SLOT %08X APIC %08X USER ENTRIES ' % (i, i))
+                   for i in range(1, 8)]
+        if not all(entries) or sum(entries) != counter(b'CONTENT AP USER ENTRIES '):
+            raise RuntimeError('Inconsistent browser worker activity')
+
     for name in (b'CONTENT AP FAULTS ', b'CONTENT AP FAILURES ', b'CONTENT SHELL SLOTS AFTER REAP ',
                  b'CONTENT TCP HANDLES AFTER REAP ', b'CONTENT EVENT OBJECTS AFTER REAP ',
                  b'CONTENT EVENT HANDLES AFTER REAP '):
         if counter(name):
             raise RuntimeError('Nonzero counter: ' + name.decode())
+    if any(line.startswith((b'CHROMIUM EVENT ', b'CONTENT EVENT LIMIT HITS ')) for line in lines):
+        if counter(b'CONTENT EVENT LIMIT HITS '):
+            raise RuntimeError('Browser event pool exhausted')
+        for name in (b'OBJECT', b'HANDLE'):
+            peak = counter(b'CONTENT EVENT PEAK ' + name + b'S ')
+            if not 0 < peak <= counter(b'CHROMIUM EVENT ' + name + b' LIMIT '):
+                raise RuntimeError('Invalid browser event peak')
+    if any(line.startswith(b'CHROMIUM TASK SLOT LIMIT ') for line in lines):
+        if not 0 < counter(b'CONTENT TASK PEAK SLOTS ') <= counter(b'CHROMIUM TASK SLOT LIMIT '):
+            raise RuntimeError('Invalid browser task peak')
+        for name in (b'CONTENT TASK SLOT LIMIT HITS ', b'CONTENT PROCESS THREAD LIMIT HITS ',
+                     b'CONTENT SCHEDULER REFUSALS '):
+            if counter(name):
+                raise RuntimeError('Browser task admission failed: ' + name.decode())
     created = counter(b'CONTENT SHELL TASKS CREATED ')
     baseline = counter(b'CONTENT SHELL FREE BASELINE ')
     if not created or created != counter(b'CONTENT SHELL TASKS RETIRED '):

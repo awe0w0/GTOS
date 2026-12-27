@@ -1,3 +1,5 @@
+import errno
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -7,8 +9,116 @@ from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'gtos_web_vm'))
-from extra_sites import allow_for_session, read_extra
+from extra_sites import allow_for_session, read_extra, recent_refusals
 import web_session as session
+
+
+class ResourceDiskTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.source = Path(root.name) / 'source'
+        self.dest = Path(root.name) / 'assets.img'
+        self.data = b'GTOS' * 262145
+        self.source.write_bytes(self.data)
+        self.expected = dict(bytes=len(self.data), sha256=hashlib.sha256(self.data).hexdigest())
+        usage = mock.patch.object(session.shutil, 'disk_usage')
+        self.usage = usage.start().return_value
+        self.addCleanup(usage.stop)
+        self.usage.free = len(self.data) + session.VM_FREE_RESERVE
+
+    def prepare(self):
+        return session.prepare_disk(self.source, self.dest, self.expected)
+
+    def tearDown(self):
+        self.assertEqual(self.source.read_bytes(), self.data)
+
+    def test_checked_readonly_copy_at_space_boundary(self):
+        self.assertTrue(self.prepare())
+        self.assertEqual(self.dest.read_bytes(), self.data)
+        self.assertEqual(self.dest.stat().st_mode & 0o777, 0o444)
+
+    def test_keep_room_for_guest(self):
+        self.usage.free -= 1
+        self.assertFalse(self.prepare())
+        self.assertFalse(self.dest.exists())
+
+    def test_no_clobber(self):
+        self.dest.write_bytes(b'existing')
+        with self.assertRaises(FileExistsError):
+            self.prepare()
+        self.assertEqual(self.dest.read_bytes(), b'existing')
+
+    def test_bad_size_refused_before_copy(self):
+        self.expected['bytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'Invalid'):
+            self.prepare()
+        self.assertFalse(self.dest.exists())
+
+    def test_drift_during_copy(self):
+        def drift(src, dst, chunk):
+            dst.write(b'!' + src.read()[1:])
+        with mock.patch.object(session.shutil, 'copyfileobj', drift):
+            with self.assertRaisesRegex(ValueError, 'verification'):
+                self.prepare()
+        self.assertFalse(self.dest.exists())
+
+    def test_partial_copy_space_failure_only(self):
+        for code in (errno.ENOSPC, errno.EIO):
+            def abort(src, dst, chunk):
+                dst.write(src.read(64))
+                raise OSError(code, 'failed')
+            with mock.patch.object(session.shutil, 'copyfileobj', abort):
+                if code == errno.ENOSPC:
+                    self.assertFalse(self.prepare())
+                else:
+                    with self.assertRaises(OSError):
+                        self.prepare()
+            self.assertFalse(self.dest.exists())
+
+
+class HoverMotionTest(unittest.TestCase):
+    def setUp(self):
+        self.timer = mock.Mock()
+        self.sent = []
+        self.hover = session.HoverMotion(self.timer, lambda x, y: self.sent.append((x, y)))
+
+    def test_burst_uses_one_deadline_and_latest_coordinates(self):
+        for x in range(1000):
+            self.hover.move(x, 42)
+        self.timer.after.assert_called_once_with(8, self.hover.emit)
+        self.timer.after.call_args.args[1]()
+        self.hover.move(7, 8)
+        self.assertEqual(self.timer.after.call_count, 2)
+        self.hover.emit()
+        self.assertEqual(self.sent, [(999, 42), (7, 8)])
+
+    def test_flush_before_button_or_key(self):
+        self.hover.move(1, 2)
+        self.hover.flush()
+        self.timer.after_cancel.assert_called_once_with(self.timer.after.return_value)
+        self.sent.append('down')
+        self.hover.flush()
+        self.assertEqual(self.sent, [(1, 2), 'down'])
+
+    def test_focus_loss_discards_queued_hover(self):
+        self.hover.move(10, 20)
+        self.hover.flush(discard=True)
+        self.hover.move(3, 4)
+        self.hover.flush()
+        self.assertEqual(self.sent, [(3, 4)])
+
+
+class WebBootTest(unittest.TestCase):
+    def test_tcg_browser_options(self):
+        cfg = (Path(session.__file__).with_name('grub.cfg')).read_text()
+        commands = [line.split() for line in cfg.splitlines() if line.strip().startswith('multiboot ')]
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][:2], ['multiboot', '/boot/GTOS.bin'])
+        for option in ('pae', 'tcg-reset-mtrrs', 'chromium-browser', 'content-web-proxy',
+                       'content-nvme', 'content-threads', 'content-image-file'):
+            self.assertEqual(commands[0].count(option), 1, option)
+        self.assertNotIn('content-smp', commands[0])
 
 
 class BrowserExitTest(unittest.TestCase):
@@ -28,6 +138,25 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
     def test_clean_exit(self):
         session.verify_browser_exit(self.normal)
 
+    def test_eight_cpu_boot_and_user_work(self):
+        worker = [b'WORKER READY 00000007', b'WORKER FAILED 00000000',
+                  b'WORKER VERIFIED CPUS 00000007', b'CONTENT AP SCHEDULER WORKERS 00000007',
+                  b'CONTENT AP EXECUTED CPU MASK 000000FE', b'CONTENT AP USER ENTRIES 0000001C']
+        worker += [b'CONTENT AP SLOT %08X APIC %08X USER ENTRIES %08X' % (i, i, i)
+                   for i in range(1, 8)]
+        session.verify_browser_exit(worker + self.normal, require_workers=True)
+        for i, line in enumerate(worker):
+            for sub in ([], [line, line], [line[:-8] + b'00000000' if i != 1 else b'WORKER FAILED 00000007']):
+                with self.subTest(line=line, sub=sub), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(worker[:i] + sub + worker[i+1:] + self.normal,
+                                                require_workers=True)
+        for line in (b'CONTENT AP SCHEDULER UNAVAILABLE', b'WORKER POOL LIMITED'):
+            with self.subTest(line=line), self.assertRaises(RuntimeError):
+                session.check_browser_faults([b'AP INITIALIZED 00000007', line])
+        with self.assertRaises(RuntimeError):
+            session.verify_browser_exit(worker[:-1] + [worker[-1][:-1] + b'8'] + self.normal,
+                                        require_workers=True)
+
     def test_pae_accounting(self):
         high = [b'CONTENT HIGH FREE BASELINE 001C0000', b'CONTENT HIGH FREE AFTER REAP 001C0000']
         session.verify_browser_exit(high + self.normal, require_high=True)
@@ -39,10 +168,33 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
         with self.assertRaises(RuntimeError):
             session.verify_browser_exit(high[:1] + self.normal)
 
+    def test_browser_event_peak_and_exhaustion(self):
+        pool = [b'CHROMIUM EVENT OBJECT LIMIT 00001000', b'CHROMIUM EVENT HANDLE LIMIT 00002000',
+                b'CONTENT EVENT PEAK OBJECTS 00000500', b'CONTENT EVENT PEAK HANDLES 00000542',
+                b'CONTENT EVENT LIMIT HITS 00000000']
+        session.verify_browser_exit(pool + self.normal)
+        for i, line in enumerate(pool):
+            for replacement in ([], [line, line], [line[:-8] + (b'00000001' if i == 4 else
+                                                                 b'00000000' if i < 2 else b'0000FFFF')]):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(pool[:i] + replacement + pool[i+1:] + self.normal)
+
+    def test_task_peak_and_refused_admissions(self):
+        tasks = [b'CHROMIUM TASK SLOT LIMIT 00000180', b'CONTENT TASK PEAK SLOTS 000000EE',
+                 b'CONTENT TASK SLOT LIMIT HITS 00000000', b'CONTENT PROCESS THREAD LIMIT HITS 00000000',
+                 b'CONTENT SCHEDULER REFUSALS 00000000']
+        session.verify_browser_exit(tasks + self.normal)
+        for i in range(1, len(tasks)):
+            for replacement in ([], [tasks[i][:-8] + b'00000181']):
+                with self.subTest(i=i, replacement=replacement), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(tasks[:i] + replacement + tasks[i+1:] + self.normal)
+
     def test_dead_renderer_despite_normal_browser_exit(self):
         for msg in (b'[308:308:ERROR:v8_oom.cc:49] V8 javascript OOM (CALL_AND_RETRY_LAST).',
                     b'GTOS Mojo frame exceeds the channel budget: 33554516',
                     b'GTOS Mojo outgoing queue exhausted admitting 16777216 bytes',
+                    b'GTOS CONTENT HEAP FAIL',
+                    b'Native thread creation returned 11 for requested stack size 245760',
                     b'NATIVE USER FAULT id=00000134 vector=0000000D',
                     b'CONTENT SHELL FAULT TASK 00000134 PROCESS 00000134 PC 45813A18',
                     b'[7:7:FATAL:example.cc:12] failed'):
@@ -140,6 +292,50 @@ class WheelPagingTest(unittest.TestCase):
 
 
 class ExtraSitesTest(unittest.TestCase):
+    def test_recent_refusals_from_one_session_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(recent_refusals(root), [])
+            log = root / 'connections.log'
+            log.write_bytes(b'CONNECT_REFUSED img.example.org\n'
+                            b'CONNECT_REFUSED fonts.example.com\n'
+                            b'CONNECT_REFUSED IMG.example.org\n'
+                            b'CONNECT_REFUSED fakeexample.org\n'
+                            b'CONNECT_REFUSED collecting.exa')
+            self.assertEqual(recent_refusals(root), [
+                ('fakeexample.org', 1), ('img.example.org', 2), ('fonts.example.com', 1)])
+            self.assertFalse((root / 'allowed-sites.txt').exists())
+            allow_for_session(root, 'example.org')
+            self.assertEqual(recent_refusals(root), [
+                ('fakeexample.org', 1), ('fonts.example.com', 1)])
+            with tempfile.TemporaryDirectory() as other:
+                self.assertEqual(recent_refusals(Path(other)), [])
+
+    def test_only_named_domain_refusals_are_offered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'connections.log').write_bytes(
+                b'CONNECT_OPEN ok.example.org\nCONNECT_UNREACHABLE other.example.org\n'
+                b'CONNECT_REFUSED\nCONNECT_REFUSED bad\xff.example.org\n'
+                b'CONNECT_REFUSED 127.0.0.1\nCONNECT_REFUSED host.internal\n'
+                b'CONNECT_REFUSED *.example.org\nCONNECT_REFUSED test.example.org:443\n'
+                b'CONNECT_REFUSED a.example.org other.example.org\n'
+                b'CONNECT_REFUSED https://example.org\nCONNECT_REFUSED image.example.net\r\n')
+            self.assertEqual(recent_refusals(root), [('image.example.net', 1)])
+
+    def test_refusal_history_limited_by_bytes_and_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'connections.log'
+            log.write_bytes(b'CONNECT_REFUSED old.example.org\n' + b'a' * 65536 + b'\n'
+                            b'CONNECT_REFUSED new.example.org\n')
+            self.assertEqual(recent_refusals(root), [('new.example.org', 1)])
+            with log.open('ab') as out:
+                for i in range(80):
+                    out.write(f'CONNECT_REFUSED {i}.example.com\n'.encode())
+            self.assertEqual(recent_refusals(root),
+                             [(f'{i}.example.com', 1) for i in range(79, 47, -1)])
+
     def test_session_additions_do_not_change_other_sessions(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

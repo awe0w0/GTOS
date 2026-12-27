@@ -1,8 +1,17 @@
 # GTOS Chromium 临时网页虚拟机
 
-本目录保存 Windows 显示端、WSL 启动逻辑和浏览器自检。cm337-08 是 Windows x64 + WSL2 下独立解压的临时测试环境，使用正式 `//chrome:chrome`。来宾配置为 8 GiB、8 核、PAE、NVMe 资源快照、PCnet、800×600、软件渲染和 jitless。关闭窗口会丢弃本次客体设置、登录状态和下载。虚拟机不连接宿主磁盘。
+本目录保存 Windows 显示端、WSL 启动逻辑和浏览器自检。cm357-16 是 Windows x64 + WSL2 下独立解压的临时测试环境，使用正式 `//chrome:chrome`。来宾配置为 8 GiB、8 核、PAE、NVMe 资源快照、PCnet、800×600、软件渲染和 jitless。关闭窗口会丢弃本次客体设置、登录状态和下载。虚拟机不连接宿主磁盘。
+
+正式浏览器专用的同步事件池可容纳 4,096 个对象和 8,192 个句柄。全部浏览器进程共享 384 个任务槽，单进程仍最多 64 个线程。自检在关闭时核对峰值、容量不足次数和回收情况。大量复杂标签仍有可能触及上限。
 
 ## 使用
+
+- 启动器优先使用 WSL 私有运行目录内的只读资源盘副本。需要约 313 MiB 空间，另预留 256 MiB。创建后比对 SHA-256，摘要不符即中止。空间不足时直接使用包内资源盘。两种方式均通过临时快照运行。退出后不保留该副本。
+- 鼠标悬停时每 8 毫秒合并一次移动。拖动、按键、点击和滚轮直接发送。焦点切换时丢弃尚未发送的悬停位置。初始位置对齐 GTOS 桌面光标，远距离移动分成多次相对位移，避免跳到窗口另一侧时点击位置偏移。
+- 浏览器共用一个 GTOS 窗口，菜单和悬浮提示在窗口内显示。Ctrl+N 和 Ctrl+T 都打开新标签，Ctrl+W 关闭当前标签。网页要求的新窗口在可用时改为新标签。此版本不支持独立的隐身窗口、把标签移入新窗口或独立画中画窗口。小视口下较长的菜单可能被裁切。
+- 当前 Chromium 视口较小。Bing 等宽页面如果只显示页头，先点网页，再选外层「网页 → 宽页面（50%）」。按 Ctrl 滚动鼠标可逐级缩放，Ctrl+0 恢复默认。只影响当前网站的缩放设置。拖动、输入组合键或窗口失焦时不会补发翻页和缩放操作。
+- 页面资源缺失时，可从「网页 → 最近拦截的域名」检查本次连接日志最后 64 KiB 内的记录。最多列出 32 个尚未临时放行的域名。多个标签页和后台服务共用此列表。选中所需域名并确认后刷新网页。勿根据出现次数决定信任范围。该列表不记录证书错误或服务器断开，也无法判定每个请求源自哪个标签。
+- 联网启动时停止向远程服务请求表单字段预测，保留本地自动填充。不会使用宿主机的 Chrome 账户和配置。
 
 - 解压后运行 `Verify.cmd` 校验出厂文件。默认用 `Start-GTOS-Web.cmd`。只有宿主 DNS 把公网地址映射到 198.18.0.0/15 时才用 `Start-Host-DNS.cmd`。两个入口都验证文件，WSL 需可用的 Python 3.8+、unshare 和 Landlock。
 - 浏览器显示空白页后按 Ctrl+L，输入完整 HTTPS 网址。用 Ctrl+T、Ctrl+数字、Ctrl+W 开关和切换标签。GTOS 当前的 PS/2 路径接收三字节鼠标包，Windows 窗口可以把滚轮映射为当前焦点的 Page Up 或 Page Down。外层「网页」菜单可以关掉映射。
@@ -12,6 +21,12 @@
 
 ## 发布结构
 
+构建该 QEMU TCG 测试包时将本目录的 `grub.cfg` 写入引导盘的 `/boot/grub/grub.cfg`，与 `/boot/GTOS.bin` 一同制成 ISO。仅为此虚拟机使用 `tcg-reset-mtrrs`。缺少这个选项时，辅助核可能通过启动自检却因内存类型不一致无法参与调度。自检要求七个辅助核全部就绪且经过验证，执行掩码为 0xFE，并核对各核用户态入口计数和总数。
+
 本目录下的 Python 文件和 sites.txt 在压缩包中放到 `tools/`，一同发布上一级的 `gtos_content_https_proxy.py`。还需合格的 guard.py、content-proxy-loopback-20261116.py 和 content-proxy-forward-20261116.py，放到同一层。包根目录保留启动脚本、说明和 licenses，下设 runtime/windows（Python、Tk、Pillow）、runtime/qemu（模拟器、加载器、库、模块与固件）和 vm（GTOS-chromium-browser.iso 与 assets.img）。只把出厂文件写入 checksums.json，每个相对路径使用正斜杠，记录 bytes 和 sha256。校验清单不包含清单本身、用户授权文件和运行记录。解压副本必须和待测副本的启动盘及资源盘一致。
 
-在隔离 Linux 环境运行 `tests/gtos_content_https_proxy_test.py` 和 `tests/gtos_web_vm_test.py`。中继使用真实的本地 Unix 套接字与受控目标，时限测试使用模拟时钟。验收窗口输入和真实网页另外运行解压副本。
+在隔离 Linux 环境运行 `tests/gtos_content_https_proxy_test.py` 和 `tests/gtos_web_vm_test.py`。中继使用真实的本地 Unix 套接字与受控目标，时限测试使用模拟时钟。在 Windows 上用带 Tk 和 Pillow 的 Python 运行 `tests/gtos_web_viewer_test.py`。窗口控件和事件处理使用真实代码，测试替代传输管道和确认对话框。验收窗口输入和真实网页另外运行解压副本。
+
+在解压目录用包内 Python 运行仓库中的 `tests/gtos_web_tabs_live.py FRESH_OUTPUT`，依次打开七个站点，保持标签共存，切换 16 轮后逐个关闭。另选新输出目录并在命令末尾加 `--windows` 可单测菜单、提示、新标签和隐身快捷键，以及鼠标点击触发的 `window.open()` 和逐页关闭。两项均需要联网，均核对客体日志、退出状态和资源回收。页面识别依赖当前布局和配色。超时时请对照截图、连接日志和 debugcon 判断原因。
+
+`tests/gtos_web_media_replay.py PLAYED_DIR BUFFERING_DIR` 通过两组现有截图检查播放器区域的变化，避免把桌面时钟或缓冲动画计为播放。采集条件和目录见[联网实测记录](../../docs/chromium-web-session-20261227.md)。

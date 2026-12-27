@@ -8,8 +8,8 @@ from PIL import Image, ImageTk
 
 import time
 from tkinter import messagebox, simpledialog
-from extra_sites import allow_for_session, public_name
-from web_session import HEARTBEAT_SECONDS, WheelPaging, warning_minutes
+from extra_sites import allow_for_session, public_name, recent_refusals
+from web_session import HEARTBEAT_SECONDS, HoverMotion, WheelPaging, warning_minutes
 
 started = time.monotonic()
 display_socket = stage + '/vm/screen.sock'
@@ -59,7 +59,7 @@ displayed = None
 photo = None
 previous_size = None
 buttons = 0
-last_pointer = 0, 0
+sent_pointer = None
 keys = set()
 win = tk.Tk()
 title = 'GTOS · Chromium 网页测试 · 8 核 · 8 GiB · 临时会话'
@@ -74,24 +74,108 @@ def add_site():
     value = simpledialog.askstring('本次会话临时放行',
         '输入要访问的公网域名，例如 docs.python.org。\n'
         '仅允许 HTTPS，网站用到的图片和视频可能来自其他域名。', parent=win)
-    if not value:
-        return
+    if value:
+        confirm_site(value, win)
+    canvas.focus_set()
+
+
+def confirm_site(value, parent):
     try:
         name = public_name(value)
         if messagebox.askokcancel('确认临时放行',
-                f'本次运行允许访问 {name} 及其子域名吗？\n关闭虚拟机后失效。', parent=win):
+                f'本次运行允许访问 {name} 及其子域名吗？\n关闭虚拟机后失效。',
+                parent=parent, default=messagebox.CANCEL):
             allow_for_session(directory, name)
-            messagebox.showinfo('已放行', f'已添加 {name}。请刷新网页或重新打开网址。', parent=win)
+            messagebox.showinfo('已放行', f'已添加 {name}。请刷新网页或重新打开网址。', parent=parent)
     except (ValueError, OSError) as error:
-        messagebox.showerror('未添加站点', str(error), parent=win)
-    canvas.focus_set()
+        messagebox.showerror('未添加站点', str(error), parent=parent)
+
+
+def blocked_sites():
+    if closing or vm.poll() is not None:
+        return
+    release(None)
+    panel = tk.Toplevel(win)
+    panel.transient(win)
+    panel.title('最近拦截的域名')
+    tk.Label(panel, justify='left', anchor='w', text=(
+        '这里列出本次会话各标签和后台服务最近被拦截的 HTTPS 域名。\n'
+        '网页缺少图片或视频时，可选择信任的域名临时放行，然后刷新网页。'
+    )).pack(fill='x', padx=16, pady=12)
+    rows = tk.Listbox(panel, height=10, width=68, exportselection=False)
+    rows.pack(fill='both', expand=True, padx=16)
+    scroll_bar = tk.Scrollbar(panel, orient='horizontal', command=rows.xview)
+    rows.configure(xscrollcommand=scroll_bar.set)
+    scroll_bar.pack(fill='x', padx=16)
+    bar = tk.Frame(panel)
+    bar.pack(fill='x', padx=16, pady=12)
+    names = []
+
+    def update():
+        rows.delete(0, 'end')
+        names.clear()
+        grant.configure(state='disabled')
+        try:
+            for name, count in recent_refusals(directory):
+                names.append(name)
+                rows.insert('end', f'{count:>4} 次    {name}')
+        except (OSError, ValueError) as error:
+            rows.insert('end', '无法读取记录 · ' + str(error))
+            return
+        if not names:
+            rows.insert('end', '最近没有尚未放行的域名记录')
+
+    def allow_selected():
+        selection = rows.curselection()
+        if selection and names and vm.poll() is None:
+            confirm_site(names[selection[0]], panel)
+            update()
+
+    tk.Button(bar, text='刷新列表', command=update).pack(side='left')
+    tk.Button(bar, text='关闭', command=panel.destroy).pack(side='right')
+    grant = tk.Button(bar, text='临时放行所选域名…', command=allow_selected)
+    grant.pack(side='right', padx=8)
+    rows.bind('<<ListboxSelect>>', lambda event: grant.configure(
+        state='normal' if names and rows.curselection() else 'disabled'))
+    panel.bind('<Escape>', lambda event: panel.destroy())
+    update()
+    panel.grab_set()
+    rows.focus_set()
+    win.wait_window(panel)
+    if not closing:
+        canvas.focus_set()
+
+
+controls = {0xffe3, 0xffe4}
+
+
+def zoom(shortcut):
+    """Ask Chromium to reflow the focused site, preserving any held Ctrl."""
+    if closing or failure or not latest or buttons or keys - controls:
+        return
+    hover.flush()
+    strokes = [(down, ord(char)) for char in shortcut for down in (1, 0)]
+    if not keys:
+        strokes = [(1, 0xffe3), *strokes, (0, 0xffe3)]
+    try:
+        send(b''.join(struct.pack('>BB2xI', 4, down, symbol) for down, symbol in strokes))
+    except OSError:
+        pass
 
 
 menu = tk.Menu(win)
 web = tk.Menu(menu, tearoff=False)
 web.add_command(label='临时放行站点…', command=add_site)
+web.add_command(label='最近拦截的域名…', command=blocked_sites)
+web.add_separator()
+web.add_command(label='宽页面（50%）', command=lambda: zoom('0-----'))
+web.add_command(label='放大网页', accelerator='Ctrl + 滚轮向上', command=lambda: zoom('='))
+web.add_command(label='缩小网页', accelerator='Ctrl + 滚轮向下', command=lambda: zoom('-'))
+web.add_command(label='恢复默认缩放', accelerator='Ctrl + 0', command=lambda: zoom('0'))
+web.add_separator()
 wheel_enabled = tk.BooleanVar(master=win, value=True)
 wheel = WheelPaging()
+zoom_wheel = WheelPaging()
 web.add_checkbutton(label='滚轮翻页（当前焦点）', variable=wheel_enabled)
 menu.add_cascade(label='网页', menu=web)
 win.configure(menu=menu)
@@ -207,32 +291,65 @@ def draw():
                     'frames': number}, indent=2), encoding='utf-8')
     win.after(48, draw)
 
-def pointer(event):
-    global last_pointer
+def send_point(x, y):
+    global sent_pointer
+    if closing or failure or not transform:
+        return
+    w, h = transform[-2:]
+    try:
+        # QEMU uses the first VNC position as its relative mouse origin. Match
+        # ModernDesktop's initial pointer instead of losing the first motion.
+        if sent_pointer is None or sent_pointer[2:] != (w, h):
+            sx, sy = max(0, w - 30), min(16, h - 1)
+            packed('>BBHH', 5, 0, sx, sy)
+        else:
+            sx, sy = sent_pointer[:2]
+        # MouseDriver clamps each PS/2 delta to +/-127. A coalesced jump must
+        # not leave the guest cursor permanently offset from the next click.
+        steps = max(1, (max(abs(x - sx), abs(y - sy)) + 126) // 127)
+        for i in range(1, steps + 1):
+            packed('>BBHH', 5, buttons, sx + (x - sx) * i // steps,
+                   sy + (y - sy) * i // steps)
+        sent_pointer = x, y, w, h
+    except OSError:
+        pass
+
+hover = HoverMotion(win, send_point)
+
+def pointer(event, *, immediate=False):
     if closing or failure or not transform:
         return
     left, top, dw, dh, w, h = transform
     px = min(w - 1, max(0, (event.x - left) * w // dw))
     py = min(h - 1, max(0, (event.y - top) * h // dh))
-    last_pointer = px, py
-    try:
-        packed('>BBHH', 5, buttons, px, py)
-    except OSError:
-        pass
+    if immediate or buttons:
+        send_point(px, py)
+    else:
+        hover.move(px, py)
 
 def mouse(event, pressed):
     global buttons
+    hover.flush()
     canvas.focus_set()
     mask = 1 << (event.num - 1)
+    pointer(event, immediate=True)
     buttons = (buttons | mask) if pressed else (buttons & ~mask)
-    pointer(event)
+    pointer(event, immediate=True)
     return 'break'
 
 def scroll(event):
     global buttons
+    hover.flush()
     if not transform or failure or closing:
         return 'break'
-    # The PS/2 driver on cm329 only understands three-byte packets. Use
+    if event.state & 4 or keys & controls:
+        wheel.partial = 0
+        busy = bool(buttons or keys - controls or event.state & (0x0001 | 0x0008 | 0x20000))
+        if zoom_wheel.step(event.delta, time.monotonic(), enabled=True, busy=busy):
+            zoom('=' if event.delta > 0 else '-')
+        return 'break'
+    zoom_wheel.partial = 0
+    # The PS/2 driver only understands three-byte packets. Use
     # focused-window paging until the native window ABI carries wheel events.
     paging = wheel_enabled.get()
     modifiers = 0x0001 | 0x0004 | 0x0008 | 0x20000  # Shift, Ctrl, Mod1, Windows Alt
@@ -247,12 +364,13 @@ def scroll(event):
         return 'break'
     mask = 8 if event.delta > 0 else 16
     buttons |= mask
-    pointer(event)
+    pointer(event, immediate=True)
     buttons &= ~mask
-    pointer(event)
+    pointer(event, immediate=True)
     return 'break'
 
 def key(event, pressed):
+    hover.flush()
     try:
         symbol = int(event.keysym_num)
     except (ValueError, TypeError):
@@ -263,6 +381,8 @@ def key(event, pressed):
         keys.add(symbol)
     else:
         keys.discard(symbol)
+    if symbol in controls:
+        wheel.partial = zoom_wheel.partial = 0
     try:
         packed('>BB2xI', 4, int(pressed), symbol)
     except OSError:
@@ -271,7 +391,8 @@ def key(event, pressed):
 
 def release(_event):
     global buttons
-    wheel.partial = 0
+    hover.flush(discard=True)
+    wheel.partial = zoom_wheel.partial = 0
     for symbol in tuple(keys):
         try:
             packed('>BB2xI', 4, 0, symbol)
@@ -280,10 +401,8 @@ def release(_event):
     keys.clear()
     if buttons:
         buttons = 0
-        try:
-            packed('>BBHH', 5, 0, *last_pointer)
-        except OSError:
-            pass
+        if sent_pointer:
+            send_point(*sent_pointer[:2])
 
 def ping():
     if closing or failure or vm.poll() is not None:
@@ -306,6 +425,7 @@ def close():
     if closing:
         return
     closing = True
+    hover.flush(discard=True)
     win.title('GTOS · 正在结束临时会话')
     canvas.delete('screen')
     canvas.create_text(canvas.winfo_width() // 2, canvas.winfo_height() // 2,

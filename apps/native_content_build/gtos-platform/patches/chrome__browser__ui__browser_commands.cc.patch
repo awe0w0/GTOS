@@ -1,0 +1,95 @@
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -527,11 +527,13 @@
+   target->GetWindow()->Show();
+ }
+ 
++#if !BUILDFLAG(IS_GTOS)
+ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
+                                          bool user_gesture) {
+   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
+   return CreateBrowserWindow(std::move(params));
+ }
++#endif
+ 
+ struct MruTabResult {
+   raw_ptr<BrowserWindowInterface> browser;
+@@ -1306,6 +1308,13 @@
+ }
+ 
+ void NewWindow(BrowserWindowInterface* browser) {
++#if BUILDFLAG(IS_GTOS)
++  // Action items and keyboard commands both reach this entry point.
++  if (WindowFeatureController::From(browser)->SupportsWindowFeature(
++          WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
++    NewTab(browser, NewTabTypes::kNewTabCommand);
++  }
++#else
+   Profile* const profile = browser->GetProfile();
+ #if BUILDFLAG(IS_MAC)
+   // Web apps should open a window to their launch page.
+@@ -1343,10 +1352,16 @@
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+ #endif  // BUILDFLAG(IS_MAC)
+   NewEmptyWindow(profile->GetOriginalProfile());
++#endif
+ }
+ 
+ void NewIncognitoWindow(Profile* profile) {
++#if BUILDFLAG(IS_GTOS)
++  // An isolated window cannot share the existing browser surface.
++  return;
++#else
+   NewEmptyWindow(profile->GetPrimaryOTRProfile(/*create_if_needed=*/true));
++#endif
+ }
+ 
+ void CloseWindow(BrowserWindowInterface* browser) {
+@@ -1671,6 +1686,9 @@
+ 
+ bool CanMoveTabsToNewWindow(BrowserWindowInterface* browser,
+                             const std::vector<int>& tab_indices) {
++#if BUILDFLAG(IS_GTOS)
++  return false;
++#else
+   if (browser->GetType() == BrowserWindowInterface::TYPE_APP) {
+     for (int index : tab_indices) {
+       if (web_app::IsPinnedHomeTab(browser->GetTabStripModel(), index)) {
+@@ -1680,10 +1698,14 @@
+   }
+   return browser->GetTabStripModel()->count() >
+          static_cast<int>(tab_indices.size());
++#endif
+ }
+ 
+ void MoveGroupToNewWindow(BrowserWindowInterface* browser,
+                           tab_groups::TabGroupId group) {
++#if BUILDFLAG(IS_GTOS)
++  return;
++#else
+   BrowserWindowInterface* new_browser;
+   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_APP &&
+       web_app::AppBrowserController::From(browser)->has_tab_strip()) {
+@@ -1698,10 +1720,14 @@
+   }
+ 
+   MoveGroupToWindowImpl(browser, new_browser, group);
++#endif
+ }
+ 
+ void MoveTabsToNewWindow(BrowserWindowInterface* browser,
+                          const std::vector<int>& tab_indices) {
++#if BUILDFLAG(IS_GTOS)
++  return;
++#else
+   if (tab_indices.empty()) {
+     return;
+   }
+@@ -1725,6 +1751,7 @@
+   }
+ 
+   MoveTabsToWindowImpl(browser, new_browser, tab_indices);
++#endif
+ }
+ 
+ bool CanCloseTabsToRight(const BrowserWindowInterface* browser) {

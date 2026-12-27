@@ -7,6 +7,7 @@ and the guest's final counters. Website and movie screenshots require review.
 
 from collections import Counter
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
@@ -80,6 +81,24 @@ def check_switches(rows, actions, cycles):
     for _, _, ms in rows:
         if type(ms) not in (float, int) or not math.isfinite(ms) or ms <= 0:
             raise ValueError('invalid visible-frame latency')
+
+
+def check_batches(rows, transcript):
+    """Compare the observer's unrounded batch times with the recorded samples."""
+    summaries = [line.split() for line in transcript if line.startswith('WARM ')]
+    batches = itertools.groupby(rows, key=lambda row: row[0])
+    for batch, summary in itertools.zip_longest(batches, summaries):
+        if not batch or not summary or len(summary) != 6:
+            raise ValueError('missing or malformed batch')
+        label, samples = batch
+        stats = distribution([ms for _, _, ms in samples])
+        if summary[1] != label or int(summary[2]) != stats['count']:
+            raise ValueError('wrong batch identity or size')
+        # Each visible frame was recorded to 0.001 ms. The median of an
+        # even-sized group is rounded a second time.
+        for key, seconds in zip(('median_ms', 'p95_ms', 'max_ms'), summary[3:]):
+            if not math.isclose(stats[key], float(seconds) * 1000, rel_tol=0, abs_tol=.001001):
+                raise ValueError('inconsistent batch timing for ' + label)
 
 
 class BrowserSoak(unittest.TestCase):
@@ -168,6 +187,31 @@ class BrowserSoak(unittest.TestCase):
                          dict(count=20, median_ms=990.5, p95_ms=999, max_ms=1000, over_1s=0))
         self.assertEqual(distribution([1001])['over_1s'], 1)
 
+    def test_sampled_frames_and_raw_batches(self):
+        logs = list((root / 'logs').glob('child-output-*.raw'))
+        self.assertEqual(len(logs), 1)
+        transcript = logs[0].read_text(errors='replace').splitlines()
+        rows = self.browse['switches']
+        check_switches(rows, self.actions, cycles)
+        check_batches(rows, transcript)
+        for label, group in itertools.groupby(rows, key=lambda row: row[0]):
+            samples = list(group)
+            width = 4 if label.startswith('three-') else 2
+            for i in (*range(width), *range(len(samples) - width, len(samples))):
+                frame = '%s-%02d-%s' % (label, i, samples[i][1])
+                self.assertEqual(digest(root / (frame + '.png')),
+                                 self.result['observations'][frame]['sha256'], frame)
+
+    def test_bad_batch_cannot_hide_a_long_pause(self):
+        rows = [('test', '1', 220.000), ('test', '2', 1820.000)]
+        good = 'WARM test 2 1.020 1.820 1.820'
+        check_batches(rows, [good])
+        for bad in ([], [good, good], [good.replace('1.820', '0.220')],
+                    [good.replace('1.020', 'nan')], [good.replace('test', 'other')],
+                    ['WARM test 1 1.020 1.820 1.820']):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'batch'):
+                check_batches(rows, bad)
+
     def test_reject_partial_or_invalid_trace(self):
         rows = self.browse['switches']
         for bad in (rows[:-1], [rows[0]] + rows[:-1], rows[1::-1] + rows[2:]):
@@ -182,10 +226,19 @@ class BrowserSoak(unittest.TestCase):
     def test_guest_reaped(self):
         self.check_cleanup(self.debug)
 
+    def test_reject_silent_fallback_to_boot_cpu(self):
+        for label in ('CONTENT AP USER ENTRIES', 'CONTENT AP EXECUTED CPU MASK',
+                      'CONTENT AP SCHEDULER WORKERS', 'WORKER VERIFIED CPUS'):
+            with self.subTest(label=label), self.assertRaises(AssertionError):
+                self.check_cleanup(re.sub('^' + label + ' [0-9A-F]{8}$', label + ' 00000000',
+                                          self.debug, flags=re.M))
+
     def test_reject_renderer_fault_even_if_browser_exits_normally(self):
         for problem in ('V8 javascript OOM (CALL_AND_RETRY_LAST)', 'V8 process OOM (Zone)',
                         'GTOS Mojo frame exceeds the channel budget: 33554433',
                         'GTOS Mojo outgoing queue exhausted admitting 256 bytes',
+                        'GTOS CONTENT HEAP FAIL',
+                        'Native thread creation returned 11 for requested stack size 245760',
                         'NATIVE USER FAULT id=00000134 vector=0000000D'):
             with self.subTest(problem=problem), self.assertRaises(AssertionError):
                 self.check_cleanup(problem + '\n' + self.debug)
@@ -197,6 +250,16 @@ class BrowserSoak(unittest.TestCase):
                 self.check_cleanup(re.sub('CONTENT HIGH FREE AFTER REAP [0-9A-F]{8}',
                                           'CONTENT HIGH FREE AFTER REAP 00000000', self.debug))
 
+    def test_reject_event_exhaustion_before_cleanup(self):
+        if 'CHROMIUM EVENT OBJECT LIMIT ' in self.debug:
+            for value in ('00000001', '', '00000000\nCONTENT EVENT LIMIT HITS 00000000'):
+                with self.subTest(value=value), self.assertRaises(AssertionError):
+                    self.check_cleanup(self.debug.replace('CONTENT EVENT LIMIT HITS 00000000',
+                                                          'CONTENT EVENT LIMIT HITS ' + value))
+        else:
+            with self.assertRaises(AssertionError):
+                self.check_cleanup('CONTENT EVENT LIMIT HITS 00000001\n' + self.debug)
+
     def check_cleanup(self, debug):
         def counter(label):
             matches = re.findall('^' + label + r' ([0-9A-F]{8})$', debug, re.M)
@@ -204,12 +267,32 @@ class BrowserSoak(unittest.TestCase):
             return int(matches[0], 16)
 
         self.assertNotRegex(debug, r'USER FAULT|:FATAL:|Check failed|Unable to compute QuotaSettings'
-                                   r'|CONTENT SHELL FAULT|V8 (javascript|process) OOM'
+                                   r'|CONTENT SHELL FAULT|GTOS CONTENT HEAP FAIL|V8 (javascript|process) OOM'
+                                   r'|Native thread creation returned '
                                    r'|GTOS Mojo (frame exceeds the channel budget|outgoing queue exhausted)')
         self.assertEqual(debug.splitlines()[-1], 'CHROMIUM BROWSER CLEANUP PASS')
         self.assertGreater(counter('CHROMIUM BROWSER CPL3'), 0)
         self.assertGreater(counter('CHROMIUM PROFILE SPACE QUERIES'), 0)
         self.assertGreater(counter('CONTENT TCP OPENED'), 0)
+        self.assertNotIn('CONTENT AP SCHEDULER UNAVAILABLE', debug)
+        self.assertEqual(counter('WORKER VERIFIED CPUS'), 7)
+        self.assertEqual(counter('CONTENT AP SCHEDULER WORKERS'), 7)
+        self.assertEqual(counter('CONTENT AP EXECUTED CPU MASK'), 0xfe)
+        entries = [counter('CONTENT AP SLOT %08X APIC %08X USER ENTRIES' % (i, i)) for i in range(1, 8)]
+        self.assertGreater(min(entries), 0)
+        self.assertEqual(sum(entries), counter('CONTENT AP USER ENTRIES'))
+        if 'CHROMIUM TASK SLOT LIMIT ' in debug:
+            self.assertGreater(counter('CONTENT TASK PEAK SLOTS'), 0)
+            self.assertLessEqual(counter('CONTENT TASK PEAK SLOTS'), counter('CHROMIUM TASK SLOT LIMIT'))
+            for name in ('CONTENT TASK SLOT LIMIT HITS', 'CONTENT PROCESS THREAD LIMIT HITS',
+                         'CONTENT SCHEDULER REFUSALS'):
+                self.assertEqual(counter(name), 0, name)
+        if 'CHROMIUM EVENT ' in debug or 'CONTENT EVENT LIMIT HITS ' in debug:
+            self.assertEqual(counter('CONTENT EVENT LIMIT HITS'), 0)
+            for name in ('OBJECT', 'HANDLE'):
+                peak = counter('CONTENT EVENT PEAK ' + name + 'S')
+                self.assertGreater(peak, 0)
+                self.assertLessEqual(peak, counter('CHROMIUM EVENT ' + name + ' LIMIT'))
         if 'CHROMIUM RENDERER RUNTIME PAGES ' in debug or 'CONTENT HIGH FREE ' in debug:
             high = counter('CONTENT HIGH FREE BASELINE')
             self.assertGreater(high, 0)

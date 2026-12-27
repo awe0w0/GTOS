@@ -1,6 +1,9 @@
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -531,3 +531,11 @@
+@@ -528,6 +528,14 @@
+   }
+ #endif
+ 
 +#if BUILDFLAG(IS_GTOS)
 +  // Apply focus and tab selection before forwarding later keys to a renderer.
 +  if (command_id == IDC_FOCUS_LOCATION ||
@@ -21,7 +24,48 @@
        web_app::CreateWebAppFromCurrentWebContents(
            browser_, web_app::WebAppInstallFlow::kCreateShortcut);
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-@@ -2200,6 +2208,8 @@
+@@ -2055,6 +2063,10 @@
+       IDC_NEW_WINDOW,
+       incognito_availability != policy::IncognitoModeAvailability::kForced);
+ 
++#if BUILDFLAG(IS_GTOS)
++  command_updater->UpdateCommandEnabled(IDC_NEW_INCOGNITO_WINDOW, false);
++  command_updater->UpdateCommandEnabled(IDC_NEW_ISOLATED_WINDOW, false);
++#else
+   command_updater->UpdateCommandEnabled(
+       IDC_NEW_INCOGNITO_WINDOW,
+       IncognitoModePrefs::IsIncognitoTypeAllowed(
+@@ -2064,6 +2076,7 @@
+       IDC_NEW_ISOLATED_WINDOW,
+       IncognitoModePrefs::IsIncognitoTypeAllowed(
+           profile, IncognitoModePrefs::IncognitoModeType::kEnterprise));
++#endif
+ 
+   const bool forced_incognito =
+       incognito_availability == policy::IncognitoModeAvailability::kForced;
+@@ -2109,13 +2122,21 @@
+           FindAction(kActionNewIncognitoWindow, browser_)) {
+     // Only standard Incognito enables this action. When Enterprise Isolated
+     // Mode replaces Incognito, kActionNewIsolatedWindow is used instead.
++#if BUILDFLAG(IS_GTOS)
++    incognito_action->SetEnabled(false);
++#else
+     incognito_action->SetEnabled(IncognitoModePrefs::IsIncognitoTypeAllowed(
+         profile(), IncognitoModePrefs::IncognitoModeType::kStandard));
++#endif
+   }
+   if (auto* const isolated_action =
+           FindAction(kActionNewIsolatedWindow, browser_)) {
++#if BUILDFLAG(IS_GTOS)
++    isolated_action->SetEnabled(false);
++#else
+     isolated_action->SetEnabled(
+         enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile()));
++#endif
+   }
+ 
+   if (!IsShowingMainUI()) {
+@@ -2200,6 +2221,8 @@
    command_updater_->UpdateCommandEnabled(
        IDC_CREATE_SHORTCUT,
        shortcuts::CanCreateDesktopShortcut(current_web_contents));
@@ -30,3 +74,16 @@
  #else
    command_updater_->UpdateCommandEnabled(IDC_CREATE_SHORTCUT,
                                           can_create_web_app);
+@@ -2760,8 +2783,12 @@
+                                          CanCloseTabsToRight(browser_));
+   command_updater_->UpdateCommandEnabled(IDC_WINDOW_CLOSE_OTHER_TABS,
+                                          CanCloseOtherTabs(browser_));
++#if BUILDFLAG(IS_GTOS)
++  command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_TO_NEW_WINDOW, false);
++#else
+   command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_TO_NEW_WINDOW,
+                                          CanMoveActiveTabToNewWindow(browser_));
++#endif
+   command_updater_->UpdateCommandEnabled(
+       IDC_NEW_SPLIT_TAB,
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL);

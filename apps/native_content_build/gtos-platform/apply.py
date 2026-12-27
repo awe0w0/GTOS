@@ -138,6 +138,10 @@ BROWSER_PORTABILITY_INPUTS = {
         '1279d80011d980ff1e724c8f1b2fa3e731cefa19e0071aa830cf7078cb5e269d',
     'chrome/browser/ui/views/BUILD.gn':
         'af0bfa13a93114893b05b9d840c423c4808df47895ab818e21809e704d41db5f',
+    'ui/views/widget/desktop_aura/desktop_native_widget_aura.cc':
+        'd8bf6cdcb80694e5a6c29e324f172410da622de2e4014205660a359ba1476e7a',
+    'chrome/browser/ui/navigator/browser_navigator.cc':
+        '0ffd6ef11edb90dc3d79a2d48cdd2589838285aba9f5edfe8f24d41c10b07e35',
     'chrome/browser/ui/views/chrome_views_delegate_linux.cc':
         '85c62502312119d295c94c4581ba0b7cc00401a55b378a4268d9ea0e8a6a01f9',
     'chrome/browser/ui/views/frame/BUILD.gn':
@@ -178,6 +182,8 @@ BROWSER_PORTABILITY_INPUTS = {
         '91b24ffb09c07af45803750dafaf18e3997ce8f08e09fb1e7112a46eb3520d6c',
     'chrome/browser/policy/chrome_browser_cloud_management_controller_desktop.cc':
         'caefe26c0a5530be4c84168d6ae528cbb7c523031afd99ec01dfc0f212920b75',
+    'chrome/browser/ui/browser_commands.cc':
+        '8a34761a705c08dbe509425446a634c79a80e88a6c38da80378ec37563303865',
     'chrome/browser/ui/browser_actions.cc':
         '0b98fe5ab5424a2545550300e2acc035331415e6a75f71b510d2aac9f1dc0c7e',
     'chrome/browser/ui/hats/survey_config.cc':

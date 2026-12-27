@@ -1,6 +1,40 @@
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
-@@ -3859,13 +3859,14 @@
+@@ -1049,8 +1049,12 @@
+           IDS_NEW_INCOGNITO_WINDOW,
+           features::IsRoundedIconsEnabled() ? kIncognitoIcon
+                                             : kIncognitoRefreshMenuOldIcon)
++#if BUILDFLAG(IS_GTOS)
++          .SetEnabled(false)
++#else
+           .SetEnabled(IncognitoModePrefs::IsIncognitoTypeAllowed(
+               profile, IncognitoModePrefs::IncognitoModeType::kStandard))
++#endif
+           .SetProperty(actions::kShortTitleTextKey,
+                        new std::u16string(
+                            l10n_util::GetStringUTF16(IDS_APP_MENU_INCOGNITO)))
+@@ -1072,8 +1076,12 @@
+           features::IsRoundedIconsEnabled()
+               ? vector_icons::kDomainIcon
+               : vector_icons::kBusinessChromeRefreshOldIcon)
++#if BUILDFLAG(IS_GTOS)
++          .SetEnabled(false)
++#else
+           .SetEnabled(
+               enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile))
++#endif
+           .SetAccelerator(GetAcceleratorForCommandId(IDC_NEW_INCOGNITO_WINDOW))
+           .Build());
+ 
+@@ -3269,6 +3277,7 @@
+               },
+               bwi))
+           .SetActionId(kActionMoveTabToNewWindow)
++          .SetEnabled(!BUILDFLAG(IS_GTOS))
+           .Build());
+ 
+   root_action_item_->AddChild(
+@@ -3859,13 +3868,14 @@
                  base::RecordAction(base::UserMetricsAction("CreateShortcut"));
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
                  chrome::CreateDesktopShortcutForActiveWebContents(bwi);

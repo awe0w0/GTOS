@@ -1,0 +1,31 @@
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -660,6 +660,28 @@
+     return nullptr;
+   }
+ 
++#if BUILDFLAG(IS_GTOS)
++  // Preserve initial startup. Never turn a request for a private or modal
++  // window into a normal tab in the current profile.
++  if (source_browser) {
++    using Disposition = WindowOpenDisposition;
++    if (params->disposition == Disposition::OFF_THE_RECORD ||
++        params->disposition == Disposition::NEW_PICTURE_IN_PICTURE ||
++        additional_params.tab_modal_popup) {
++      return nullptr;
++    }
++    if (params->disposition == Disposition::NEW_WINDOW ||
++        params->disposition == Disposition::NEW_POPUP) {
++      if (!WindowCanOpenTabs(*params)) {
++        return nullptr;
++      }
++      params->disposition = params->user_gesture
++                                ? Disposition::NEW_FOREGROUND_TAB
++                                : Disposition::NEW_BACKGROUND_TAB;
++    }
++  }
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Block navigation requests when in locked fullscreen mode. We allow
+   // navigation requests in the webapp when locked for OnTask (only relevant for

@@ -15,7 +15,8 @@ static.hdslb.com
 i1.hdslb.com
 i2.hdslb.com
 api.bilibili.com
-www.youtube.com
+youtube.com
+googlevideo.com
 i.ytimg.com
 www.gstatic.com
 fonts.gstatic.com
@@ -24,7 +25,11 @@ developer.mozilla.org
 interactive-examples.mdn.mozilla.net
 go.dev
 www.baidu.com
+gips2.baidu.com
+psstatic.cdn.bcebos.com
 www.runoob.com
+static.char123.com
+static.jyshare.com
 www.sina.com.cn
 www.zhihu.com
 www.bing.com

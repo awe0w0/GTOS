@@ -1,0 +1,178 @@
+"""Windows Tk integration checks using the packaged viewer, without starting WSL."""
+from pathlib import Path
+import runpy
+import struct
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'requires Windows Tk and Pillow')
+class ViewerTest(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        import PIL.ImageTk
+        self.tk = tk
+        tools = Path(__file__).resolve().parents[1] / 'tools' / 'gtos_web_vm'
+        self.addCleanup(sys.path.remove, str(tools))
+        sys.path.insert(0, str(tools))
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        machine = mock.Mock()
+        machine.poll.return_value = None
+        with mock.patch('subprocess.Popen') as popen, mock.patch.object(threading.Thread, 'start'), \
+                mock.patch.object(tk.Tk, 'mainloop', tk.Tk.withdraw):
+            module = runpy.run_path(str(tools / 'viewer.py'), init_globals=dict(
+                directory=self.root, control=self.root, stage='/private', wsl='wsl', dist='test',
+                vm=machine))
+        self.scope = module['pointer'].__globals__
+        self.win = self.scope['win']
+        self.addCleanup(popen.call_args.kwargs['stderr'].close)
+        self.addCleanup(self.win.destroy)
+        self.addCleanup(self.stop_timers)
+        self.scope['transform'] = 0, 0, 800, 600, 800, 600
+        self.packets = []
+        self.scope['send'] = self.packets.append
+
+    def stop_timers(self):
+        for timer in self.win.tk.call('after', 'info'):
+            self.win.after_cancel(timer)
+
+    def test_hover_drag_and_release(self):
+        def event(x):
+            return SimpleNamespace(num=1, x=x, y=234)
+        for i in range(700):
+            self.scope['pointer'](event(i))
+        self.assertEqual(self.packets, [])
+        self.scope['mouse'](event(700), True)
+        self.scope['pointer'](event(701))
+        self.scope['mouse'](event(702), False)
+        self.scope['pointer'](event(703))
+        self.scope['release'](None)
+        self.scope['hover'].flush()
+        self.assertEqual([struct.unpack('>BBHH', packet) for packet in self.packets], [
+            (5, 0, 770, 16), (5, 0, 734, 125), (5, 0, 699, 234),
+            (5, 0, 700, 234), (5, 1, 700, 234), (5, 1, 701, 234),
+            (5, 1, 702, 234), (5, 0, 702, 234)])
+
+    def test_first_click_and_large_jumps_fit_mouse_packets(self):
+        self.scope['mouse'](SimpleNamespace(num=1, x=-1, y=700), True)
+        self.scope['pointer'](SimpleNamespace(x=800, y=-5))
+        self.scope['release'](None)
+        packets = [struct.unpack('>BBHH', packet) for packet in self.packets]
+        self.assertEqual(packets[0], (5, 0, 770, 16))
+        press = next(i for i, row in enumerate(packets) if row[1])
+        self.assertEqual(packets[press - 1:press + 1], [(5, 0, 0, 599), (5, 1, 0, 599)])
+        self.assertEqual(packets[-2:], [(5, 1, 799, 0), (5, 0, 799, 0)])
+        for before, after in zip(packets, packets[1:]):
+            for axis in (2, 3):
+                self.assertLessEqual(abs(before[axis] - after[axis]), 127)
+        self.scope['transform'] = 0, 0, 800, 600, 400, 300
+        self.scope['pointer'](SimpleNamespace(x=760, y=50), immediate=True)
+        self.assertEqual([struct.unpack('>BBHH', p) for p in self.packets[-2:]],
+                         [(5, 0, 370, 16), (5, 0, 380, 25)])
+
+    def test_keyboard_and_wheel_preserve_order(self):
+        self.scope['latest'] = True
+        self.scope['sent_pointer'] = 75, 80, 800, 600
+        event = SimpleNamespace(x=75, y=80, keysym_num=97, state=0, delta=120)
+        self.scope['pointer'](event)
+        self.scope['key'](event, True)
+        self.scope['key'](event, False)
+        self.scope['pointer'](event)
+        self.scope['scroll'](event)
+        self.assertEqual([p[0] for p in self.packets], [5, 4, 4, 5, 4])
+        self.scope['wheel_enabled'].set(False)
+        self.scope['scroll'](event)
+        self.assertEqual([p[:2] for p in self.packets[-2:]], [b'\x05\x08', b'\x05\x00'])
+
+    def test_zoom_does_not_release_held_control_or_leak_scroll(self):
+        self.scope['latest'] = True
+        def wheel(delta, state=4):
+            self.scope['scroll'](SimpleNamespace(delta=delta, state=state))
+        ctrl = SimpleNamespace(keysym_num=0xffe3)
+        self.scope['key'](ctrl, True)
+        wheel(60)
+        wheel(60)
+        wheel(-120, 5)
+        self.scope['key'](ctrl, False)
+        self.assertEqual(list(struct.iter_unpack('>BB2xI', b''.join(self.packets))), [
+            (4, 1, 0xffe3), (4, 1, ord('=')), (4, 0, ord('=')), (4, 0, 0xffe3)])
+        self.packets.clear()
+        wheel(-60)
+        self.scope['release'](None)
+        wheel(-60)
+        wheel(-60, 0)
+        self.assertFalse(self.packets)
+
+    def test_wide_page_menu_and_reset(self):
+        self.scope['latest'] = True
+        web = self.scope['web']
+        for label, text in [('宽页面（50%）', '0-----'), ('放大网页', '='), ('缩小网页', '-'), ('恢复默认缩放', '0')]:
+            self.packets.clear()
+            web.invoke(label)
+            self.assertEqual(len(self.packets), 1)
+            strokes = list(struct.iter_unpack('>BB2xI', self.packets[0]))
+            self.assertEqual(strokes[0], (4, 1, 0xffe3))
+            self.assertEqual(strokes[-1], (4, 0, 0xffe3))
+            self.assertEqual(strokes[1:-1], [(4, d, ord(c)) for c in text for d in (1, 0)])
+        self.packets.clear()
+        self.scope['buttons'] = 1
+        web.invoke('宽页面（50%）')
+        self.assertFalse(self.packets)
+
+    def test_inspect_cancel_confirm_refresh_and_reopen(self):
+        from tkinter import messagebox
+        # Tk does not dispatch selection events to an unmapped list box.
+        self.win.attributes('-alpha', 0.0)
+        self.win.deiconify()
+        self.win.update()
+        log = self.root / 'connections.log'
+        grants = self.root / 'allowed-sites.txt'
+        log.write_bytes(b'CONNECT_REFUSED img.example.org\n' * 2)
+        inspected = []
+
+        def inspect(panel):
+            panel.attributes('-alpha', 0.0)
+            panel.update()
+            rows = next(w for w in panel.winfo_children() if isinstance(w, self.tk.Listbox))
+            buttons = {b.cget('text'): b for w in panel.winfo_children() for b in w.winfo_children()
+                       if isinstance(b, self.tk.Button)}
+            grant = buttons['临时放行所选域名…']
+            self.assertTrue(rows.winfo_ismapped())
+            self.assertEqual(str(grant.cget('state')), 'disabled')
+            if not inspected:
+                for approved in (False, True):
+                    self.assertEqual(rows.get(0).strip(), '2 次    img.example.org')
+                    rows.selection_set(0)
+                    rows.event_generate('<<ListboxSelect>>')
+                    rows.update_idletasks()
+                    self.assertEqual(str(grant.cget('state')), 'normal')
+                    with mock.patch.object(messagebox, 'askokcancel', return_value=approved) as ask, \
+                            mock.patch.object(messagebox, 'showinfo') as info:
+                        grant.invoke()
+                        self.assertEqual(ask.call_args.kwargs['default'], messagebox.CANCEL)
+                        self.assertEqual(info.called, approved)
+                    self.assertEqual(grants.exists(), approved)
+                self.assertEqual(grants.read_bytes(), b'img.example.org\n')
+                self.assertIn('没有', rows.get(0))
+                with log.open('ab') as out:
+                    out.write(b'CONNECT_REFUSED other.example.org\n')
+                buttons['刷新列表'].invoke()
+            self.assertEqual(rows.get(0).strip(), '1 次    other.example.org')
+            self.assertEqual(rows.size(), 1)
+            inspected.append(True)
+            buttons['关闭'].invoke()
+
+        with mock.patch.object(self.win, 'wait_window', side_effect=inspect):
+            self.scope['blocked_sites']()
+            self.scope['blocked_sites']()
+        self.assertEqual(inspected, [True, True])
+
+
+if __name__ == '__main__':
+    unittest.main()

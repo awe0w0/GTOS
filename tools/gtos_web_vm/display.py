@@ -17,6 +17,9 @@ work = Path.cwd() / 'vm'
 work.mkdir(mode=0o700)
 data = Path(__file__).resolve().parent.parent / 'vm'
 qemu = Path(supply) / 'qemu'
+disk = Path(supply) / 'assets.img'
+if not disk.is_file():
+    disk = data/'assets.img'
 screen = work / 'screen.sock'
 log = work / 'debugcon.log'
 command = [
@@ -24,7 +27,7 @@ command = [
     qemu/'qemu-system-x86_64', '-L', qemu/'data', '-machine', 'pc,max-ram-below-4g=1G',
     '-accel', 'tcg,thread=multi', '-cpu', 'max', '-m', '8192M', '-smp', '8',
     '-cdrom', data/'GTOS-chromium-browser.iso', '-boot', 'd',
-    '-drive', 'file='+str(data/'assets.img')+',format=raw,if=none,id=content-assets,snapshot=on',
+    '-drive', 'file='+str(disk)+',format=raw,if=none,id=content-assets,snapshot=on',
     '-nic', 'none', '-display', 'none', '-monitor', 'none', '-serial', 'none',
     '-debugcon', 'file:'+str(log), '-no-reboot',
     '-netdev', 'user,id=proxy,restrict=on,ipv6=off,guestfwd=tcp:10.0.2.100:8080-cmd:'
@@ -132,7 +135,7 @@ def smoke(proc):
     for _ in range(300):
         lines = log.read_bytes().splitlines()
         if b'CHROMIUM BROWSER CLEANUP PASS' in lines:
-            session_checks['verify_browser_exit'](lines, require_high=True)
+            session_checks['verify_browser_exit'](lines, require_high=True, require_workers=True)
             print('GTOS WEB SMOKE PASS', flush=True)
             return
         time.sleep(.5)

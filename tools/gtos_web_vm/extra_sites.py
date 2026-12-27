@@ -54,3 +54,35 @@ def allow_for_session(directory, domain):
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def recent_refusals(directory):
+    """Read a bounded tail of the current relay log, newest denied names first."""
+    path = directory / 'connections.log'
+    if path.is_symlink():
+        raise ValueError('连接记录不允许使用链接')
+    try:
+        with path.open('rb') as log:
+            end = log.seek(0, 2)
+            start = max(0, end - 65536)
+            log.seek(start)
+            lines = log.read(end - start).split(b'\n')
+    except FileNotFoundError:
+        return []
+    allowed = read_extra(directory / 'allowed-sites.txt')
+    counts = {}
+    # Ignore incomplete lines at both edges. Unnamed rejections can also be
+    # malformed requests and must never become a proposed grant.
+    for line in reversed(lines[int(start > 0):-1]):
+        fields = line.split()
+        if len(fields) != 2 or fields[0] != b'CONNECT_REFUSED':
+            continue
+        try:
+            name = public_name(fields[1].decode('ascii'))
+        except ValueError:
+            continue
+        if any(name == site or name.endswith('.' + site) for site in allowed):
+            continue
+        if len(counts) < 32 or name in counts:
+            counts[name] = counts.get(name, 0) + 1
+    return list(counts.items())

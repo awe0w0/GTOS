@@ -16,6 +16,20 @@ import gtos_content_https_proxy as proxy
 
 
 class ConnectRequestTest(unittest.TestCase):
+    def test_web_assets_and_video_subdomains(self):
+        sites = Path(proxy.__file__).with_name('gtos_web_vm') / 'sites.txt'
+        domains = sites.read_text(encoding='ascii').split()
+        self.assertEqual(len(domains), len(set(domains)))
+        for name in ('youtube.com', 'www.youtube.com', 'rr2---sn-q4fl6nde.googlevideo.com',
+                     'gips2.baidu.com', 'psstatic.cdn.bcebos.com', 'static.char123.com', 'static.jyshare.com'):
+            header = f'CONNECT {name}:443 HTTP/1.1\r\n\r\n'.encode()
+            self.assertEqual(proxy.allowed_host(header, domains), name)
+        for name in ('otheryoutube.com', 'a.googlevideo.com.invalid.net', 'jyshare.com',
+                     'unrelated.char123.com', 'other.baidu.com', 'other.cdn.bcebos.com', 'accounts.google.com'):
+            header = f'CONNECT {name}:443 HTTP/1.1\r\n\r\n'.encode()
+            self.assertIsNone(proxy.allowed_host(header, domains))
+        self.assertIsNone(proxy.allowed_host(b'CONNECT youtube.com:80 HTTP/1.1', domains))
+
     def test_browser_redirects_and_static_hosts_keep_the_https_boundary(self):
         sites = Path(proxy.__file__).with_name('gtos_web_vm') / 'sites.txt'
         domains = set(sites.read_text(encoding='ascii').split())

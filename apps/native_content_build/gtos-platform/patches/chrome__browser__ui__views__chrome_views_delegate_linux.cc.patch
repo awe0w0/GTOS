@@ -41,7 +41,26 @@
  int GetWindowIconResourceId() {
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
    switch (chrome::GetChannel()) {
-@@ -109,6 +113,7 @@
+@@ -68,6 +72,18 @@
+       params.z_order.value() == ui::ZOrderLevel::kSecuritySurface) {
+     return NativeWidgetType::kDesktopNativeWidgetAura;
+   }
++
++#if BUILDFLAG(IS_GTOS)
++  // The browser owns one desktop surface. Composite transient widgets in its
++  // Aura tree, after checking the security-surface exception above.
++  using Params = views::Widget::InitParams;
++  if ((params.parent || params.context) &&
++      (params.type == Params::TYPE_TOOLTIP || params.type == Params::TYPE_MENU ||
++       params.type == Params::TYPE_POPUP || params.type == Params::TYPE_BUBBLE ||
++       params.type == Params::TYPE_DRAG)) {
++    return NativeWidgetType::kNativeWidgetAura;
++  }
++#endif
+ 
+   const bool default_desktop_bubble =
+       (params.type == views::Widget::InitParams::TYPE_BUBBLE ||
+@@ -109,6 +125,7 @@
  }
  #endif  // BUILDFLAG(IS_LINUX)
  
@@ -49,7 +68,7 @@
  bool ChromeViewsDelegate::WindowManagerProvidesTitleBar(bool maximized) {
    // On Ubuntu Unity, the system always provides a title bar for
    // maximized windows.
-@@ -123,3 +128,4 @@
+@@ -123,3 +140,4 @@
        WindowManagerDrawsTitleBarOverMaximizedWindows();
    return window_manager_draws_title_bar;
  }
