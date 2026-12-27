@@ -1,4 +1,4 @@
-"""Seven live sites in the Windows GTOS Chromium package. Run from the unpacked kit."""
+"""Live sites, window commands and hover previews in the unpacked GTOS kit."""
 import json
 from pathlib import Path
 import runpy
@@ -19,6 +19,7 @@ PAGES = {
     'baidu': ('https://www.baidu.com/', {0xe10602: 400, 0x2932e1: 300}),
 }
 ROUNDS = 16
+SOAK_ROUNDS = 700
 CTRL = 0xffe3
 
 
@@ -33,7 +34,7 @@ def visible(frame):
     return matches[0] if len(matches) == 1 else None
 
 
-def check_session(directory, output, *, windows=False):
+def check_session(directory, output, rounds):
     for name in ('prepare', 'web'):
         rows = (directory / (name + '-runs.jsonl')).read_bytes().splitlines()
         row = json.loads(rows[-1])
@@ -48,9 +49,9 @@ def check_session(directory, output, *, windows=False):
     for name in (b'CONTENT TASK PEAK SLOTS ', b'CONTENT EVENT PEAK OBJECTS '):
         if not any(line.startswith(name) for line in lines):
             raise RuntimeError('Missing capacity counters')
-    if windows:
+    if not rounds:
         return
-    expected = [(str(i), label) for i in range(ROUNDS) for label in PAGES]
+    expected = [(str(i), label) for i in range(rounds) for label in PAGES]
     measured = (output / 'many.tsv').read_text().splitlines()
     if len(measured) != len(expected):
         raise RuntimeError('Missing switch samples')
@@ -60,7 +61,7 @@ def check_session(directory, output, *, windows=False):
             raise RuntimeError('Unexpected switch: ' + event)
 
 
-def exercise(view, output, *, windows=False):
+def exercise(view, output, mode, rounds):
     def frame():
         return view['latest'][1]
 
@@ -79,13 +80,12 @@ def exercise(view, output, *, windows=False):
         frame().save(output / (name + '.png'))
         print(name, flush=True)
 
-    def blank(image):
-        return (image.size == (800, 600) and image.getpixel((300, 190)) != (255, 255, 255)
-                and image.crop((270, 390, 560, 480)).getextrema() == ((255, 255),) * 3)
-
     started = time.monotonic()
-    yield from ready(blank, 255, 'initial')
+    yield from ready(new_tab_surface, 255, 'initial')
     (output / 'first.txt').write_text('%.6f\n' % (time.monotonic() - started))
+    if mode == '--previews':
+        yield from tab_previews(view, send, ready)
+        return
     opened = []
     for name, (url, _) in PAGES.items():
         if opened:
@@ -93,7 +93,7 @@ def exercise(view, output, *, windows=False):
                 raise RuntimeError('Lost previous page before ' + name)
             send(CTRL, ord('t'))
             yield 2
-            yield from ready(blank, 60, 'blank-' + name)
+            yield from ready(new_tab_surface, 60, 'blank-' + name)
         yield 1
         send(CTRL, ord('l'))
         yield .6
@@ -109,19 +109,18 @@ def exercise(view, output, *, windows=False):
         yield 8
         frame().save(output / ('steady-' + name + '.png'))
         opened.append(name)
-        if windows:
-            yield from transient_windows(view, frame, send, ready, blank, output)
-            break
-
-    if windows:
-        send(CTRL, ord('w'))
-        yield 45
-        frame().save(output / 'end.png')
-        return
+        if not rounds:
+            scenario = {'--windows': transient_windows, '--media': game_and_video,
+                        '--reload': reload_tabs}[mode]
+            yield from scenario(view, frame, send, ready, output)
+            send(CTRL, ord('w'))
+            yield 45
+            frame().save(output / 'end.png')
+            return
 
     yield 12
     with (output / 'many.tsv').open('x', encoding='ascii') as timings:
-        for i in range(ROUNDS):
+        for i in range(rounds):
             for j, name in enumerate(opened):
                 if visible(frame()) != opened[j - 1]:
                     raise RuntimeError('Unexpected page before ' + name)
@@ -133,7 +132,7 @@ def exercise(view, output, *, windows=False):
                     yield .05
                 elapsed = (time.monotonic() - start) * 1000
                 print(i, name, '%.3f' % elapsed, sep='\t', file=timings, flush=True)
-                if i in (0, ROUNDS - 1):
+                if i in (0, rounds - 1) or i % 50 == 0:
                     frame().save(output / ('switch-%d-%s.png' % (i, name)))
                 yield .25
     while len(opened) > 1:
@@ -146,13 +145,117 @@ def exercise(view, output, *, windows=False):
     frame().save(output / 'end.png')
 
 
-def transient_windows(view, frame, send, ready, blank, output):
+def pointer_at(view, px, py):
+    left, top, dw, dh, w, h = view['transform']
+    return SimpleNamespace(x=left + (dw * px + w - 1) // w,
+                           y=top + (dh * py + h - 1) // h, num=1)
+
+
+CLICK_PAGE = '<body%20bgcolor=teal%20onclick="this.style.background=\'lime\'">'
+
+
+def navigate_html(send, html):
+    send(CTRL, ord('l'))
+    yield .6
+    for ch in 'data:text/html,' + html:
+        if ch in ':<>"%':
+            send(0xffe1, ord(ch))
+            yield .45
+        else:
+            send(ord(ch))
+            yield .22
+    send(0xff0d)
+
+
+def click_page(view):
+    point = pointer_at(view, 367, 418)
+    view['mouse'](point, True)
+    yield .25
+    view['mouse'](point, False)
+
+
+def new_tab_surface(image):
+    # Look for the focused address bar and whitespace above the logo.
+    # Leave a gap for the pointer after the user clicks the game board.
+    return (image.size == (800, 600)
+            and image.crop((355, 253, 530, 254)).getextrema() == ((11, 11), (87, 87), (208, 208))
+            and image.crop((270, 360, 410, 395)).getextrema() == ((255, 255),) * 3
+            and image.crop((465, 360, 575, 395)).getextrema() == ((255, 255),) * 3)
+
+
+def reload_tabs(view, frame, send, ready, output):
+    # A reload of an unmodified page could look identical even if ignored.
+    # Change the DOM first, then require the original colour to return.
+    def teal(image):
+        return image.crop((410, 350, 585, 440)).getextrema() == ((0, 0), (128, 128), (128, 128))
+
+    def lime(image):
+        return image.crop((410, 350, 585, 440)).getextrema() == ((0, 0), (255, 255), (0, 0))
+
+    with (output / 'reload.tsv').open('x', encoding='ascii') as timings:
+        for i in range(12):
+            if visible(frame()) != 'news':
+                raise RuntimeError('Lost the original tab')
+            start = time.monotonic()
+            send(CTRL, ord('t'))
+            yield from ready(new_tab_surface, 40, 'new-%d' % i)
+            opened = time.monotonic() - start
+            yield 1
+            yield from navigate_html(send, CLICK_PAGE)
+            yield from ready(teal, 45, 'loaded-%d' % i)
+            yield 1
+            yield from click_page(view)
+            yield from ready(lime, 20, 'changed-%d' % i)
+            start = time.monotonic()
+            send(CTRL, ord('r'))
+            yield from ready(teal, 45, 'reloaded-%d' % i)
+            refreshed = time.monotonic() - start
+            start = time.monotonic()
+            send(CTRL, ord('w'))
+            yield from ready(lambda im: visible(im) == 'news', 40, 'closed-%d' % i)
+            closed = time.monotonic() - start
+            print(i, opened, refreshed, closed, sep='\t', file=timings, flush=True)
+            yield 1
+
+
+def tab_previews(view, send, ready):
+    # Use saturated solid colours large enough to distinguish a page from its
+    # favicon.
+    def matches(image, target, minimum):
+        area = image.crop((225, 293, 649, 512))
+        return sum(n for n, rgb in area.getcolors(area.width * area.height)
+                   if all(abs(c - t) < 10 for c, t in zip(rgb, target))) >= minimum
+
+    teal, lime, red = (0, 128, 128), (0, 255, 0), (255, 0, 0)
+    yield from navigate_html(send, CLICK_PAGE)
+    for i, color in enumerate((teal, lime, red)):
+        if i == 1:
+            yield from click_page(view)
+        elif i == 2:
+            yield from navigate_html(send, '<body%20bgcolor=red>')
+        yield from ready(lambda im: matches(im, color, 80000), 45, 'page-%d' % i)
+        yield 4
+        send(CTRL, ord('2' if i else 't'))
+        yield from ready(new_tab_surface, 40, 'foreground-%d' % i)
+        yield 2
+        view['pointer'](pointer_at(view, 305, 227))
+        yield from ready(lambda im: matches(im, color, 5500), 30, 'preview-%d' % i)
+        yield 2
+        view['pointer'](pointer_at(view, 569, 439))
+        yield from ready(new_tab_surface, 20, 'dismissed-%d' % i)
+        send(CTRL, ord('1'))
+        yield from ready(lambda im: matches(im, color, 80000), 40, 'returned-%d' % i)
+    send(CTRL, ord('w'))
+    yield from ready(new_tab_surface, 40, 'last-tab')
+    send(CTRL, ord('w'))
+    yield 45
+
+
+def transient_windows(view, frame, send, ready, output):
     # Coordinates from the 800x600 GTOS Chromium window. Probe the actual
     # desktop pointer rather than inferring clicks from queued events.
     def point(px, py):
-        left, top, dw, dh, w, h = view['transform']
-        return SimpleNamespace(x=left + (dw * px + w - 1) // w,
-                               y=top + (dh * py + h - 1) // h, num=1)
+        return pointer_at(view, px, py)
 
     def at(image, x, y):
         return (image.crop((x, y, x + 1, y + 17)).tobytes() == bytes.fromhex('081119') * 17
@@ -186,13 +289,13 @@ def transient_windows(view, frame, send, ready, blank, output):
             yield .25
             view['mouse'](point(645, 269), False)
         yield 3
-        yield from ready(lambda im: menu(im) and not blank(im), 15, 'menu-' + how)
+        yield from ready(lambda im: menu(im) and not new_tab_surface(im), 15, 'menu-' + how)
         send(0xff1b)
         yield from ready(lambda im: news(im) and not menu(im), 15, 'dismissed-' + how)
         yield 1
     for key in ('n', 't'):
         send(CTRL, ord(key))
-        yield from ready(blank, 40, 'new-' + key)
+        yield from ready(new_tab_surface, 40, 'new-' + key)
         yield 2
         send(CTRL, ord('w'))
         yield from ready(news, 40, 'closed-' + key)
@@ -215,7 +318,7 @@ def transient_windows(view, frame, send, ready, blank, output):
            "window.open('https://news.ycombinator.com/','','width=300')\">")
     send(CTRL, ord('t'))
     yield 2
-    yield from ready(blank, 40, 'popup-tab')
+    yield from ready(new_tab_surface, 40, 'popup-tab')
     send(CTRL, ord('l'))
     yield .6
     for ch in url:
@@ -239,10 +342,136 @@ def transient_windows(view, frame, send, ready, blank, output):
     yield from ready(news, 40, 'opener-closed')
 
 
-def run(output, *, windows=False):
+def board_bounds(image):
+    # The score boxes have the same colour as the board. Require wide bands
+    # and check for a complete square before reading all sixteen cells.
+    edge = bytes.fromhex('bbada0')
+    bands = []
+    for y in range(294, 532):
+        line = image.crop((224, y, 651, y + 1)).tobytes()
+        left = line.find(edge * 104)
+        if left < 0 or left % 3:
+            continue
+        right = left + 312
+        while line[right:right + 3] == edge:
+            right += 3
+        bands.append((224 + left // 3, 224 + right // 3, y))
+    if bands:
+        return min(x for x, _, _ in bands), bands[0][2], max(x for _, x, _ in bands), bands[-1][2] + 1
+
+
+def read_tiles(image):
+    bounds = board_bounds(image)
+    if not bounds:
+        return None
+    x, y, right, bottom = bounds
+    w, h = right - x, bottom - y
+    if abs(w - h) > 5:
+        return None
+    palette = {(204, 192, 180): 0, (238, 228, 218): 2, (237, 224, 200): 4, (242, 177, 121): 8}
+    # Sample away from the printed numbers.
+    values = tuple(palette.get(image.getpixel((x + w * (4 * c + 1) // 16,
+                                               y + h * (4 * r + 1) // 16)))
+                   for r in range(4) for c in range(4))
+    return None if None in values else values
+
+
+def first_move(tiles, right):
+    # Only the initial two tiles are present. Check the direction, the
+    # preserved total and any merge independently of the random new tile.
+    expected = [0] * 16
+    for i in range(0, 16, 4):
+        row = [value for value in tiles[i:i + 4] if value]
+        if len(row) == 2 and row[0] == row[1]:
+            row = [sum(row)]
+        start = i + (4 - len(row) if right else 0)
+        expected[start:start + len(row)] = row
+    return tuple(expected)
+
+
+def game_and_video(view, frame, send, ready, output):
+    def visit(url, label):
+        send(CTRL, ord('t'))
+        yield 2
+        yield from ready(new_tab_surface, 60, label + '-tab')
+        send(CTRL, ord('l'))
+        yield .6
+        for ch in url:
+            if ch == ':':
+                send(0xffe1, ord(ch))
+                yield .45
+            else:
+                send(ord(ch))
+                yield .22
+        send(0xff0d)
+
+    def news(image):
+        return visible(image) == 'news'
+
+    yield from visit('https://www.mathsisfun.com/games/a/2048/index.html', 'game')
+    yield from ready(board_bounds, 180, 'game')
+    for _ in range(7):
+        send(CTRL, ord('-'))
+        yield .6
+
+    def fresh(image):
+        tiles = read_tiles(image)
+        return tiles and tiles.count(0) == 14 and set(tiles) <= {0, 2, 4}
+
+    yield from ready(fresh, 100, 'board-before')
+    before = read_tiles(frame())
+    right = first_move(before, True) != before
+    expected = first_move(before, right)
+    x, y, end, _ = board_bounds(frame())
+    click = pointer_at(view, (x + end) // 2, y + 5)
+    view['mouse'](click, True)
+    yield .25
+    view['mouse'](click, False)
+    yield .6
+    if read_tiles(frame()) != before:
+        raise RuntimeError('Board changed before the arrow')
+    send(0xff53 if right else 0xff51)
+
+    def moved(image):
+        tiles = read_tiles(image)
+        if not tiles or tiles == before:
+            return False
+        extra = [(a, b) for a, b in zip(expected, tiles) if a != b]
+        return extra in ([(0, 2)], [(0, 4)])
+
+    yield from ready(moved, 50, 'board-after')
+    yield 1
+    if not moved(frame()):
+        raise RuntimeError('Board did not settle')
+    print('Arrow', 'right' if right else 'left', before, read_tiles(frame()), flush=True)
+    send(CTRL, ord('w'))
+    yield from ready(news, 40, 'back-after-game')
+    yield 1
+
+    yield from visit('https://media.w3.org/2010/05/sintel/trailer.webm', 'film')
+    # Keep the timing of gtos_web_media_replay.py, including the tab switch.
+    start = time.monotonic()
+    for sec in (10, 20, 25, 30, 35, 40, 45, 50, 60, 75, 90, 95, 100, 105, 110, 120,
+                130, 140, 150, 160, 170, 180):
+        yield max(.05, start + sec - time.monotonic())
+        frame().save(output / ('webm-%d.png' % sec))
+        if sec == 25:
+            send(0x20)
+        if sec == 90:
+            send(CTRL, ord('1'))
+            yield from ready(news, 30, 'back-during-video')
+            send(CTRL, ord('2'))
+            yield 2
+            frame().save(output / 'webm-return.png')
+    send(CTRL, ord('w'))
+    yield from ready(news, 55, 'back-after-video')
+
+
+def run(output, mode):
     import tkinter
     from tkinter import messagebox
 
+    rounds = {None: ROUNDS, '--soak': SOAK_ROUNDS}.get(mode, 0)
     output.mkdir()
     loop = tkinter.Tk.mainloop
     failures = []
@@ -257,8 +486,8 @@ def run(output, *, windows=False):
         sessions.append(directory)
         (output / 'session.txt').write_text(str(directory), encoding='utf-8')
         print('Session', directory, flush=True)
-        steps = exercise(view, output, windows=windows)
-        deadline = time.monotonic() + 1100
+        steps = exercise(view, output, mode, rounds)
+        deadline = time.monotonic() + 1100 + max(0, rounds - ROUNDS) * len(PAGES) * 2
 
         def tick():
             try:
@@ -290,14 +519,22 @@ def run(output, *, windows=False):
     if failures:
         raise failures[0]
     directory, = sessions
-    check_session(directory, output, windows=windows)
-    if windows:
+    check_session(directory, output, rounds)
+    if mode == '--media':
+        print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
+    elif mode == '--reload':
+        print('Repeated open, click, reload, close and cleanup passed')
+    elif mode == '--previews':
+        print('Initial preview, live refresh, navigation and cleanup passed')
+    elif mode == '--windows':
         print('Toolbar, menus, new tabs and browser cleanup passed')
     else:
-        print('Seven sites, %d switches, guards and browser cleanup passed' % (len(PAGES) * ROUNDS))
+        print('Seven sites, %d switches, guards and browser cleanup passed' % (len(PAGES) * rounds))
 
 
 if __name__ == '__main__':
-    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ['--windows']):
-        raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT [--windows]')
-    run(Path(sys.argv[1]).resolve(), windows=len(sys.argv) == 3)
+    mode = sys.argv[2] if len(sys.argv) == 3 else None
+    if len(sys.argv) not in (2, 3) or mode not in (None, '--windows', '--previews', '--soak', '--media', '--reload'):
+        raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
+                         '[--windows | --previews | --soak | --media | --reload]')
+    run(Path(sys.argv[1]).resolve(), mode)

@@ -144,6 +144,10 @@ BROWSER_PORTABILITY_INPUTS = {
         '0ffd6ef11edb90dc3d79a2d48cdd2589838285aba9f5edfe8f24d41c10b07e35',
     'chrome/browser/ui/views/chrome_views_delegate_linux.cc':
         '85c62502312119d295c94c4581ba0b7cc00401a55b378a4268d9ea0e8a6a01f9',
+    'chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc':
+        'f9ac817b2f093dbf1c20d1ce11bf93b1b5dc2a35a83d8118568f1a6729c0685d',
+    'chrome/browser/ui/thumbnails/thumbnail_capture_driver.cc':
+        'd522c113dba7c51956422ad0aedd7b2a2b8c56b449caa1fb95e1137796480207',
     'chrome/browser/ui/views/frame/BUILD.gn':
         '2f9ca55038455b360a198af6dd7ddb933aa4264168959f46323b112010d7b595',
     'chrome/browser/ui/BUILD.gn':

@@ -1,0 +1,21 @@
+--- a/chrome/browser/ui/thumbnails/thumbnail_capture_driver.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_capture_driver.cc
+@@ -7,5 +7,6 @@
+ #include "base/check_op.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+-
++
+ // static
+ constexpr base::TimeDelta ThumbnailCaptureDriver::kCooldownDelay;
+@@ -32,2 +33,10 @@
+ void ThumbnailCaptureDriver::UpdateThumbnailVisibility(bool thumbnail_visible) {
++#if BUILDFLAG(IS_GTOS)
++  // Tab switches reuse the last image. Re-arm background capture on the
++  // first subscription so a scroll or an in-page update gets a fresh preview.
++  if (thumbnail_visible && !thumbnail_visible_ &&
++      capture_state_ == CaptureState::kHaveFinalCapture) {
++    capture_state_ = CaptureState::kNoCapture;
++  }
++#endif
+   thumbnail_visible_ = thumbnail_visible;

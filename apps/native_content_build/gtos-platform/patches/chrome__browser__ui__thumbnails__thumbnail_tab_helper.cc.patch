@@ -1,0 +1,37 @@
+--- a/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc
+@@ -14,4 +14,5 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/no_destructor.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/thumbnails/thumbnail_scheduler.h"
+@@ -118,3 +119,13 @@
+   }
+-
++
++#if BUILDFLAG(IS_GTOS)
++  // Keep the first preview for an immediate hover or a later discard.
++  // Further software readbacks compete with the incoming tab's first frame.
++  // The capture driver refreshes the preview when someone asks for it.
++  if (page_readiness_ == CaptureReadiness::kReadyForFinalCapture &&
++      thumbnail_->GetCompressedDataSizeInBytes()) {
++    return;
++  }
++#endif
++
+   const base::TimeTicks time_of_call = base::TimeTicks::Now();
+@@ -235,5 +246,12 @@
+     return;
+   }
+-
++
++#if BUILDFLAG(IS_GTOS)
++  // A surface copy queued for the old document must not populate the new one.
++  if (readiness == CaptureReadiness::kNotReady) {
++    weak_factory_for_thumbnail_on_tab_hidden_.InvalidateWeakPtrs();
++  }
++#endif
++
+   // If we transition back to a kNotReady state, clear any existing thumbnail,
+   // as it will contain an old snapshot, possibly from a different domain.
