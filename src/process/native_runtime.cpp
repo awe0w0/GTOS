@@ -143,6 +143,8 @@ bool NativeRuntime::PrepareStacks(KernelPaging& kernel, PhysicalMemoryManager& a
     // Include every leading/inter-slot/trailing guard in collision checks.
     PagingMapping mapping;
     if (browserThreads && !contentThreads) return false;
+    static_assert(NativeBrowserThreadSlots + 64 <= TaskManager::MaxTaskCount,
+                  "browser slots must leave scheduler headroom for kernel tasks");
     const uint32_t count = browserThreads ? NativeBrowserThreadSlots :
         contentThreads ? GTOS_CONTENT_THREAD_SLOT_LIMIT : MaximumProcesses;
     const uint32_t total = count * (KernelStackPages + 1) + 1;
@@ -236,7 +238,13 @@ NativeRuntime::Slot* NativeRuntime::FindLiveContentRoot(uint32_t id) {
 NativeRuntime::Slot* NativeRuntime::FreeSlot(uint32_t& index) {
     for (index = 0; index < slotCount; ++index)
         if (!slots[index].occupied && !slots[index].space.Prepared()) return &slots[index];
+    ++statistics.slotLimitHits;
     return 0;
+}
+void NativeRuntime::RecordAdmission() {
+    // A stopped task still owns its slot, kernel stack and FP record until reap.
+    const uint32_t occupied = ++statistics.created - statistics.reaped;
+    if (occupied > statistics.peakSlots) statistics.peakSlots = occupied;
 }
 bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& id,
                            uint32_t stackPages, const NativeEnvironment* environment,
@@ -265,11 +273,14 @@ bool NativeRuntime::Admit(Slot& slot, uint32_t index, uint32_t entry, uint32_t& 
     else slot.environment.Clear();
     slot.contentParent = parent;
     slot.contentPolicy = policy;
-    if (!scheduler->AddTask(&slot.task)) { fp.Invalidate(slot.fp); slot.environment.Clear(); return false; }
+    if (!scheduler->AddTask(&slot.task)) {
+        ++statistics.schedulerRefusals;
+        fp.Invalidate(slot.fp); slot.environment.Clear(); return false;
+    }
     Zero(&slot.status, sizeof(slot.status));
     id = slot.status.id = nextId++; slot.status.directory = slot.space.DirectoryAddress();
     slot.task.nativeId = id;
-    slot.status.live = slot.occupied = true; ++statistics.created;
+    slot.status.live = slot.occupied = true; RecordAdmission();
     slot.process = &slot; slot.stackHandle = 0; slot.content = false;
     slot.syscallRunTick = 0;
     slot.clockPageBase = 0;
@@ -923,7 +934,10 @@ int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadC
             if (slots[i].occupied && slots[i].process == &process)
                 used |= 1ULL << slots[i].task.nativeUserSlot;
         const uint64_t available = ~used;
-        if (!available) return GTOS_THREAD_ERR_LIMIT;
+        if (!available) {
+            ++statistics.processThreadLimitHits;
+            return GTOS_THREAD_ERR_LIMIT;
+        }
         const uint32_t low = static_cast<uint32_t>(available);
         userSlot = low ? __builtin_ctz(low) : 32U + __builtin_ctz(static_cast<uint32_t>(available >> 32));
     }
@@ -949,6 +963,7 @@ int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadC
     target->syscallRunTick = 0;
     if (!fp.Initialize(target->fp, nextId)) return GTOS_THREAD_ERR_BAD_STATE;
     if (!scheduler->AddTask(&target->task)) {
+        ++statistics.schedulerRefusals;
         fp.Invalidate(target->fp); return GTOS_THREAD_ERR_LIMIT;
     }
     // IF=0 on BSP: the admitted task cannot run before all checked copies
@@ -965,7 +980,7 @@ int NativeRuntime::CreateThreadWithCheckedLayout(Slot& caller, const GtosThreadC
     target->userStackBegin = begin; target->userStackEnd = end;
     target->status.id = nextId++; target->status.directory = space.DirectoryAddress();
     target->task.nativeId = target->status.id;
-    target->status.live = target->occupied = true; ++statistics.created;
+    target->status.live = target->occupied = true; RecordAdmission();
     return 0;
 }
 int NativeRuntime::TryJoin(Slot& caller, const GtosThreadJoinRequest& request) {

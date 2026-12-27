@@ -41,6 +41,7 @@ namespace gtos { namespace process {
     };
     struct NativeStatistics {
         uint32_t created, exited, faulted, reaped, writtenBytes;
+        uint32_t peakSlots, slotLimitHits, processThreadLimitHits, schedulerRefusals;
     };
     struct NativeApplicationProcessorStatistics {
         static constexpr uint32_t MaximumProcessors = 7;
@@ -189,6 +190,7 @@ namespace gtos { namespace process {
         ChildRecord* FindContentChild(uint32_t id);
         bool TrustedImage(const uint8_t*, uint32_t, uint32_t) const;
         Slot* FreeSlot(uint32_t& index);
+        void RecordAdmission();
         bool Admit(Slot&, uint32_t index, uint32_t entry, uint32_t& id, uint32_t stackPages = 2,
                    const NativeEnvironment* environment = 0, uint32_t parent = 0,
                    NativeContentPolicy policy = NativeContentPolicy::Default);

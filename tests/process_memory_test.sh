@@ -16,6 +16,8 @@ source_manifest() {
     sha256sum tests/process_memory_test.cpp tests/process_memory_test.sh \
         include/memory/process_address_space.h include/memory/paging.h include/memory/physical.h \
         include/process/chromium_memory.h include/process/native_runtime.h \
+        include/process/native_event_endpoint.h include/process/native_events.h include/process/event_abi.h \
+        src/process/native_events.cpp tests/i386_pure_virtual_runtime.cpp \
         include/memory/bootstrap.h include/memory/criticalsection.h include/common/types.h \
         src/memory/process_address_space.cpp src/memory/paging.cpp src/memory/physical.cpp src/memory/bootstrap.cpp \
         tools/kernel-cxxflags
@@ -29,6 +31,7 @@ compile() {
         -DGTOS_MEMORY_TEST -DGTOS_PAGING_TEST -DGTOS_PROCESS_MEMORY_TEST \
         -Iinclude -Wl,-e,_start -Wl,--build-id=none \
         tests/process_memory_test.cpp src/memory/process_address_space.cpp \
+        src/process/native_events.cpp tests/i386_pure_virtual_runtime.cpp \
         src/memory/paging.cpp src/memory/physical.cpp src/memory/bootstrap.cpp \
         -o "$build/process_memory_test_O$optimization"
 }

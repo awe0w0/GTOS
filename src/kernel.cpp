@@ -1528,11 +1528,11 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     static const char chromiumLocalLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(8)
         "GTOS_CONTENT_ARG_07=--disable-background-networking\0"
         "GTOS_CONTENT_ARG_08=file://" GTOS_CONTENT_ASSET_DIRECTORY "/index.html\0";
-    // Do not spend a TCP slot speculatively connecting to the default search
-    // engine on tab activation. Explicit navigations still use the proxy.
+    // The web relay does not serve remote form predictions. Avoid consuming
+    // TCP slots for those requests and for speculative search connections.
     static const char chromiumProxyLaunch[] = GTOS_CHROMIUM_LAUNCH_PARAMETERS(9)
         "GTOS_CONTENT_ARG_07=--proxy-server=http://10.0.2.100:8080\0"
-        "GTOS_CONTENT_ARG_08=--disable-features=PreconnectToSearch\0"
+        "GTOS_CONTENT_ARG_08=--disable-features=PreconnectToSearch,AutofillServerCommunication\0"
         "GTOS_CONTENT_ARG_09=about:blank\0";
 #undef GTOS_CHROMIUM_LAUNCH_PARAMETERS
     const uint32_t runtimePages = 64 * 1024;
@@ -1551,32 +1551,41 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         : httpFixture ? sizeof(httpLaunch) : sizeof(launch);
     if (!environment.Assign(launchArguments, launchBytes - 1)) return false;
     if (launchOnly && (!deferred || nativeRuntime.OccupiedSlots())) return false;
+    process::NativeEvents::BrowserStorage* browserEvents = nullptr;
     if (chromium && !launchOnly) {
-        using BrowserSocketStorage = process::NativeLoopback::BrowserStorage;
-        const uint32_t pages = (sizeof(BrowserSocketStorage) + 4095) / 4096;
+        struct BrowserStorage {
+            process::NativeLoopback::BrowserStorage sockets;
+            process::NativeEvents::BrowserStorage events;
+        };
+        const uint32_t pages = (sizeof(BrowserStorage) + 4095) / 4096;
         uint32_t address = 0;
         // Keep the large, permanent browser pool out of the desktop heap.
         if (!frames.allocateContiguous(pages, address, 1,
                                        memory::ProcessAddressSpace::UserBase - 1)) {
-            printf("CONTENT LOOPBACK SOCKET STORAGE ALLOCATION FAILED\n");
+            printf("CHROMIUM IPC STORAGE ALLOCATION FAILED\n");
             return false;
         }
-        auto* socketStorage = paging.mappedBytes(address, sizeof(BrowserSocketStorage), true)
-            ? new (reinterpret_cast<void*>(address)) BrowserSocketStorage : nullptr;
-        if (!socketStorage || !nativeLoopback.EnableBrowserProfile(*socketStorage)) {
+        auto* storage = paging.mappedBytes(address, sizeof(BrowserStorage), true)
+            ? new (reinterpret_cast<void*>(address)) BrowserStorage : nullptr;
+        if (!storage || !nativeLoopback.EnableBrowserProfile(storage->sockets)) {
             if (!frames.freeContiguous(address, pages))
-                printf("CONTENT LOOPBACK SOCKET STORAGE REAP FAILED\n");
+                printf("CHROMIUM IPC STORAGE REAP FAILED\n");
             return false;
         }
-        LogValue("CONTENT LOOPBACK SOCKET PAGES ", pages);
+        browserEvents = &storage->events;
+        LogValue("CHROMIUM IPC STORAGE PAGES ", pages);
+        LogValue("CONTENT LOOPBACK SOCKET PAGES ", (sizeof(storage->sockets) + 4095) / 4096);
         LogValue("CONTENT LOOPBACK SOCKET LIMIT ", process::NativeLoopback::BrowserMaximumSockets);
+        LogValue("CHROMIUM EVENT OBJECT LIMIT ", process::NativeEvents::BrowserMaximumObjects);
+        LogValue("CHROMIUM EVENT HANDLE LIMIT ", process::NativeEvents::BrowserMaximumHandles);
+        LogValue("CHROMIUM TASK SLOT LIMIT ", process::NativeBrowserThreadSlots);
     }
     if (!launchOnly && (
         (chromium && (!contentVolumeFiles || !nativeLoopback.AttachFiles(*contentVolumeFiles))) ||
         ((chromium || httpFixture || useTcp || BootOption(boot, "content-loopback")) &&
          !nativeRuntime.AttachLoopback(nativeLoopback)) ||
         (useTcp && !StartContentTcp(tasks, interrupts, cpu)) ||
-        !paging.sealForSharedProcessors() || !nativeEvents.EnableContentProfile() ||
+        !paging.sealForSharedProcessors() || !nativeEvents.EnableContentProfile(browserEvents) ||
         !nativeLoopback.AttachEvents(nativeEvents) ||
         !nativeSharedMemory.EnableContentProfile() ||
         !nativeLoopback.AttachSharedMemory(nativeSharedMemory) ||
@@ -1697,6 +1706,10 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT SHELL SLOTS AFTER REAP ", slotsAfter);
         LogValue("CONTENT SHELL TASKS CREATED ", counts.created);
         LogValue("CONTENT SHELL TASKS RETIRED ", counts.reaped);
+        LogValue("CONTENT TASK PEAK SLOTS ", counts.peakSlots);
+        LogValue("CONTENT TASK SLOT LIMIT HITS ", counts.slotLimitHits);
+        LogValue("CONTENT PROCESS THREAD LIMIT HITS ", counts.processThreadLimitHits);
+        LogValue("CONTENT SCHEDULER REFUSALS ", counts.schedulerRefusals);
         const auto application = nativeRuntime.ApplicationProcessorStatistics();
         LogValue("CONTENT AP USER ENTRIES ", application.entered);
         LogValue("CONTENT AP SYSCALLS ", application.systemCalls);
@@ -1719,6 +1732,7 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT HIGH FREE AFTER REAP ", highFreeAfter);
         LogValue("CONTENT EVENT PEAK OBJECTS ", events.peakObjects);
         LogValue("CONTENT EVENT PEAK HANDLES ", events.peakHandles);
+        LogValue("CONTENT EVENT LIMIT HITS ", events.limitHits);
         LogValue("CONTENT EVENT OBJECTS AFTER REAP ", events.objects);
         LogValue("CONTENT EVENT HANDLES AFTER REAP ", events.handles);
         const bool clean = httpComplete && reaped && reaped == slotsBefore && !slotsAfter &&

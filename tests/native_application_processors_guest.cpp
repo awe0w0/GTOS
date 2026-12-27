@@ -250,10 +250,17 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
     Require(runtime.OccupiedSlots() == capacity &&
                 AdmitApplication(runtime, markers[2], false) == 0,
             "last browser slot is usable and one past capacity is refused");
+    const auto full = runtime.Statistics();
+    Require(capacity > 256 && full.peakSlots == capacity && full.slotLimitHits == 1 &&
+            !full.processThreadLimitHits && !full.schedulerRefusals,
+            "browser slot exhaustion is distinct from scheduler and per-process refusal");
     for (uint32_t i = 0; i < capacity - 2; ++i)
         Require(runtime.RequestExit(occupants[i], 0), "request removal of the low-slot process");
     Require(runtime.Reap() == capacity - 2 && runtime.OccupiedSlots() == 2,
             "reap the low slots while retaining both high-slot roots");
+    const auto released = runtime.Statistics();
+    Require(released.peakSlots == capacity && released.created - released.reaped == 2,
+            "reaping releases slot ownership without losing the peak");
 #else
     ids[0] = AdmitApplication(runtime, markers[0]);
     ids[1] = AdmitApplication(runtime, markers[1]);

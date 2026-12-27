@@ -1,5 +1,6 @@
 #include <memory/process_address_space.h>
 #include <process/chromium_memory.h>
+#include <process/native_events.h>
 namespace gtos { namespace memory {
     struct ProcessMemoryTest {
         static bool KernelAlias(const ProcessAddressSpace& space,uint32_t address,uint32_t bytes,bool writable) {
@@ -263,6 +264,68 @@ namespace {
             entries[0] = saved | badPtes[i]; CHECK(!first.Prepare(kernel, frames)); entries[0] = saved;
         }
         CHECK(first.Prepare(kernel, frames)); CHECK(first.Destroy()); CHECK(used() == baseline);
+    }
+    void eventCapacity(uint32_t objects, uint32_t handles,
+                       gtos::process::NativeEvents::BrowserStorage* storage) {
+        using namespace gtos::process;
+        NativeEvents events;
+        if (objects != NativeEvents::MaximumObjects) {
+            CHECK(events.EnableContentProfile(storage));
+            CHECK(!events.EnableContentProfile());
+        }
+        CHECK(events.CreateForOwner(0, 0) == GTOS_EVENT_ERR_INVALID);
+        CHECK(events.CreateForOwner(1, 4) == GTOS_EVENT_ERR_INVALID);
+        for (uint32_t i = 1; i <= objects; ++i)
+            CHECK(events.CreateForOwner(1, 0) == (int32_t)i);
+        CHECK(!events.EnableContentProfile(storage));
+        CHECK(events.CreateForOwner(1, 0) == GTOS_EVENT_ERR_LIMIT);
+        // Distinct handles may alias a full object pool. The browser fills
+        // multiple slots in each hash bucket, including other owners' slots.
+        for (uint32_t i = 1; i <= handles - objects; ++i)
+            CHECK(events.DuplicateForOwner(1, i, 2, GTOS_EVENT_RIGHT_WAIT) == (int32_t)(objects + i));
+        CHECK(events.DuplicateForOwner(1, 1, 2, 0) == GTOS_EVENT_ERR_LIMIT);
+        CHECK(events.Statistics().peakObjects == objects && events.Statistics().peakHandles == handles);
+        CHECK(events.Statistics().limitHits == 2);
+        const uint32_t alias = objects + 1;
+        CHECK(events.Set(1, alias) == GTOS_EVENT_ERR_BAD_HANDLE);
+        CHECK(events.Set(2, alias) == GTOS_EVENT_ERR_PERMISSION);
+        CHECK(events.Set(1, 1) == 0);
+        CHECK(events.Close(1, 1) == 0);
+        CHECK(events.Close(1, 1) == GTOS_EVENT_ERR_BAD_HANDLE);
+        CHECK(events.CreateForOwner(1, 0) == GTOS_EVENT_ERR_LIMIT);
+        CHECK(events.Select(2, &alias, 1) == 0);
+        CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_PENDING);
+        CHECK(events.Close(2, alias) == 0);
+        const uint32_t replacement = events.CreateForOwner(3, GTOS_EVENT_MANUAL_RESET | GTOS_EVENT_INITIAL_SIGNAL);
+        CHECK(replacement == handles + 1);
+        CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_BAD_HANDLE);
+        CHECK(events.Select(3, &replacement, 1) == 0);
+        CHECK(events.Select(3, &replacement, 1) == 0);
+        events.ReclaimOwner(1);
+        CHECK(events.Statistics().handles == objects && events.Statistics().objects == objects);
+        events.ReclaimOwner(2);
+        CHECK(events.Statistics().handles == 1 && events.Statistics().objects == 1);
+        events.ReclaimOwner(3);
+        CHECK(events.Statistics().handles == 0 && events.Statistics().objects == 0);
+        // Reuse all slots. Old signalled/manual state must not survive.
+        for (uint32_t i = 0; i < objects; ++i) {
+            const uint32_t id = events.CreateForOwner(3, 0);
+            CHECK(id == replacement + i + 1);
+            CHECK(events.Select(3, &id, 1) == GTOS_EVENT_ERR_PENDING);
+        }
+        CHECK(events.Close(3, replacement) == GTOS_EVENT_ERR_BAD_HANDLE);
+        events.ReclaimOwner(3);
+        CHECK(events.Statistics().closed == handles + 1 + objects && events.Statistics().limitHits == 3);
+        CHECK(events.Statistics().handles == 0 && events.Statistics().objects == 0);
+    }
+    void browserEventCapacity() {
+        using gtos::process::NativeEvents;
+        NativeEvents::BrowserStorage storage;
+        fill((uint8_t*)&storage, sizeof(storage), 0xA5);
+        eventCapacity(32, 64, nullptr);
+        eventCapacity(1024, 2048, nullptr);
+        eventCapacity(4096, 8192, &storage);
+        CHECK(used() == baseline);
     }
     void isolationAndCopies() {
         const uint32_t hash = templateHash();
@@ -2095,7 +2158,8 @@ extern "C" int processMemoryTests() {
     asm volatile("int $0x80" : "=a"(address) : "a"(90), "b"(args) : "memory");
     if (address != BufferAlias) { print("FAIL: mmap kernel buffer alias\n"); return 1; }
     chromiumMemoryBudget();
-    diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections(); isolationAndCopies();
+    diagnostics(); initialize(); preparationAndHardware(); allocatorIdentity(); templateRejections();
+    browserEventCapacity(); isolationAndCopies();
     corruptedMappings(); exhaustionAndAliases(); lifetimeAndLimits();
     dynamicVirtualMemory(); destroyScrubsOwnedRuns(); sharedKernelAliasSeam(kernel, false);
     metadataOwnership(kernel, false);

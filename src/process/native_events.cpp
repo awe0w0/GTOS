@@ -3,15 +3,29 @@
 using namespace gtos;
 using namespace gtos::memory;
 using namespace gtos::process;
-NativeEvents::NativeEvents():handleHeads{},handleLimit(MaximumHandles),objectLimit(MaximumObjects),nextId(1),
+NativeEvents::NativeEvents():objects(localObjects),handles(localHandles),handleHeads{},nextId(1),
     statistics(),notify(0),notifyContext(0) {
-    for (uint32_t i=0;i<ContentMaximumHandles;++i) handles[i]=Handle();
-    for (uint32_t i=0;i<ContentMaximumObjects;++i) objects[i]=Object();
+    InitializeSlots(MaximumHandles,MaximumObjects);
 }
-bool NativeEvents::EnableContentProfile() {
+void NativeEvents::InitializeSlots(uint32_t handleCount,uint32_t objectCount) {
+    handleLimit=handleCount;
+    freeHandle=freeObject=0;
+    for (uint32_t i=handleCount;i;--i) {
+        handles[i-1]={0,0,0,0,freeHandle};
+        freeHandle=(uint16_t)i;
+    }
+    for (uint32_t i=objectCount;i;--i) {
+        objects[i-1]={0,false,false,freeObject};
+        freeObject=(uint16_t)i;
+    }
+}
+bool NativeEvents::EnableContentProfile(BrowserStorage* storage) {
     InterruptGuard guard;
     if (notify||nextId!=1||handleLimit!=MaximumHandles) return false;
-    handleLimit=ContentMaximumHandles;objectLimit=ContentMaximumObjects;
+    if (storage) {
+        handles=storage->handles;objects=storage->objects;
+        InitializeSlots(BrowserMaximumHandles,BrowserMaximumObjects);
+    } else InitializeSlots(ContentMaximumHandles,ContentMaximumObjects);
     return true;
 }
 bool NativeEvents::SetNotifier(void (*callback)(void*),void* context) {
@@ -28,27 +42,25 @@ int NativeEvents::Find(uint32_t owner,uint32_t id) const {
     }
     return -1;
 }
-int NativeEvents::FreeHandle() const {
-    for (uint32_t i=0;i<handleLimit;++i) if (!handles[i].id) return (int)i;
-    return -1;
-}
 uint32_t NativeEvents::PublishHandle(uint32_t owner,uint32_t object,uint32_t rights,int slot) {
     const uint32_t id=nextId++;
+    freeHandle=handles[slot].next;
     uint16_t& head=handleHeads[id&(HandleBuckets-1)];
     handles[slot]={id,owner,object,rights,head};
     head=(uint16_t)(slot+1);
     if (++statistics.handles>statistics.peakHandles) statistics.peakHandles=statistics.handles;
     return id;
 }
-int NativeEvents::PlanCreate(uint32_t owner,uint32_t flags,uint32_t rights,int& handle,int& object) const {
+int NativeEvents::PlanCreate(uint32_t owner,uint32_t flags,uint32_t rights,int& handle,int& object) {
     if (!owner||(flags&~3U)||!rights||(rights&~GTOS_EVENT_RIGHT_ALL)) return GTOS_EVENT_ERR_INVALID;
     if (!nextId||nextId>0x7fffffffU) return GTOS_EVENT_ERR_OVERFLOW;
-    handle=FreeHandle();object=-1;
-    for (uint32_t i=0;i<objectLimit;++i) if (!objects[i].references) {object=(int)i;break;}
-    return handle<0||object<0?GTOS_EVENT_ERR_LIMIT:0;
+    if (!freeHandle||!freeObject) {++statistics.limitHits;return GTOS_EVENT_ERR_LIMIT;}
+    // Leave both lists untouched until the result has been copied to the caller.
+    handle=freeHandle-1;object=freeObject-1;
+    return 0;
 }
 uint32_t NativeEvents::PublishCreate(uint32_t owner,uint32_t flags,uint32_t rights,int handle,int object) {
-    Object& value=objects[object];value.references=1;
+    Object& value=objects[object];freeObject=value.nextFree;value.references=1;
     value.manual=(flags&GTOS_EVENT_MANUAL_RESET)!=0;value.signalled=(flags&GTOS_EVENT_INITIAL_SIGNAL)!=0;
     ++statistics.objects;++statistics.created;
     if (statistics.objects>statistics.peakObjects) statistics.peakObjects=statistics.objects;
@@ -66,7 +78,8 @@ int32_t NativeEvents::DuplicateForOwner(uint32_t owner,uint32_t id,uint32_t reci
     if (!rights) rights=source.rights;
     if ((rights&~source.rights)||!recipient) return GTOS_EVENT_ERR_PERMISSION;
     if (!nextId||nextId>0x7fffffffU) return GTOS_EVENT_ERR_OVERFLOW;
-    int target=FreeHandle();if (target<0) return GTOS_EVENT_ERR_LIMIT;
+    if (!freeHandle) {++statistics.limitHits;return GTOS_EVENT_ERR_LIMIT;}
+    int target=freeHandle-1;
     ++objects[source.object].references;++statistics.duplicated;
     return (int32_t)PublishHandle(recipient,source.object,rights,target);
 }
@@ -76,8 +89,13 @@ void NativeEvents::Drop(uint32_t index) {
     while (*link!=index+1) link=&handles[*link-1].next;
     *link=handle.next;
     Object& value=objects[handle.object];
-    if (!--value.references) {value.manual=value.signalled=false;--statistics.objects;}
-    handle=Handle();--statistics.handles;++statistics.closed;
+    if (!--value.references) {
+        value.manual=value.signalled=false;
+        value.nextFree=freeObject;freeObject=(uint16_t)(handle.object+1);
+        --statistics.objects;
+    }
+    handle={0,0,0,0,freeHandle};freeHandle=(uint16_t)(index+1);
+    --statistics.handles;++statistics.closed;
 }
 int32_t NativeEvents::Close(uint32_t owner,uint32_t id) {
     InterruptGuard guard;int index=Find(owner,id);if (index<0) return GTOS_EVENT_ERR_BAD_HANDLE;
