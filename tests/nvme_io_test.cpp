@@ -263,6 +263,13 @@ static void Volume(NvmeDisk& disk) {
           "batched filesystem read preserves every file byte");
     Check(F::multiSectorReads>batchesBefore&&F::reads-blockCacheStart<smallCacheReads,
           "block caches issue real multi-sector reads and reduce command count");
+    static BlockHeaderCache::ReadCache<512,8> reads;
+    Check(cache.UseReadCache(reads)&&store.ReadFileAt(1,reader,0,output,32769)==32769
+          &&Equal(input,output,32769),"populate the profile cache from a real LittleFS handle");
+    const uint32_t warmed=F::reads;
+    Check(store.ReadFileAt(1,reader,0,output+1,32769)==32769&&Equal(input,output+1,32769)
+          &&F::reads==warmed&&store.Seek(1,reader,0,1)==32769,
+          "repeated positioned read preserves every byte and the cursor without new commands");
     const int32_t writer=store.Open(2,"/profile",FileStore::Write|FileStore::Truncate);
     const uint32_t flushBefore=F::flushes;
     const uint32_t programsBefore=F::multiSectorPrograms;
@@ -525,6 +532,72 @@ static void AssetHeaderConflicts(NvmeDisk& disk) {
     puts("NVME ASSET HEADER CONFLICTS CHECKED");
 }
 
+static void VolumeReadCache(NvmeDisk& disk) {
+    F::Setup(disk);
+    NvmeBlockDevice device(disk);
+    constexpr uint32_t first=8;
+    static BlockHeaderCache::ReadCache<2,8> small;
+    static BlockHeaderCache::ReadCache<2,64> large;
+    BlockHeaderCache cache(device,8,first);
+    Copy(F::media+first*512,input,3*4096);
+    Check(!cache.UseReadCache(large)&&cache.UseReadCache(small),"only matching block sizes attach");
+    Check(cache.ReadSectors(first+1,3,output)&&cache.ReadSectors(first+5,3,output)&&F::reads==2,
+          "two disjoint reads fetch just the requested sectors");
+    Check(cache.ReadSector(first+7,output+1)&&Equal(input+7*512,output+1,512)&&F::reads==2,
+          "a non-header cache hit works with an unaligned destination");
+    Check(cache.ReadSectors(first+1,7,output)&&F::reads==3&&F::readSectors==13&&Equal(input+512,output,3584),
+          "a hole forces the original unsplit device request");
+    Check(cache.ReadSector(first,output)&&cache.ReadSectors(first,8,output)&&F::reads==4&&Equal(input,output,4096),
+          "partial fills cover a whole block only after all sectors have arrived");
+    Check(!cache.ReadSectors(first,0,output)&&!cache.ReadSectors(first,1,nullptr)
+          &&!cache.ReadSectors(2047,2,output)&&F::reads==4,"cache hits retain range and pointer checks");
+    Fill(F::media+(first+16)*512,0x73,4096);
+    Check(cache.ReadSectors(first+16,4,output)&&output[0]==0x73&&cache.ReadSector(first+6,output)
+          &&Equal(input+6*512,output,512)&&F::reads==6,"a slot collision cannot reuse another block's mask");
+    Check(cache.ReadSectors(first,8,output)&&cache.ReadSectors(first+8,8,output)&&F::reads==8,
+          "adjacent cache slots hold distinct blocks");
+    Fill(input+20000,0xb4,1024);
+    Check(cache.WriteSectors(first+7,2,input+20000)&&cache.Flush()&&F::flushes==1&&F::writes==1
+          &&cache.ReadSectors(first,8,output)&&cache.ReadSectors(first+8,8,output+4096)
+          &&F::reads==10&&Equal(F::media+first*512,output,8192)&&Equal(input+20000,output+7*512,1024),
+          "a crossing write invalidates both blocks and reaches the device before flush");
+    Check(cache.ReadSectors(first+7,2,output)&&F::reads==11&&Equal(output,input+20000,1024),
+          "a crossing read is forwarded once");
+    F::corruptNextBatch=true;
+    Check(cache.WriteSectors(first,8,input)&&cache.ReadSectors(first,8,output)&&F::reads==12
+          &&!Equal(output,input,4096)&&Equal(output,F::media+first*512,4096),
+          "readback sees actual media corruption rather than the bytes sent to write");
+    F::failAt=F::commands;
+    Check(!cache.WriteSector(first+3,input)&&!cache.ReadSector(first+3,output),
+          "a failed write cannot leave a readable stale sector");
+    F::Setup(disk);
+    Fill(F::media+first*512,0x65,4096);
+    Check(cache.Identify()&&cache.ReadSectors(first,8,output)&&F::reads==1&&output[0]==0x65,
+          "re-identification discards tags");
+    BlockHeaderCache remount(device,8,first);
+    Fill(F::media+first*512,0xa9,4096);
+    Check(remount.UseReadCache(small)&&remount.ReadSector(first+3,output)&&F::reads==2&&output[0]==0xa9,
+          "new mount cannot read stale payloads from recycled storage");
+    F::Setup(disk);
+    F::TransferLimit(disk,32768);
+    BlockHeaderCache assets(device,64,first);
+    static BlockHeaderCache::AssetHeaders headers;
+    assets.UseAssetHeaders(headers);
+    Copy(F::media+first*512,input,32768);
+    Check(assets.ReadSectors(first,64,output)&&assets.ReadSectors(first,64,output)&&F::reads==2,
+          "before activation a streaming read only warms the CTZ header");
+    const uint32_t streaming=F::reads;
+    Check(assets.UseReadCache(large)&&assets.ReadSectors(first,3,output)&&assets.ReadSectors(first+2,62,output)
+          &&assets.ReadSectors(first,64,output+1)&&Equal(input,output+1,32768)&&F::reads==streaming+2,
+          "overlapping reads populate all 64 validity bits without a shift overflow");
+    Check(assets.ReadSector(first+128,output)&&assets.ReadSectors(first+63,1,output)
+          &&Equal(input+63*512,output,512)&&F::reads==streaming+3,"CTZ-only walks leave hot asset data resident");
+    F::failAt=F::commands;
+    Check(!assets.ReadSectors(first+64,64,output)&&!assets.ReadSector(first+65,output),
+          "a failed batch publishes no valid data");
+    puts("NVME VOLUME READ CACHE CHECKED");
+}
+
 static void SplitVolumes(NvmeDisk& disk) {
     F::Setup(disk);
     Fill(F::media,0xA5,sizeof(F::media));
@@ -597,6 +670,7 @@ int main() {
     LargeVolume(disk,GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES);
     LargeVolume(disk,GTOS_CONTENT_VOLUME_128K_BLOCK_BYTES);
     SplitHeaderReads(disk);AssetHeaderConflicts(disk);SplitVolumes(disk);ProfileMetadata(disk);
+    VolumeReadCache(disk);
     puts(failures?"NVME IO FAIL":"NVME IO PASS: queues, DMA, read/write/flush, refusals and FileStore");
     return failures?1:0;
 }

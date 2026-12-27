@@ -671,6 +671,10 @@ static void ServiceHostFiles(gui::ModernDesktop &desktop, uint32_t now) {
     }
 }
 static process::NativeFiles *contentVolumeFiles;
+using ChromiumAssetReads = storage::BlockHeaderCache::ReadCache<1280,
+    GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES / storage::FileStore::SectorSize>;
+static storage::BlockHeaderCache *contentAssetDisk;
+static ChromiumAssetReads *contentAssetReads;
 static bool AllocateContentCaches(storage::FileStore::BlockCaches& caches) {
     uint32_t address = 0;
     if (!frames.allocateContiguous(caches.length / 4096, address, 1,
@@ -705,11 +709,16 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         storage::FileStore store;
         storage::FileStore::AllocationLookahead allocation;
         storage::FileStore::BlockCaches caches;
+        using Reads = storage::BlockHeaderCache::ReadCache<512,storage::FileStore::SectorsPerBlock>;
+        storage::FileStore::BlockCaches reads{0, nullptr, (sizeof(Reads) + 4095U) & ~4095U};
         ProfileVolume(storage::BlockDevice& source, uint32_t first, uint32_t size)
             :disk(source, size/storage::FileStore::SectorSize, first),
              store(&handles, storage::FileStore::EvenHandles),
              caches{size, nullptr, store.RequiredBlockCacheBytes(size)} {}
-        ~ProfileVolume() { ReleaseContentCaches(caches); }
+        ~ProfileVolume() {
+            ReleaseContentCaches(reads);
+            ReleaseContentCaches(caches);
+        }
     };
 
     // Both the mounted store and its endpoint must live through every Reap.
@@ -726,6 +735,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         using Headers = storage::BlockHeaderCache::AssetHeaders;
         static_assert(sizeof(Headers) % 4096 == 0, "asset headers require whole pages");
         storage::FileStore::BlockCaches headers{0,nullptr,sizeof(Headers)};
+        storage::FileStore::BlockCaches reads{0, nullptr, (sizeof(ChromiumAssetReads) + 4095U) & ~4095U};
 
         Volume(storage::BlockDevice& source, uint32_t size, const char* writeDirectory, bool split,
                uint32_t profileFirst, uint32_t profileSize)
@@ -740,6 +750,7 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
             if (profile && profile->store.Mounted()) profile->store.Unmount();
             ReleaseContentCaches(caches);
             ReleaseContentCaches(headers);
+            ReleaseContentCaches(reads);
             delete profile;
             delete browserHandles;
         }
@@ -765,6 +776,11 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
     // enlarge the read-only side of a split mount, after essential buffers.
     if (splitProfile && AllocateContentCaches(volume->headers))
         volume->disk.UseAssetHeaders(*new (volume->headers.buffer) Volume::Headers);
+    // These buffers are optional. Keep small-memory and unsplit mounts
+    // on the header-only path, without competing with the executable.
+    if (smallProfile && frames.getStatistics().freeFrames >= 128U * 1024 &&
+        AllocateContentCaches(volume->profile->reads))
+        volume->profile->disk.UseReadCache(*new (volume->profile->reads.buffer) ProfileVolume::Reads);
     const int32_t mounted = volume->store.Mount(&volume->disk, GTOS_CONTENT_VOLUME_FIRST_SECTOR,
         assetSectors, !writable || splitProfile, writable && !splitProfile ? &volume->allocation : nullptr,
         &volume->caches);
@@ -787,6 +803,14 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
         contentVolume = &volume->store;
         contentVolumeFiles = &volume->files;
         if (splitProfile && writable) desktopVolume = &profileStore;
+        // Reserve the mount-owned storage before the process accounting
+        // baseline. Only enable it after the initial executable stream.
+        if (splitProfile && blockBytes == GTOS_CONTENT_VOLUME_LARGE_BLOCK_BYTES &&
+            frames.getHighStatistics().freeFrames && frames.getStatistics().freeFrames >= 192U * 1024 &&
+            AllocateContentCaches(volume->reads)) {
+            contentAssetDisk = &volume->disk;
+            contentAssetReads = new (volume->reads.buffer) ChromiumAssetReads;
+        }
         LogValue("CONTENT ASSET BLOCK BYTES ",blockBytes);
         LogValue("CONTENT ASSET CACHE PAGES ",volume->caches.length / 4096);
         if (splitProfile) {
@@ -794,6 +818,8 @@ static bool AttachContentAssets(storage::BlockDevice &disk, bool writable, uint3
             LogValue("CONTENT PROFILE VOLUME FIRST SECTOR ",profileStart);
             LogValue("CONTENT PROFILE VOLUME SECTORS ",GTOS_CHROMIUM_PROFILE_VOLUME_SECTORS);
             LogValue("CONTENT PROFILE BLOCK BYTES ",profileBlockBytes);
+            LogValue("CONTENT PROFILE READ CACHE PAGES ",volume->profile->reads.buffer ? volume->profile->reads.length / 4096 : 0);
+            LogValue("CONTENT ASSET READ CACHE PAGES ",volume->reads.buffer ? volume->reads.length / 4096 : 0);
         }
         return true;
     }
@@ -1620,6 +1646,8 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         LogValue("CONTENT IMAGE FILE FREE AFTER ", frames.getStatistics().freeFrames);
         if (!admitted) return false;
         if (chromium) {
+            if (contentAssetReads && contentAssetDisk->UseReadCache(*contentAssetReads))
+                contentAssetReads = nullptr;
             chromiumChildProfile = profile;
             // LoadElf sizes the address space from PT_LOAD pages, not file bytes.
             memory::ProcessMemoryStatistics image{};
