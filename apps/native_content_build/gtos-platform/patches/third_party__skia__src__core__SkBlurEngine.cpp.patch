@@ -1,0 +1,63 @@
+--- a/third_party/skia/src/core/SkBlurEngine.cpp
++++ b/third_party/skia/src/core/SkBlurEngine.cpp
+@@ -557,7 +557,59 @@
+             int n, const void* src, int srcStride, void* dst, int dstStride) override {
+         const uint32_t* src32 = reinterpret_cast<const uint32_t*>(src);
+         uint32_t* dst32 = reinterpret_cast<uint32_t*>(dst);
+-#if SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
++#if defined(__GTOS__) && defined(__SSE2__) && defined(__clang__)
++        // The freestanding GTOS target calls libc for SkVx bit casts. Keep the four
++        // channels in registers and copy only the exact unaligned input and output.
++        using Channels = uint32_t __attribute__((ext_vector_type(4)));
++        using Wide = uint64_t __attribute__((ext_vector_type(4)));
++        using Pixel = uint8_t __attribute__((ext_vector_type(4)));
++        static_assert(sizeof(Channels) == sizeof(*fBuffer0));
++        Channels s0, s1, s2;
++        __builtin_memcpy_inline(&s0, fSum0, sizeof(s0));
++        __builtin_memcpy_inline(&s1, fSum1, sizeof(s1));
++        __builtin_memcpy_inline(&s2, fSum2, sizeof(s2));
++        const uint32_t factor = fDivider.divisorFactor();
++        auto* b0 = fBuffer0Cursor;
++        auto* b1 = fBuffer1Cursor;
++        auto* b2 = fBuffer2Cursor;
++        auto advance = [](auto*& cursor, auto* begin, auto* end,
++                          Channels& sum, const Channels& next) __attribute__((always_inline)) {
++            Channels trailing;
++            __builtin_memcpy_inline(&trailing, cursor, sizeof(trailing));
++            sum -= trailing;
++            __builtin_memcpy_inline(cursor, &next, sizeof(next));
++            if (++cursor == end) {
++                cursor = begin;
++            }
++        };
++        while (n-- > 0) {
++            Pixel edge = {};
++            if (src32) {
++                __builtin_memcpy_inline(&edge, src32, sizeof(edge));
++                src32 += srcStride;
++            }
++            const Channels leading = __builtin_convertvector(edge, Channels);
++            s0 += leading;
++            s1 += s0;
++            s2 += s1;
++            if (dst32) {
++                // Match ScaledDividerU32, including its half-divisor bias in s2.
++                const Wide product = __builtin_convertvector(s2, Wide) * factor;
++                const Pixel result = __builtin_convertvector(product >> 32, Pixel);
++                __builtin_memcpy_inline(dst32, &result, sizeof(result));
++                dst32 += dstStride;
++            }
++            advance(b2, fBuffer2, fBuffersEnd, s2, s1);
++            advance(b1, fBuffer1, fBuffer2, s1, s0);
++            advance(b0, fBuffer0, fBuffer1, s0, leading);
++        }
++        fBuffer0Cursor = b0;
++        fBuffer1Cursor = b1;
++        fBuffer2Cursor = b2;
++        __builtin_memcpy_inline(fSum0, &s0, sizeof(s0));
++        __builtin_memcpy_inline(fSum1, &s1, sizeof(s1));
++        __builtin_memcpy_inline(fSum2, &s2, sizeof(s2));
++#elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
+         skvx::Vec<4, uint32_t>* buffer0Cursor = fBuffer0Cursor;
+         skvx::Vec<4, uint32_t>* buffer1Cursor = fBuffer1Cursor;
+         skvx::Vec<4, uint32_t>* buffer2Cursor = fBuffer2Cursor;
