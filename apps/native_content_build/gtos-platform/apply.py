@@ -1041,6 +1041,8 @@ INPUTS = {
     'third_party/rust/chromium_crates_io/vendor/jpeg-encoder-v0_7/src/lib.rs': 'a5804c3af11b0d30c35f26a25fc2cda5d5f7b5f03f26d956893bf96307fa2085',
     'third_party/rust/zune_jpeg/v0_5/BUILD.gn': 'aca802a1505593d94a0e0caa041a5c890c7c30234cfa6aa14c2beddfe5170a4d',
     'third_party/rust/chromium_crates_io/vendor/zune-jpeg-v0_5/src/lib.rs': '7f8205dc363875596adbf850ca59de70be5acfd3da0cc2aa540f9ffdc092e98f',
+    'cc/tiles/software_image_decode_cache_utils.cc': '3107023e989deb0ee145bcc40df3691bbc01607a77246bc700bc776847747cd0',
+    'skia/ext/SkDiscardableMemory_chrome.cc': '028ec434731fab83d6fe41816ff397462567f6f9215a7d2aaf7c5ad04eaf5169',
     'skia/ext/SkMemory_new_handler.cpp': 'c7730069c0e1dd883c1275ee4e80bf07d98761dac57f1b7da606096ab11be732',
     'third_party/libsrtp/BUILD.gn': '47f440e684885e018658498844a0ed45df689a511425e0adb3ed9c99a01f4ca8',
     'third_party/skia/src/ports/SkFontMgr_custom.cpp': 'cf188c76632d355fd8def61a994db11dabcfb909e16ac041a8d87e84ca553698',
@@ -1353,6 +1355,7 @@ INPUTS = {
 }
 
 ADDITIONS = {
+    'skia/ext/gtos_discardable_pixels.h': 'skia/gtos_discardable_pixels.h',
     'chrome/browser/first_run/first_run_internal_gtos.cc': 'chrome/first_run_internal_gtos.cc',
     'chrome/browser/ui/views/frame/browser_desktop_window_tree_host_gtos.cc': 'chrome/browser_desktop_window_tree_host_gtos.cc',
     'chrome/browser/process_singleton_gtos.cc': 'chrome/process_singleton_gtos.cc',

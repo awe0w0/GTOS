@@ -101,7 +101,7 @@ def exercise(view, output, mode, rounds):
         frame().save(output / ('steady-' + name + '.png'))
         opened.append(name)
         if not rounds:
-            scenario = {'--windows': transient_windows, '--media': game_and_video,
+            scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
                         '--history': restore_history, '--reload': reload_tabs}[mode]
             yield from scenario(view, frame, send, ready, output)
             send(CTRL, ord('w'))
@@ -165,6 +165,38 @@ def navigate(send, url):
 
 def navigate_html(send, html):
     yield from navigate(send, 'data:text/html,' + html)
+
+
+def large_images(view, frame, send, ready, output):
+    # Encode a real opaque PNG for every click. Check the rendered pixels,
+    # not just onload. The first two RGBA images need 1023 and 1024 pages.
+    page = ('<body%20bgcolor=silver%20onerror="document.body.innerText=event"'
+            '%20onload="a=Array(1023,1024,2048);p=Array(\'teal\',\'lime\',\'red\');document.body.click()"'
+            '%20onclick="a.push(c.height=a.shift());g=c.getContext(\'2d\');'
+            'p.push(g.fillStyle=p.shift());g.fillRect(0,0,1024,c.height);i.src=c.toDataURL()">'
+            '<img%20id=i><canvas%20hidden%20id=c%20width=1024>')
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 40, 'new-images')
+    yield 1
+    # Avoid the VNC server synthesizing Shift releases for lowercase keysyms.
+    yield from navigate_html(send, ''.join('%%%02x' % ord(c) if c.isupper() else c for c in page))
+    colors = ((0, 128, 128), (0, 255, 0), (255, 0, 0))
+    for i in range(9):
+        if i:
+            yield from click_page(view)
+        color = colors[i % 3]
+
+        def matches(image):
+            return image.crop((427, 344, 581, 446)).getextrema() == tuple((v, v) for v in color)
+
+        yield from ready(matches, 60, 'pixels-%d' % i)
+        send(CTRL, ord('1'))
+        yield from ready(lambda im: visible(im) == 'news', 30, 'news-%d' % i)
+        send(CTRL, ord('2'))
+        yield from ready(matches, 30, 'returned-%d' % i)
+        yield 1
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: visible(im) == 'news', 30, 'images-closed')
 
 
 def restore_history(view, frame, send, ready, output):
@@ -537,6 +569,8 @@ def run(output, mode):
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
+    elif mode == '--pixels':
+        print('Nine PNG draws across the shared memory boundary and cleanup passed')
     elif mode == '--history':
         print('Back, forward, tab restore with history and cleanup passed')
     elif mode == '--mixed':
@@ -556,7 +590,7 @@ def run(output, mode):
 if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
-            None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history'):
+            None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history', '--pixels'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
-                         '[--windows | --previews | --soak | --mixed | --media | --reload | --history]')
+                         '[--windows | --previews | --soak | --mixed | --media | --reload | --history | --pixels]')
     run(Path(sys.argv[1]).resolve(), mode)

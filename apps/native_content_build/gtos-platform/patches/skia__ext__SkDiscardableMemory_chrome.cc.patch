@@ -1,0 +1,98 @@
+--- a/skia/ext/SkDiscardableMemory_chrome.cc
++++ b/skia/ext/SkDiscardableMemory_chrome.cc
+@@ -13,3 +13,78 @@
+ #include "base/memory/discardable_memory_allocator.h"
++
++#if BUILDFLAG(IS_GTOS)
++#include <process/shared_memory_abi.h>
++
++#include "base/no_destructor.h"
++#include "base/trace_event/process_memory_dump.h"
++#include "skia/ext/gtos_discardable_pixels.h"
++#include "third_party/skia/src/lazy/SkDiscardableMemoryPool.h"
++
++namespace {
++
++// Keep the Chrome wrapper even for process-local pixels: Skia tracing expects
++// every discardable it sees to be a SkDiscardableMemoryChrome.
++class GtosPooledPixels final : public base::DiscardableMemory {
++ public:
++  GtosPooledPixels(std::unique_ptr<SkDiscardableMemory> memory, size_t bytes)
++      : memory_(std::move(memory)), bytes_(bytes) {}
++
++  bool Lock() override { return memory_ && memory_->lock(); }
++  void Unlock() override { memory_->unlock(); }
++  void* data() const override { return memory_->data(); }
++  void DiscardForTesting() override { memory_.reset(); }
++
++  base::trace_event::MemoryAllocatorDump* CreateMemoryAllocatorDump(
++      const char* name,
++      base::trace_event::ProcessMemoryDump* pmd) const override {
++    using Dump = base::trace_event::MemoryAllocatorDump;
++    auto* dump = pmd->CreateAllocatorDump(name);
++    dump->AddScalar(Dump::kNameSize, Dump::kUnitsBytes, bytes_);
++    return dump;
++  }
++
++ private:
++  std::unique_ptr<SkDiscardableMemory> memory_;
++  const size_t bytes_;
++};
++
++}  // namespace
++
++namespace skia {
++
++std::unique_ptr<base::DiscardableMemory> AllocateGtosPixels(
++    size_t bytes,
++    base::OnceClosure on_no_memory) {
++  if (!bytes) {
++    return nullptr;
++  }
++  // DiscardableSharedMemory adds a state page to the rounded payload.
++  // A 1024 x 1024 RGBA bitmap alone already fills one GTOS object.
++  if (bytes <= GTOS_SHARED_MEMORY_MAX_BYTES - GTOS_SHARED_MEMORY_PAGE_BYTES) {
++    auto* allocator = base::DiscardableMemoryAllocator::GetInstance();
++    if (auto shared = allocator->AllocateLockedDiscardableMemory(bytes)) {
++      return shared;
++    }
++  }
++
++  // Only this process reads these pixels. Avoid a contiguous physical extent
++  // in the browser. The pool purges unlocked entries above this budget.
++  static const base::NoDestructor<sk_sp<SkDiscardableMemoryPool>> pool(
++      SkDiscardableMemoryPool::Make(16u * 1024 * 1024));
++  std::unique_ptr<SkDiscardableMemory> memory((*pool)->create(bytes));
++  if (!memory) {
++    std::move(on_no_memory).Run();
++    base::DiscardableMemoryAllocator::GetInstance()->ReleaseFreeMemory();
++    (*pool)->dumpPool();
++    memory.reset((*pool)->create(bytes));
++    if (!memory) {
++      return nullptr;
++    }
++  }
++  return std::make_unique<GtosPooledPixels>(std::move(memory), bytes);
++}
++
++}  // namespace skia
++#endif  // BUILDFLAG(IS_GTOS)
+-
++
+ SkDiscardableMemoryChrome::~SkDiscardableMemoryChrome() = default;
+@@ -40,8 +115,15 @@
+ SkDiscardableMemory* SkDiscardableMemory::Create(size_t bytes) {
++#if BUILDFLAG(IS_GTOS)
++  auto discardable = skia::AllocateGtosPixels(bytes, base::DoNothing());
++  if (!discardable) {
++    return nullptr;
++  }
++#else
+   // TODO(crbug.com/40111713): Make the caller handle a nullptr return value,
+   // and do not die when the allocation fails.
+   auto discardable = base::DiscardableMemoryAllocator::GetInstance()
+                          ->AllocateLockedDiscardableMemoryWithRetryOrDie(
+                              bytes, base::DoNothing());
++#endif
+   return new SkDiscardableMemoryChrome(std::move(discardable));
+ }

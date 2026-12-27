@@ -1,0 +1,37 @@
+--- a/cc/tiles/software_image_decode_cache_utils.cc
++++ b/cc/tiles/software_image_decode_cache_utils.cc
+@@ -24,4 +24,9 @@
+ #include "ui/gfx/geometry/skia_conversions.h"
+-
++
++#if BUILDFLAG(IS_GTOS)
++#include "base/numerics/checked_math.h"
++#include "skia/ext/gtos_discardable_pixels.h"
++#endif
++
+ namespace cc {
+ namespace {
+@@ -79,8 +84,23 @@
+   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("cc.debug"), "AllocateDiscardable");
++#if BUILDFLAG(IS_GTOS)
++  // On IA32 the two plane sizes must also fit when combined.
++  size_t size = 0;
++  if (!base::CheckAdd(
++           base::CheckMul(info.minRowBytes64(), info.height()),
++           base::CheckMul(gainmap_info.minRowBytes64(), gainmap_info.height()))
++           .AssignIfValid(&size)) {
++    return;
++  }
++  memory = skia::AllocateGtosPixels(size, std::move(on_no_memory));
++  if (!memory) {
++    return;
++  }
++#else
+   size_t size = info.minRowBytes() * info.height() +
+                 gainmap_info.minRowBytes() * gainmap_info.height();
+   memory = base::DiscardableMemoryAllocator::GetInstance()
+                ->AllocateLockedDiscardableMemoryWithRetryOrDie(
+                    size, std::move(on_no_memory));
++#endif
+   if (!memory->data()) {
+     return;
