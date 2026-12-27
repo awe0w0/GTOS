@@ -42,6 +42,41 @@ class ViewerTest(unittest.TestCase):
         for timer in self.win.tk.call('after', 'info'):
             self.win.after_cancel(timer)
 
+    def test_refresh_and_resize(self):
+        from PIL import Image, ImageTk
+        canvas = self.scope['canvas']
+        room = [160, 120]
+        with mock.patch.object(canvas, 'winfo_width', side_effect=lambda: room[0]), \
+                mock.patch.object(canvas, 'winfo_height', side_effect=lambda: room[1]), \
+                mock.patch.object(self.win, 'after'):
+            def draw(number, size=(80, 60)):
+                image = Image.new('RGB', size, (number % 256, 172, 221))
+                image.putpixel((0, 0), (128, 28, 220))
+                self.scope['latest'] = number, image
+                self.scope['draw']()
+                item, = canvas.find_withtag('screen')
+                photo = self.scope['photo']
+                self.assertEqual(canvas.itemcget(item, 'image'), str(photo))
+                target = self.scope['transform'][2:4]
+                expected = image.resize(target, Image.Resampling.BILINEAR)
+                self.assertEqual(ImageTk.getimage(photo).convert('RGB').tobytes(), expected.tobytes())
+                return item, photo
+
+            first = draw(1)
+            for i in range(2, 66):
+                self.assertEqual(draw(i), first)
+            room[0] += 40
+            self.assertEqual(draw(66), first)
+            self.assertEqual(canvas.coords(first[0]), [20, 0])
+            room[1] += 30
+            second = draw(67)
+            self.assertNotEqual(second, first)
+            self.assertEqual(canvas.coords(second[0]), [0, 0])
+            self.assertEqual(draw(68, (200, 150)), second)
+            self.assertEqual(self.scope['transform'], (0, 0, 200, 150, 200, 150))
+            self.assertNotEqual(draw(69, (200, 100)), second)
+            self.assertEqual(self.scope['transform'], (0, 25, 200, 100, 200, 100))
+
     def test_hover_drag_and_release(self):
         def event(x):
             return SimpleNamespace(num=1, x=x, y=234)

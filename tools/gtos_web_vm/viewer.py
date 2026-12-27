@@ -279,9 +279,14 @@ def draw():
             left, top = (room[0] - target[0]) // 2, (room[1] - target[1]) // 2
             transform = (left, top, target[0], target[1], width, height)
             scaled = screen if target == screen.size else screen.resize(target, Image.Resampling.BILINEAR)
-            photo = ImageTk.PhotoImage(scaled)
-            canvas.delete('screen')
-            canvas.create_image(left, top, anchor='nw', image=photo, tags='screen')
+            if photo is None or (photo.width(), photo.height()) != target:
+                photo = ImageTk.PhotoImage(scaled)
+                canvas.delete('screen')
+                canvas.create_image(left, top, anchor='nw', image=photo, tags='screen')
+            else:
+                photo.paste(scaled)
+                if displayed[1] != room:
+                    canvas.coords('screen', left, top)
             displayed = signature
             if screen.size != previous_size:
                 previous_size = screen.size

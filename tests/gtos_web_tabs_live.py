@@ -95,23 +95,14 @@ def exercise(view, output, mode, rounds):
             yield 2
             yield from ready(new_tab_surface, 60, 'blank-' + name)
         yield 1
-        send(CTRL, ord('l'))
-        yield .6
-        for char in url:
-            if char == ':':
-                send(0xffe1, ord(char))
-                yield .45
-            else:
-                send(ord(char))
-                yield .22
-        send(0xff0d)
+        yield from navigate(send, url)
         yield from ready(lambda image: visible(image) == name, 105, 'first-' + name)
         yield 8
         frame().save(output / ('steady-' + name + '.png'))
         opened.append(name)
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video,
-                        '--reload': reload_tabs}[mode]
+                        '--history': restore_history, '--reload': reload_tabs}[mode]
             yield from scenario(view, frame, send, ready, output)
             send(CTRL, ord('w'))
             yield 45
@@ -135,6 +126,11 @@ def exercise(view, output, mode, rounds):
                 if i in (0, rounds - 1) or i % 50 == 0:
                     frame().save(output / ('switch-%d-%s.png' % (i, name)))
                 yield .25
+            if mode == '--mixed' and (i + 1) % 50 == 0:
+                # Exercise renderer creation and teardown without repeatedly
+                # reloading public sites. Keep the original tabs alive.
+                with (output / 'reload.tsv').open('x' if i == 49 else 'a', encoding='ascii') as log:
+                    yield from reload_tab(view, frame, send, ready, opened[-1], i + 1, log)
     while len(opened) > 1:
         name = opened.pop()
         send(CTRL, ord('w'))
@@ -154,17 +150,48 @@ def pointer_at(view, px, py):
 CLICK_PAGE = '<body%20bgcolor=teal%20onclick="this.style.background=\'lime\'">'
 
 
-def navigate_html(send, html):
+def navigate(send, url):
     send(CTRL, ord('l'))
     yield .6
-    for ch in 'data:text/html,' + html:
-        if ch in ':<>"%':
+    for ch in url:
+        if ch in ':<>"%()':
             send(0xffe1, ord(ch))
             yield .45
         else:
             send(ord(ch))
             yield .22
     send(0xff0d)
+
+
+def navigate_html(send, html):
+    yield from navigate(send, 'data:text/html,' + html)
+
+
+def restore_history(view, frame, send, ready, output):
+    def page(name, label):
+        yield from ready(lambda im: visible(im) == name, 100, label)
+        yield 3
+        if visible(frame()) != name:
+            raise RuntimeError('Page lost after ' + label)
+
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 40, 'history-tab')
+    for name in ('blog', 'go'):
+        yield from navigate(send, PAGES[name][0])
+        yield from page(name, 'visit-' + name)
+
+    # Exercise history both before and after restoring a closed tab. Going
+    # back must show the preceding document in that tab, not the news tab.
+    for index in range(2):
+        if index:
+            send(CTRL, 0xffe1, ord('T'))
+            yield from page('go', 'restored')
+        send(0xffe9, 0xff51)
+        yield from page('blog', 'back-%d' % index)
+        send(0xffe9, 0xff53)
+        yield from page('go', 'forward-%d' % index)
+        send(CTRL, ord('w'))
+        yield from page('news', 'closed-history-%d' % index)
 
 
 def click_page(view):
@@ -184,6 +211,12 @@ def new_tab_surface(image):
 
 
 def reload_tabs(view, frame, send, ready, output):
+    with (output / 'reload.tsv').open('x', encoding='ascii') as timings:
+        for i in range(12):
+            yield from reload_tab(view, frame, send, ready, 'news', i, timings)
+
+
+def reload_tab(view, frame, send, ready, original, i, timings):
     # A reload of an unmodified page could look identical even if ignored.
     # Change the DOM first, then require the original colour to return.
     def teal(image):
@@ -192,30 +225,28 @@ def reload_tabs(view, frame, send, ready, output):
     def lime(image):
         return image.crop((410, 350, 585, 440)).getextrema() == ((0, 0), (255, 255), (0, 0))
 
-    with (output / 'reload.tsv').open('x', encoding='ascii') as timings:
-        for i in range(12):
-            if visible(frame()) != 'news':
-                raise RuntimeError('Lost the original tab')
-            start = time.monotonic()
-            send(CTRL, ord('t'))
-            yield from ready(new_tab_surface, 40, 'new-%d' % i)
-            opened = time.monotonic() - start
-            yield 1
-            yield from navigate_html(send, CLICK_PAGE)
-            yield from ready(teal, 45, 'loaded-%d' % i)
-            yield 1
-            yield from click_page(view)
-            yield from ready(lime, 20, 'changed-%d' % i)
-            start = time.monotonic()
-            send(CTRL, ord('r'))
-            yield from ready(teal, 45, 'reloaded-%d' % i)
-            refreshed = time.monotonic() - start
-            start = time.monotonic()
-            send(CTRL, ord('w'))
-            yield from ready(lambda im: visible(im) == 'news', 40, 'closed-%d' % i)
-            closed = time.monotonic() - start
-            print(i, opened, refreshed, closed, sep='\t', file=timings, flush=True)
-            yield 1
+    if visible(frame()) != original:
+        raise RuntimeError('Lost the original tab')
+    start = time.monotonic()
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 40, 'new-%d' % i)
+    opened = time.monotonic() - start
+    yield 1
+    yield from navigate_html(send, CLICK_PAGE)
+    yield from ready(teal, 45, 'loaded-%d' % i)
+    yield 1
+    yield from click_page(view)
+    yield from ready(lime, 20, 'changed-%d' % i)
+    start = time.monotonic()
+    send(CTRL, ord('r'))
+    yield from ready(teal, 45, 'reloaded-%d' % i)
+    refreshed = time.monotonic() - start
+    start = time.monotonic()
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: visible(im) == original, 40, 'closed-%d' % i)
+    closed = time.monotonic() - start
+    print(i, opened, refreshed, closed, sep='\t', file=timings, flush=True)
+    yield 1
 
 
 def tab_previews(view, send, ready):
@@ -319,16 +350,7 @@ def transient_windows(view, frame, send, ready, output):
     send(CTRL, ord('t'))
     yield 2
     yield from ready(new_tab_surface, 40, 'popup-tab')
-    send(CTRL, ord('l'))
-    yield .6
-    for ch in url:
-        if ch in ':<>"%()':
-            send(0xffe1, ord(ch))
-            yield .45
-        else:
-            send(ord(ch))
-            yield .22
-    send(0xff0d)
+    yield from navigate(send, url)
     yield from ready(opener, 40, 'popup-source')
     yield 1
     view['mouse'](point(317, 390), True)
@@ -394,16 +416,7 @@ def game_and_video(view, frame, send, ready, output):
         send(CTRL, ord('t'))
         yield 2
         yield from ready(new_tab_surface, 60, label + '-tab')
-        send(CTRL, ord('l'))
-        yield .6
-        for ch in url:
-            if ch == ':':
-                send(0xffe1, ord(ch))
-                yield .45
-            else:
-                send(ord(ch))
-                yield .22
-        send(0xff0d)
+        yield from navigate(send, url)
 
     def news(image):
         return visible(image) == 'news'
@@ -471,7 +484,7 @@ def run(output, mode):
     import tkinter
     from tkinter import messagebox
 
-    rounds = {None: ROUNDS, '--soak': SOAK_ROUNDS}.get(mode, 0)
+    rounds = {None: ROUNDS, '--soak': SOAK_ROUNDS, '--mixed': SOAK_ROUNDS}.get(mode, 0)
     output.mkdir()
     loop = tkinter.Tk.mainloop
     failures = []
@@ -524,6 +537,14 @@ def run(output, mode):
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
+    elif mode == '--history':
+        print('Back, forward, tab restore with history and cleanup passed')
+    elif mode == '--mixed':
+        events = (output / 'reload.tsv').read_text(encoding='ascii').splitlines()
+        if [int(line.split()[0]) for line in events] != list(range(50, rounds + 1, 50)):
+            raise RuntimeError('Missing open/reload/close sequence')
+        print('Seven sites, %d switches, %d reload cycles and cleanup passed' %
+              (len(PAGES) * rounds, len(events)))
     elif mode == '--previews':
         print('Initial preview, live refresh, navigation and cleanup passed')
     elif mode == '--windows':
@@ -534,7 +555,8 @@ def run(output, mode):
 
 if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
-    if len(sys.argv) not in (2, 3) or mode not in (None, '--windows', '--previews', '--soak', '--media', '--reload'):
+    if len(sys.argv) not in (2, 3) or mode not in (
+            None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
-                         '[--windows | --previews | --soak | --media | --reload]')
+                         '[--windows | --previews | --soak | --mixed | --media | --reload | --history]')
     run(Path(sys.argv[1]).resolve(), mode)
