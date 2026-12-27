@@ -58,7 +58,8 @@ def warning_minutes(elapsed):
 def check_browser_faults(lines):
     """One renderer can die while the main process still shuts down cleanly."""
     faults = (b'NATIVE USER FAULT', b'CONTENT SHELL FAULT', b'V8 javascript OOM',
-              b'V8 process OOM', b':FATAL:')
+              b'V8 process OOM', b':FATAL:', b'GTOS Mojo frame exceeds the channel budget',
+              b'GTOS Mojo outgoing queue exhausted')
     for line in lines:
         if any(marker in line for marker in faults):
             raise RuntimeError('Browser fault: ' + line[:240].decode('utf-8', 'replace'))

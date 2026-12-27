@@ -41,6 +41,8 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
 
     def test_dead_renderer_despite_normal_browser_exit(self):
         for msg in (b'[308:308:ERROR:v8_oom.cc:49] V8 javascript OOM (CALL_AND_RETRY_LAST).',
+                    b'GTOS Mojo frame exceeds the channel budget: 33554516',
+                    b'GTOS Mojo outgoing queue exhausted admitting 16777216 bytes',
                     b'NATIVE USER FAULT id=00000134 vector=0000000D',
                     b'CONTENT SHELL FAULT TASK 00000134 PROCESS 00000134 PC 45813A18',
                     b'[7:7:FATAL:example.cc:12] failed'):

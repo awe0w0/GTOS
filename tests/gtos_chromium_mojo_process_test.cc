@@ -28,7 +28,9 @@
 #include "mojo/public/cpp/system/wait.h"
 
 namespace {
-constexpr size_t kPayloadBytes = 128 * 1024 + 93;
+// Large inline data used to close the transport at 16 MiB, taking the
+// renderer with it. Exercise the real pipe with a non-aligned final read.
+constexpr size_t kPayloadBytes = 21 * 1024 * 1024 + 93;
 constexpr size_t kSharedBytes = 4096;
 constexpr std::string_view kPipeName = "gtos-mojo-test";
 constexpr std::array<uint8_t, 5> kReply{0x47, 0, 0x54, 0x4f, 0x53};
@@ -233,6 +235,7 @@ int Child(const base::CommandLine& command) {
     return 26;
   }
   Say("GTOS MOJO CHILD SHARED AND PAYLOAD PASS\n");
+  ReportResult("PAYLOAD BYTES", kPayloadBytes);
   return 0;
 }
 

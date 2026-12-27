@@ -32,8 +32,11 @@
 namespace mojo::core {
 namespace {
 
-constexpr size_t kFrameLimit = 16 * 1024 * 1024;
 constexpr size_t kQueueLimit = 32 * 1024 * 1024;
+// BigBuffer falls back to inline data above the GTOS shared region limit.
+// A single message must fit the same bounded queue as a burst of small ones.
+constexpr size_t kFrameLimit = kQueueLimit;
+constexpr size_t kReusableBufferLimit = 1024 * 1024;
 constexpr size_t kDispatchBudget = 64 * 1024;
 constexpr size_t kGrantLimit = GTOS_LOOPBACK_SHARED_LIMIT;
 constexpr size_t kSmallFrameBytes = 512;
@@ -95,6 +98,9 @@ class ChannelGtos final : public Channel,
     const size_t size = message->data_num_bytes();
     RecordSentMessageMetricsSubsampled(size);
     auto handles = message->TakeHandles();
+    if (size > kFrameLimit) {
+      LOG(ERROR) << "GTOS Mojo frame exceeds the channel budget: " << size;
+    }
     if (!size || size > kFrameLimit || size > message->data_span().size() ||
         handles.size() > kGrantLimit ||
         !std::ranges::all_of(handles, [](const auto& item) {
@@ -136,6 +142,7 @@ class ChannelGtos final : public Channel,
       }
     }
     if (overflow) {
+      LOG(ERROR) << "GTOS Mojo outgoing queue exhausted admitting " << size << " bytes";
       PostFailure(Error::kDisconnected);
     } else if (post) {
       runner_->PostTask(FROM_HERE, base::BindOnce(&ChannelGtos::DrainWrites, this));
@@ -559,6 +566,10 @@ class ChannelGtos final : public Channel,
         if (received_.size() < incoming_.grants || !DispatchFrame()) {
           Fail(Error::kReceivedMalformedData);
           return;
+        }
+        // Don't retain an exceptional inline allocation for the channel's lifetime.
+        if (inbound_.capacity() > kReusableBufferLimit) {
+          std::vector<char>().swap(inbound_);
         }
         incoming_ = {};
         header_received_ = payload_received_ = 0;
