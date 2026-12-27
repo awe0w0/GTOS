@@ -795,55 +795,71 @@ bool ProcessAddressSpace::AuditFrames() const {
     }
     const uint32_t directFrameSlots = frameIndexRanges[0].count + frameIndexRanges[1].count;
     ClearIndex(layoutFrames, directFrameSlots ? directFrameSlots : slots);
-    const bool useDirectFrameIndex = directFrameSlots != 0;
-    uint32_t checkedFrames = 0;
     const Page* const records = pages;
+    if (directFrameSlots) {
+        // Index and validate a physical run at the same time. A gap in
+        // the frame numbers needs no allocator or kernel alias check.
+        for (uint32_t i = 0; i < pageCount;) {
+            const uint32_t first = records[i].frameNumber;
+            const bool high = HighFrame(first);
+            const FrameIndexRange& range = frameIndexRanges[high];
+            const uint32_t offset = first - range.first;
+            uint32_t* const owners = layoutFrames + offset + (high ? frameIndexRanges[0].count : 0);
+            const uint32_t available = range.count - offset;
+            const uint32_t limit = pageCount - i < available ? pageCount - i : available;
+            uint32_t count = 0;
+            // The range ends at or before the bank boundary. Check all
+            // frame numbers and all old owners before filling four slots.
+            while (limit - count >= 4) {
+                const Page* group = records + i + count;
+                const uint32_t frame = first + count;
+                if (group[0].frameNumber != frame || group[1].frameNumber != frame + 1
+                    || group[2].frameNumber != frame + 2 || group[3].frameNumber != frame + 3)
+                    break;
+                uint32_t* slots = owners + count;
+                if (slots[0] | slots[1] | slots[2] | slots[3]) break;
+                const uint32_t index = i + count;
+                slots[0] = index + 1;
+                slots[1] = index + 2;
+                slots[2] = index + 3;
+                slots[3] = index + 4;
+                count += 4;
+            }
+            if (!count) {
+                // A short run or an alias goes through the individual
+                // ownership check. Both records must permit sharing.
+                const uint32_t record = owners[0];
+                if (record && (!SharesFrame(records[i]) || !SharesFrame(records[record - 1])))
+                    return false;
+                owners[0] = i + 1;
+                count = 1;
+            }
+            if (!ValidDataFrameRun(first, count)) return false;
+            i += count;
+        }
+        return true;
+    }
+
+    uint32_t checkedFrames = 0;
     for (uint32_t i = 0; i < pageCount; ++i) {
         const Page& page = records[i];
-        uint32_t slot;
-        if (useDirectFrameIndex) {
-            const bool high = HighFrame(page.frameNumber);
-            slot = page.frameNumber - frameIndexRanges[high].first +
-                   (high ? frameIndexRanges[0].count : 0);
-            // Consecutive physical pages occupy consecutive slots even
-            // when the virtual mappings are fragmented. Only combine
-            // vacant slots. Repeated frames need both sharing checks.
-            uint32_t* const group = layoutFrames + slot;
-            if (pageCount - i >= 4 && directFrameSlots - slot >= 4
-                && HighFrame(page.frameNumber + 3) == high
-                && records[i + 1].frameNumber == page.frameNumber + 1
-                && records[i + 2].frameNumber == page.frameNumber + 2
-                && records[i + 3].frameNumber == page.frameNumber + 3
-                && !(group[0] | group[1] | group[2] | group[3])) {
-                group[0] = i + 1;
-                group[1] = i + 2;
-                group[2] = i + 3;
-                group[3] = i + 4;
-                i += 3;
-                continue;
+        uint32_t slot = LayoutHash(page.frameNumber, slots);
+        uint32_t count = 0;
+        while (layoutFrames[slot]) {
+            const Page& other = records[layoutFrames[slot] - 1];
+            if (other.frameNumber == page.frameNumber) {
+                if (!SharesFrame(page) || !SharesFrame(other)) return false;
+                break;
             }
-            const uint32_t record = layoutFrames[slot];
-            if (record && (!SharesFrame(page) || !SharesFrame(pages[record - 1])))
+            if (++count == slots)
                 return false;
-        } else {
-            slot = LayoutHash(page.frameNumber, slots);
-            uint32_t count = 0;
-            while (layoutFrames[slot]) {
-                const Page& other = pages[layoutFrames[slot] - 1];
-                if (other.frameNumber == page.frameNumber) {
-                    if (!SharesFrame(page) || !SharesFrame(other)) return false;
-                    break;
-                }
-                if (++count == slots)
-                    return false;
-                slot = (slot + 1) & (slots - 1);
-            }
+            slot = (slot + 1) & (slots - 1);
         }
         layoutFrames[slot] = i + 1;
-        if (!useDirectFrameIndex && i == checkedFrames) {
+        if (i == checkedFrames) {
             const uint32_t first = page.frameNumber;
             const bool high = HighFrame(first);
-            uint32_t count = 1;
+            count = 1;
             // Group only adjacent physical frames. Leaf identity and
             // permissions still have an independent check for each record.
             while (count < 64 && count < pageCount - i
@@ -857,32 +873,6 @@ bool ProcessAddressSpace::AuditFrames() const {
                 if (!ValidDataFrame(first)) return false;
             }
             checkedFrames = i + count;
-        }
-    }
-    // The direct reverse index already sorts frames and marks holes. Walk
-    // each physical bank once, even when virtual pages were mapped out of
-    // order or several validated mappings share a frame.
-    if (directFrameSlots) {
-        const uint32_t* owned = layoutFrames;
-        for (const FrameIndexRange& range : frameIndexRanges) {
-            uint32_t next = 0;
-            while (next < range.count) {
-                if (!owned[next]) { ++next; continue; }
-                const uint32_t start = next++;
-                // Each occupied slot contains a one-based record number.
-                // After subtracting one, only a hole sets the high bit.
-                static_assert(MaximumContentFileCapacityPages < 0x80000000u, "bounded frame index");
-                while (range.count - next >= 4) {
-                    const uint32_t* group = owned + next;
-                    if (((group[0] - 1) | (group[1] - 1) | (group[2] - 1) | (group[3] - 1))
-                        & 0x80000000u) break;
-                    next += 4;
-                }
-                while (next < range.count && owned[next]) ++next;
-                if (!ValidDataFrameRun(range.first + start, next - start))
-                    return false;
-            }
-            owned += range.count;
         }
     }
     return true;

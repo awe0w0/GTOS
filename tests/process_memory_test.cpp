@@ -1371,6 +1371,68 @@ namespace {
         gtos_process_memory_test_cr3 = savedDirectory;
         CHECK(first.Destroy() && used() == before);
     }
+    void contentFrameIndexRuns() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        // Leave a gap before the second run. The tail of the first run
+        // must not borrow pages from the beginning of the second.
+        CHECK(first.MapNewRange(UserBase, 11 * 4096, false));
+        uint32_t gap = 0;
+        CHECK(frames.allocateContiguous(13, gap));
+        const uint32_t next = UserBase + 11 * 4096;
+        CHECK(first.MapNewRange(next, 33 * 4096, false));
+        CHECK(frames.freeContiguous(gap, 13));
+        CHECK(first.Seal() && ProcessMemoryTest::DirectFrameIndex(first));
+        const uint32_t start = ProcessMemoryTest::DataFrame(first, next);
+        CHECK(start == gap + 13 * 4096);
+        for (uint32_t i = 0; i < 44; ++i)
+            CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase + i * 4096));
+
+        // Check every position in a group, the group boundary and the
+        // final singleton. Neither a missing allocation nor a duplicate
+        // private owner may disappear behind otherwise valid leaves.
+        const uint32_t offsets[] = {0, 1, 2, 3, 4, 15, 31, 32};
+        for (uint32_t i : offsets) {
+            const uint32_t address = next + i * 4096;
+            const uint32_t frame = ProcessMemoryTest::DataFrame(first, address);
+            CHECK(frame == start + i * 4096);
+            CHECK(frames.allocateContiguous(13, gap));
+            CHECK(frames.free(frame));
+            CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+            uint32_t restored = 0;
+            CHECK(frames.allocate(restored) && restored == frame);
+            CHECK(frames.freeContiguous(gap, 13));
+            const uint32_t other = ProcessMemoryTest::DataFrame(first, UserBase + 3 * 4096);
+            const uint32_t priorFrame = ProcessMemoryTest::ChangeFrame(first, 11 + i, other >> 12);
+            const uint64_t priorLeaf = ProcessMemoryTest::ChangeLeaf(first, address, other | 5);
+            CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+            ProcessMemoryTest::ChangeFrame(first, 11 + i, priorFrame);
+            ProcessMemoryTest::ChangeLeaf(first, address, priorLeaf);
+            CHECK(first.Seal() && ProcessMemoryTest::IndexedFrame(first, address));
+        }
+        ProcessMemoryTest::ExchangeRecords(first, 1, 40);
+        CHECK(first.Seal() && ProcessMemoryTest::IndexedFrame(first, next + 29 * 4096));
+        CHECK(first.Destroy() && used() == prior);
+
+        // An overlapping shared run is valid even when the first occupied
+        // slot is in the middle of a four-frame group. After unmapping one
+        // owner the reverse index must still resolve the surviving span.
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        uint32_t backing = 0, a = 0, b = 0, ha = 0, hb = 0;
+        CHECK(frames.allocateContiguous(12, backing));
+        CHECK(first.Seal());
+        CHECK(ProcessMemoryTest::MapShared(first, backing + 6 * 4096, 4 * 4096, true, a, ha));
+        CHECK(ProcessMemoryTest::MapShared(first, backing, 12 * 4096, true, b, hb));
+        CHECK(first.Seal() && ProcessMemoryTest::DirectFrameIndex(first));
+        fill(input, 64, 0x3e);
+        CHECK(first.CopyToUser(a, input, 64));
+        CHECK(first.CopyFromUser(output, b + 6 * 4096, 64) && all(output, 64, 0x3e));
+        CHECK(ProcessMemoryTest::UnmapShared(first, ha) && first.Seal());
+        for (uint32_t i = 0; i < 12; ++i)
+            CHECK(ProcessMemoryTest::IndexedFrame(first, b + i * 4096));
+        CHECK(ProcessMemoryTest::UnmapShared(first, hb));
+        CHECK(first.Destroy() && frames.freeContiguous(backing, 12) && used() == prior);
+    }
     void contentImageTables() {
         const uint32_t prior = used(), bytes = 512 * 4096;
         const uint32_t tables[] = {0, 31, 32, 511};
@@ -1850,6 +1912,7 @@ namespace {
         contentFrameRuns(paeKernel);
         contentRegionOrder(paeKernel);
         contentAddressIndex(paeKernel, true);
+        contentFrameIndexRuns();
         contentImageTables();
         contentImagePrefix();
         contentCommitIndex();
