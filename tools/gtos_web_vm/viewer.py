@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 
 import time
 from tkinter import messagebox, simpledialog
-from extra_sites import allow_for_session, public_name, recent_refusals
+from extra_sites import allow_for_session, public_name, recent_refusals, set_public_mode
 from web_session import HEARTBEAT_SECONDS, HoverMotion, WheelPaging, warning_minutes
 
 started = time.monotonic()
@@ -77,6 +77,37 @@ def add_site():
     if value:
         confirm_site(value, win)
     canvas.focus_set()
+
+
+def change_public_mode():
+    enabled = public_mode.get()
+    if closing or vm.poll() is not None:
+        public_mode.set(not enabled)
+        return
+    release(None)
+    if enabled and not messagebox.askokcancel('本次会话浏览公网',
+            '允许本窗口的所有标签页和后台服务连接清单外的公网 HTTPS 站点吗？\n'
+            '这也会加载第三方图片、脚本、广告等内容。请勿输入敏感信息。\n'
+            '开启后可刷新页面。取消勾选只限制新连接，关闭窗口会断开所有连接。',
+            parent=win, default=messagebox.CANCEL):
+        public_mode.set(False)
+        canvas.focus_set()
+        return
+    try:
+        set_public_mode(directory, enabled)
+        win.title(window_title())
+    except OSError as error:
+        public_mode.set(not enabled)
+        messagebox.showerror('未能更改联网范围', str(error), parent=win)
+    canvas.focus_set()
+
+
+def window_title():
+    minutes = warning_minutes(time.monotonic() - started)
+    prefix = '公网 HTTPS · ' if public_mode.get() else ''
+    if minutes is None:
+        return prefix + title
+    return prefix + f'临时会话剩余约 {minutes} 分钟 · 请保存需要的内容 · GTOS Chromium'
 
 
 def confirm_site(value, parent):
@@ -165,6 +196,9 @@ def zoom(shortcut):
 
 menu = tk.Menu(win)
 web = tk.Menu(menu, tearoff=False)
+public_mode = tk.BooleanVar(master=win, value=False)
+web.add_checkbutton(label='本次会话浏览公网（HTTPS）', variable=public_mode,
+                    command=change_public_mode)
 web.add_command(label='临时放行站点…', command=add_site)
 web.add_command(label='最近拦截的域名…', command=blocked_sites)
 web.add_separator()
@@ -417,9 +451,8 @@ def release(_event):
 def ping():
     if closing or failure or vm.poll() is not None:
         return
-    minutes = warning_minutes(time.monotonic() - started)
-    if minutes is not None:
-        win.title(f'临时会话剩余约 {minutes} 分钟 · 请保存需要的内容 · GTOS Chromium')
+    if warning_minutes(time.monotonic() - started) is not None:
+        win.title(window_title())
     try:
         if control.exists():
             (control / 'viewer-alive').touch()

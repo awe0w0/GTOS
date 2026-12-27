@@ -4,12 +4,14 @@ from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 DOMAIN = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
+PUBLIC_MODE = b'public-https-443\n'
 
 
 def public_name(value):
     name = value.strip().lower()
     if (len(name) > 253 or not DOMAIN.fullmatch(name) or name == 'home.arpa'
-            or name.endswith(('.local', '.localhost', '.internal', '.lan', '.home.arpa'))):
+            or name.endswith(('.local', '.localhost', '.internal', '.lan', '.arpa',
+                              '.home', '.corp', '.test', '.example', '.invalid', '.onion'))):
         raise ValueError('请输入公网域名，例如 docs.python.org。请勿填写路径、端口或 IP。')
     return name
 
@@ -35,6 +37,27 @@ def read_extra(path):
                 raise ValueError('my-sites.txt 最多支持 64 个额外域名')
             names.append(name)
     return names
+
+
+def set_public_mode(directory, enabled):
+    """Only the local viewer can opt this session into public browsing."""
+    path = directory / 'public-https.enabled'
+    if enabled:
+        with path.open('xb') as marker:
+            marker.write(PUBLIC_MODE)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def session_domains(directory, requested):
+    """Grant only the parsed hostname. DNS and peer checks still apply."""
+    name = public_name(requested)
+    marker = directory / 'public-https.enabled'
+    if not marker.is_symlink() and marker.is_file():
+        with marker.open('rb') as stream:
+            if stream.read(len(PUBLIC_MODE) + 1) == PUBLIC_MODE:
+                return [name]
+    return read_extra(directory / 'allowed-sites.txt')
 
 
 def allow_for_session(directory, domain):

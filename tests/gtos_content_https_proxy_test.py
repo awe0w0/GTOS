@@ -121,6 +121,46 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(lookup.await_count, 3)
                     dial.assert_not_called()
 
+    async def test_public_mode_checks_all_peers_and_reverts_to_site_list(self):
+        from gtos_web_vm.extra_sites import session_domains, set_public_mode
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            root = Path(directory)
+            path = str(root / 'r')
+            relay = proxy.ConnectProxy({'fixed.org'},
+                session_domains=lambda name: session_domains(root, name))
+            listener = await asyncio.start_unix_server(relay.handle, path)
+            async with listener:
+                public = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('1.1.1.1', 443))
+                private = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.168.1.1', 443))
+                with mock.patch.object(asyncio.get_running_loop(), 'getaddrinfo',
+                                       return_value=[public, private]) as lookup, \
+                        mock.patch('asyncio.open_connection') as dial:
+                    async def expect(name, status):
+                        response = await self.exchange(path, name, b'')
+                        self.assertTrue(response.startswith(b'HTTP/1.1 ' + status), response)
+
+                    await expect('docs.python.org', b'403')
+                    set_public_mode(root, True)
+                    await expect('127.0.0.1', b'403')
+                    await expect('host.local', b'403')
+                    await expect('docs.python.org', b'502')
+                    lookup.assert_awaited_once()
+                    dial.assert_not_called()
+                    lookup.return_value = [public]
+                    dial.side_effect = OSError(errno.EACCES, 'test stops before connect')
+                    await expect('docs.python.org', b'502')
+                    dial.assert_awaited_once_with('1.1.1.1', 443)
+                    set_public_mode(root, False)
+                    await expect('docs.python.org', b'403')
+                    self.assertEqual(lookup.await_count, 2)
+                    set_public_mode(root, True)
+                    # The test sandbox disallows creating symlinks. Keep the
+                    # real marker bytes but report just that path as a link.
+                    with mock.patch.object(Path, 'is_symlink',
+                                           lambda p: p.name == 'public-https.enabled'):
+                        await expect('docs.python.org', b'403')
+                    self.assertEqual(lookup.await_count, 2)
+
     async def test_launcher_exit_closes_relay_and_pending_clients(self):
         with tempfile.TemporaryDirectory(prefix='cx') as directory:
             path = Path(directory) / 'sock'

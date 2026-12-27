@@ -9,7 +9,7 @@ from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'gtos_web_vm'))
-from extra_sites import allow_for_session, read_extra, recent_refusals
+from extra_sites import allow_for_session, read_extra, recent_refusals, session_domains, set_public_mode
 import web_session as session
 
 
@@ -366,6 +366,25 @@ class ExtraSitesTest(unittest.TestCase):
                     out.write(f'CONNECT_REFUSED {i}.example.com\n'.encode())
             self.assertEqual(recent_refusals(root),
                              [(f'{i}.example.com', 1) for i in range(79, 47, -1)])
+
+    def test_public_session_only_accepts_exact_marker_and_dns_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            marker = root / 'public-https.enabled'
+            name = 'www.python.org'
+            allow_for_session(root, 'example.org')
+            self.assertEqual(session_domains(root, name), ['example.org'])
+            set_public_mode(root, True)
+            self.assertEqual(session_domains(root, name), [name])
+            self.assertEqual(session_domains(root / 'another', name), [])
+            for value in ('localhost', 'app.localhost', 'files.home.arpa', 'x.local', 'git.internal',
+                          'dev.test', 'my.lan', 'x.onion', '127.0.0.1', '::1', 'site.org:993'):
+                with self.assertRaises(ValueError):
+                    session_domains(root, value)
+            marker.write_bytes(marker.read_bytes() + b'x')
+            self.assertEqual(session_domains(root, name), ['example.org'])
+            set_public_mode(root, False)
+            self.assertEqual(session_domains(root, name), ['example.org'])
 
     def test_session_additions_do_not_change_other_sessions(self):
         with tempfile.TemporaryDirectory() as temp:

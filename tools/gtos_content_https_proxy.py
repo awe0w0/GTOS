@@ -160,7 +160,7 @@ class ConnectProxy:
                 # asyncio thread on a shared filesystem while streaming media.
                 try:
                     extra = await asyncio.wait_for(
-                        asyncio.get_running_loop().run_in_executor(None, self.session_domains), 3)
+                        asyncio.get_running_loop().run_in_executor(None, self.session_domains, requested), 3)
                     if is_allowed(requested, extra):
                         name = requested
                 except (OSError, ValueError, asyncio.TimeoutError):

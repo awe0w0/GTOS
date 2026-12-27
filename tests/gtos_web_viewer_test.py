@@ -153,6 +153,29 @@ class ViewerTest(unittest.TestCase):
         wheel(-60, 0)
         self.assertFalse(self.packets)
 
+    def test_public_mode_requires_confirmation_and_can_be_revoked(self):
+        from tkinter import messagebox
+        command = '本次会话浏览公网（HTTPS）'
+        marker = self.root / 'public-https.enabled'
+        web = self.scope['web']
+        self.assertFalse(self.scope['public_mode'].get())
+        with mock.patch.object(messagebox, 'askokcancel', side_effect=[False, True]) as ask:
+            web.invoke(command)
+            self.assertFalse(marker.exists())
+            self.assertEqual(ask.call_args.kwargs['default'], messagebox.CANCEL)
+            web.invoke(command)
+            self.assertEqual(marker.read_bytes(), b'public-https-443\n')
+            self.assertIn('公网 HTTPS', self.win.title())
+            with mock.patch.object(Path, 'unlink', side_effect=OSError('busy')), \
+                    mock.patch.object(messagebox, 'showerror') as refused:
+                web.invoke(command)
+                self.assertTrue(self.scope['public_mode'].get())
+                refused.assert_called_once()
+            web.invoke(command)
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.win.title(), self.scope['title'])
+            self.assertEqual(ask.call_count, 2)
+
     def test_wide_page_menu_and_reset(self):
         self.scope['latest'] = True
         web = self.scope['web']
