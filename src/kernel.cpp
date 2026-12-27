@@ -1619,6 +1619,11 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         !nativeRuntime.AttachSharedMemory(nativeSharedMemory) ||
         !nativeRuntime.Activate(tasks, gdt, paging, frames, process::NativeFpSse2, true)))
         return false;
+    // Chromium requires CLOCK_REALTIME even before opening its first window.
+    if (chromium && !nativeRuntime.RealtimeReady()) {
+        printf("CHROMIUM BROWSER RTC UNAVAILABLE\n");
+        return false;
+    }
     if (deferred && !launchOnly) return true;
     contentShellEntered = false;
     contentShellFreeBeforeLaunch = frames.getStatistics().freeFrames;

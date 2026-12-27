@@ -42,6 +42,15 @@ class ViewerTest(unittest.TestCase):
         for timer in self.win.tk.call('after', 'info'):
             self.win.after_cancel(timer)
 
+    def test_clock_error_after_vm_exit(self):
+        vm = self.scope['vm']
+        vm.poll.return_value = vm.returncode = 1
+        (self.root / 'debugcon.log').write_bytes(b'CHROMIUM BROWSER RTC UNAVAILABLE\n')
+        self.scope['draw']()
+        canvas = self.scope['canvas']
+        item, = canvas.find_withtag('screen')
+        self.assertIn('主机时钟', canvas.itemcget(item, 'text'))
+
     def test_refresh_and_resize(self):
         from PIL import Image, ImageTk
         canvas = self.scope['canvas']

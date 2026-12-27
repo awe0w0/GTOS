@@ -17,7 +17,7 @@ if args.i386_executor is not None and (not args.i386_executor.is_absolute() or
     parser.error('--i386-executor must name an executable file by absolute path')
 repo = pathlib.Path(__file__).resolve().parents[1]
 sha = lambda p: hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
-expected_output = 'NATIVE REALTIME CALENDAR PASS vectors=4612 checks=27729\n'
+expected_output = 'NATIVE REALTIME CALENDAR PASS vectors=4612 checks=27754\n'
 matrix = [('O0-32',['-m32','-O0']),('O2-32',['-m32','-O2']),('O0-64',['-m64','-O0']),('O2-64',['-m64','-O2'])]
 if args.sanitizers:
     matrix.append(('O1-64-sanitized',['-m64','-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer']))

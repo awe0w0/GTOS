@@ -23,12 +23,6 @@ namespace {
         result = value;
         return true;
     }
-    bool Same(const NativeRtcSnapshot& a, const NativeRtcSnapshot& b) {
-        return a.second == b.second && a.minute == b.minute && a.hour == b.hour
-            && a.day == b.day && a.month == b.month && a.year == b.year
-            && a.century == b.century && a.format == b.format
-            && a.divider == b.divider && a.valid == b.valid;
-    }
 }
 #ifdef GTOS_NATIVE_RUNTIME_HOST_TEST
 // The CMOS is read through port I/O, which a host cannot execute. False is the production answer for "no usable RTC", so
@@ -38,15 +32,10 @@ bool gtos::process::ReadNativeRtc(NativeRtcSnapshot& result) { (void)result; ret
 bool gtos::process::ReadNativeRtc(NativeRtcSnapshot& result) {
     memory::InterruptGuard guard;
     Port8Bit index(0x70), data(0x71);
-    for (uint32_t attempt = 0; attempt < 1024; ++attempt) {
-        NativeRtcSnapshot first, second;
-        uint64_t epoch;
-        if (Sample(index, data, first) && Sample(index, data, second)
-            && Same(first, second) && NativeRealtimeClock::Decode(second, epoch)) {
-            result = second;
-            return true;
-        }
-    }
-    return false;
+    return NativeRealtimeClock::ReadStable([&](NativeRtcSnapshot& value) {
+        if (Sample(index, data, value)) return true;
+        asm volatile("pause");
+        return false;
+    }, result);
 }
 #endif

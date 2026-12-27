@@ -9,6 +9,12 @@ namespace gtos {
         struct NativeRtcSnapshot {
             uint8_t second, minute, hour, day, month, year, century;
             uint8_t format, divider, valid;
+            bool operator==(const NativeRtcSnapshot& other) const {
+                return second == other.second && minute == other.minute && hour == other.hour
+                    && day == other.day && month == other.month && year == other.year
+                    && century == other.century && format == other.format
+                    && divider == other.divider && valid == other.valid;
+            }
         };
         // BSP boot context with IF clear; never called from a user syscall.
         bool ReadNativeRtc(NativeRtcSnapshot& result);
@@ -42,6 +48,36 @@ namespace gtos {
             NativeRealtimeClock& operator=(const NativeRealtimeClock&);
         public:
             NativeRealtimeClock() : epochMicroseconds(0), monotonicAnchor(0), ready(false) {}
+            bool Ready() const { return ready; }
+            // An update-in-progress poll can complete much faster than a full
+            // CMOS snapshot. Give busy polls their own bounded budget at boot.
+            template <class Sample>
+            static bool ReadStable(Sample sample, NativeRtcSnapshot& result) {
+                uint32_t busy = 0, complete = 0;
+                NativeRtcSnapshot previous = {};
+                bool havePrevious = false;
+                while (busy < 16384 && complete < 1024) {
+                    NativeRtcSnapshot current;
+                    if (!sample(current)) {
+                        ++busy;
+                        havePrevious = false;
+                        continue;
+                    }
+                    ++complete;
+                    if (havePrevious && current == previous) {
+                        uint64_t epoch;
+                        if (Decode(current, epoch)) {
+                            result = current;
+                            return true;
+                        }
+                        havePrevious = false;
+                        continue;
+                    }
+                    previous = current;
+                    havePrevious = true;
+                }
+                return false;
+            }
             static bool Decode(const NativeRtcSnapshot& rtc, uint64_t& epoch) {
                 if (!(rtc.valid & 0x80) || (rtc.divider & 0xF0) != 0x20
                     || (rtc.format & 0x81)) return false;

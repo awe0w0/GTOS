@@ -27,13 +27,14 @@ def prepare_disk(source, destination, expected):
         with source.open('rb') as image, destination.open('xb') as copy:
             created = True
             shutil.copyfileobj(image, copy, 1024 * 1024)
-        destination.chmod(0o444)
         digest = hashlib.sha256()
         with destination.open('rb') as copy:
             for chunk in iter(lambda: copy.read(1024 * 1024), b''):
                 digest.update(chunk)
         if destination.stat().st_size != size or digest.hexdigest() != expected['sha256']:
             raise ValueError('Chromium resource disk copy failed verification')
+        # Windows cannot unlink a read-only copy if verification fails.
+        destination.chmod(0o444)
         return True
     except (OSError, ValueError) as error:
         if created:
@@ -120,8 +121,20 @@ def warning_minutes(elapsed):
     return max(0, math.ceil(remaining / 60))
 
 
+def check_browser_status(lines):
+    """Keep other tabs usable if a single renderer reports a failure."""
+    for line in lines:
+        if line == b'CHROMIUM BROWSER RTC UNAVAILABLE':
+            raise RuntimeError('Browser clock unavailable')
+        if (line in (b'CHROMIUM BROWSER LIMITED', b'CHROMIUM BROWSER CLEANUP FAIL') or
+                (line.startswith(b'CHROMIUM BROWSER EXIT ') and
+                 line != b'CHROMIUM BROWSER EXIT 00000000')):
+            raise RuntimeError('Browser stopped: ' + line[:120].decode('ascii', 'replace'))
+
+
 def check_browser_faults(lines):
     """One renderer can die while the main process still shuts down cleanly."""
+    check_browser_status(lines)
     faults = (b'CONTENT AP SCHEDULER UNAVAILABLE', b'WORKER POOL LIMITED',
               b'NATIVE USER FAULT', b'CONTENT SHELL FAULT', b'V8 javascript OOM',
               b'V8 process OOM', b'GTOS CONTENT HEAP FAIL', b':FATAL:',
@@ -190,13 +203,30 @@ def verify_browser_exit(lines, *, require_high=False, require_workers=False):
             raise RuntimeError('Guest high pages not reclaimed')
 
 
-def watch_viewer(control, proc):
+def watch_viewer(control, proc, log):
     """Only a changing heartbeat counts. A stale file must not pin QEMU."""
     beat = control / 'viewer-alive'
     last = None
     start = time.monotonic()
     deadline = start + VIEWER_TIMEOUT
-    while not (control / 'close').exists():
+    position = 0
+    pending = b''
+    while True:
+        # QEMU appends to a private file. A register value or line ending can
+        # straddle two polls, so act on complete records only.
+        try:
+            with log.open('rb') as stream:
+                stream.seek(position)
+                fresh = stream.read(65536)
+                position = stream.tell()
+        except FileNotFoundError:
+            fresh = b''
+        if fresh:
+            *lines, pending = (pending + fresh).split(b'\n')
+            check_browser_status(line.rstrip(b'\r') for line in lines)
+            pending = pending[:256]
+        if (control / 'close').exists():
+            return 'closed'
         if proc.poll() is not None:
             raise RuntimeError('QEMU stopped unexpectedly')
         now = time.monotonic()
@@ -212,4 +242,3 @@ def watch_viewer(control, proc):
         elif now >= deadline:
             raise RuntimeError('No local viewer heartbeat')
         time.sleep(.5)
-    return 'closed'

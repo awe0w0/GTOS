@@ -1,10 +1,10 @@
 # 原生 RTC/PIT UTC 读取
 
-这是 32 位原生进程的独立只读扩展。它为 Chromium/V8 的后续时间接口提供真实内核服务，
-尚未接入完整 V8 Isolate 或浏览器。原有 CLOCK_READ 仍只支持单调时钟；其 REALTIME 选择仍返回 -38。
+这是 32 位原生进程的独立只读扩展。正式 Chromium 使用此接口获取 UTC，首次启动前检查时钟是否就绪。
+原有 CLOCK_READ 仍只支持单调时钟，其 REALTIME 选择仍返回 -38。
 
 内核在 BSP 激活原生运行时、IF 清除时，只读取 PC CMOS 的日期、模式和有效位。
-连续两份快照必须一致，期间不能出现更新进行标志。最多尝试 1024 次；不写 CMOS 数据或模式。
+连续两份快照必须一致，期间不能出现更新进行标志。最多允许 1024 次完整采样和 16384 次忙或中断的采样，不写 CMOS 数据或模式。
 接受 BCD/二进制、12/24 小时格式，采用 Gregorian 闰年规则，支持 1970–9999 年。
 世纪来自寄存器 0x32；要求有效电池位、运行中的 32kHz 分频模式，拒绝 SET/DST 和非法日期。
 此 PC 配置要求 CMOS 由平台按 UTC 初始化；内核无法从寄存器判断当地时区。
@@ -33,7 +33,7 @@ source=1 表示 CMOS/PIT；capabilities=15 明确包含 RTC 已验证、UTC、�
     CXX=/absolute/path/to/g++ python3 tests/native_realtime_calendar.py /fresh/calendar --sanitizers
     CXX=/absolute/path/to/g++ python3 tools/verify-native-realtime.py /fresh/guest
 
-日历测试由 Python datetime/calendar 独立生成 4612 个向量，每个构建执行 27729 项检查；
+日历测试由 Python datetime/calendar 独立生成 4612 个向量，连同采样边界每个构建执行 27754 项检查。
 O0/O2 i386 测试无 libc 链接，64 位测试支持 ASan/UBSan。它只验证纯整数逻辑，
 实际 CPL3/syscall/PIT/回收证据由来宾入口提供。
 

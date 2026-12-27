@@ -239,7 +239,38 @@ class SessionTest(unittest.TestCase):
                     os.utime(beat, (self.now, self.now))
 
             clock.sleep.side_effect = step
-            return session.watch_viewer(root, guest)
+            return session.watch_viewer(root, guest, root / 'debugcon.log')
+
+    def test_main_browser_crash_even_with_successful_reap(self):
+        def crash(now, root):
+            with (root / 'debugcon.log').open('ab') as log:
+                log.write(b'CHROMIUM BROWSER EXIT 4800' if now == session.HEARTBEAT_SECONDS else
+                          b'0021\r\nCHROMIUM BROWSER CLEANUP PASS\n')
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, '48000021'):
+            self.watch(crash)
+        self.assertEqual(self.now, session.HEARTBEAT_SECONDS * 2)
+
+    def test_clock_failure_visible_in_both_modes(self):
+        lines = [b'CHROMIUM BROWSER RTC UNAVAILABLE', b'CHROMIUM BROWSER LIMITED']
+        with self.assertRaisesRegex(RuntimeError, 'clock'):
+            session.check_browser_faults(lines)
+
+        def unavailable(now, root):
+            (root / 'debugcon.log').write_bytes(b'\n'.join(lines) + b'\n')
+            (root / 'close').touch()
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, 'clock'):
+            self.watch(unavailable)
+
+    def test_renderer_error_does_not_kill_other_tabs(self):
+        session.check_browser_status([b'[2:2:FATAL:renderer]', b'CHROMIUM CHILD EXIT 00000005',
+                                      b'CHROMIUM BROWSER EXIT 00000000'])
+        for line in [b'CHROMIUM BROWSER LIMITED', b'CHROMIUM BROWSER CLEANUP FAIL']:
+            with self.assertRaises(RuntimeError):
+                session.check_browser_status([line])
 
     def test_active_viewer_survives_old_deadline_and_expires_once(self):
         self.assertEqual(self.watch(lambda now, root: True), 'expired')

@@ -150,7 +150,7 @@ with (work/'qemu.log').open('xb') as output:
             smoke(proc)
         else:
             watch = runpy.run_path(str(Path(__file__).with_name('web_session.py')))['watch_viewer']
-            reason = watch(control, proc)
+            reason = watch(control, proc, log)
             print('GTOS viewer', reason, flush=True)
             (work/'session-end.txt').write_text(reason, encoding='ascii')
     finally:

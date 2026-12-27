@@ -229,6 +229,7 @@ namespace gtos { namespace process {
         bool Activate(TaskManager&, GlobalDescriptorTable&, memory::KernelPaging&,
                       memory::PhysicalMemoryManager&, NativeFpPolicy = NativeFpDisabled,
                       bool enableThreads = false);
+        bool RealtimeReady() const { return realtime.Ready(); }
         bool Create(const NativeImage&, uint32_t& id);
         // Validated static ET_EXEC only. The trusted source is consumed/copied
         // synchronously and is not retained. Stack+guards cannot overlap loads.

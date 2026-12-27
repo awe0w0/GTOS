@@ -254,8 +254,13 @@ def draw():
     if vm.poll() is not None:
         end = directory / 'session-end.txt'
         expired = vm.returncode == 0 and end.is_file() and end.read_text() == 'expired'
-        text = ('本次临时会话已到时。请重新启动 GTOS。' if expired else
-                '虚拟机已停止，请查看 ' + str(directory / 'launch.log'))
+        log = directory / 'debugcon.log'
+        if expired:
+            text = '本次临时会话已到时。请重新启动 GTOS。'
+        elif log.is_file() and b'CHROMIUM BROWSER RTC UNAVAILABLE' in log.read_bytes().splitlines():
+            text = 'GTOS 无法读取有效日期和时间。请检查主机时钟后重新启动。'
+        else:
+            text = '虚拟机已停止，请查看 ' + str(directory / 'launch.log')
         canvas.delete('screen')
         canvas.create_text(canvas.winfo_width()//2, canvas.winfo_height()//2,
                            text=text, fill='white', width=max(200,canvas.winfo_width()-80), tags='screen')
