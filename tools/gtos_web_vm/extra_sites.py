@@ -79,8 +79,8 @@ def allow_for_session(directory, domain):
         temp.unlink(missing_ok=True)
 
 
-def recent_refusals(directory):
-    """Read a bounded tail of the current relay log, newest denied names first."""
+def recent_connections(directory):
+    """Read only complete records in the last 64 KiB of this session."""
     path = directory / 'connections.log'
     if path.is_symlink():
         raise ValueError('连接记录不允许使用链接')
@@ -92,11 +92,29 @@ def recent_refusals(directory):
             lines = log.read(end - start).split(b'\n')
     except FileNotFoundError:
         return []
+    return reversed(lines[int(start > 0):-1])
+
+
+def needs_host_dns(directory):
+    for line in recent_connections(directory):
+        fields = line.split()
+        if (len(fields) == 4 and fields[0] == b'CONNECT_UNREACHABLE' and
+                fields[2:] == [b'HostMappingRequired', b'13']):
+            try:
+                public_name(fields[1].decode('ascii'))
+            except ValueError:
+                continue
+            return True
+    return False
+
+
+def recent_refusals(directory):
+    """Read a bounded tail of the current relay log, newest denied names first."""
     allowed = read_extra(directory / 'allowed-sites.txt')
     counts = {}
     # Ignore incomplete lines at both edges. Unnamed rejections can also be
     # malformed requests and must never become a proposed grant.
-    for line in reversed(lines[int(start > 0):-1]):
+    for line in recent_connections(directory):
         fields = line.split()
         if len(fields) != 2 or fields[0] != b'CONNECT_REFUSED':
             continue

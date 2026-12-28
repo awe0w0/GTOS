@@ -102,6 +102,7 @@ def exercise(view, output, mode, rounds):
         opened.append(name)
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
+                        '--public-tabs': public_tabs,
                         '--history': restore_history, '--reload': reload_tabs}[mode]
             yield from scenario(view, frame, send, ready, output)
             send(CTRL, ord('w'))
@@ -154,7 +155,7 @@ def navigate(send, url):
     send(CTRL, ord('l'))
     yield .6
     for ch in url:
-        if ch in ':<>"%()':
+        if ch in ':<>"%()?':
             send(0xffe1, ord(ch))
             yield .45
         else:
@@ -197,6 +198,114 @@ def large_images(view, frame, send, ready, output):
         yield 1
     send(CTRL, ord('w'))
     yield from ready(lambda im: visible(im) == 'news', 30, 'images-closed')
+
+
+def public_page(image, name):
+    if name == 'news':
+        return visible(image) == name
+
+    def pixels(box, rgb):
+        area = image.crop(box)
+        return dict((color, count) for count, color in area.getcolors(area.width * area.height)).get(rgb, 0)
+
+    logo = (226, 295, 352, 380)
+    if name == 'python':
+        return (pixels(logo, (62, 123, 172)) >= 4 and
+                pixels((240, 386, 613, 420), (0, 0, 0)) > 400)
+    if name == 'rust':
+        return (pixels((410, 302, 466, 361), (0, 0, 0)) > 900 and
+                pixels((250, 390, 636, 465), (42, 52, 57)) > 300)
+    if name == 'baidu':
+        return (visible(image) == 'baidu' and
+                pixels((330, 390, 647, 510), (36, 64, 179)) > 60)
+    if name == 'bing':
+        return all(pixels(logo, color) >= 35 for color in
+                   [(242, 80, 34), (128, 186, 1), (2, 164, 239), (255, 185, 2)])
+    if name == 'bilibili':
+        # The download popover at the former close-button position disappears
+        # on a tab switch. Check the two channel icons in the page itself.
+        icons = (249, 445, 356, 510)
+        return (pixels(icons, (255, 146, 18)) > 350 and
+                pixels(icons, (240, 119, 117)) > 350 and
+                pixels((367, 322, 599, 451), (241, 242, 243)) < 10000)
+    raise ValueError(name)
+
+
+def close_icon(image):
+    # Only dismiss the known modal, never click a link when the layout changes.
+    area = image.crop((367, 322, 599, 451))
+    if area.tobytes().count(bytes.fromhex('f1f2f3')) < 23000:
+        return False
+    cross = image.crop((571, 324, 585, 338))
+    return all((cross.getpixel((x, y)) == (255, 255, 255)) == (x == y or x + y == 13)
+               for x in range(14) for y in range(14))
+
+
+def public_tabs(view, frame, send, ready, output):
+    # Only --public-tabs opts a fresh, disposable session into public HTTPS.
+    # Leave the ordinary seven-site and capacity tests on their default list.
+    from tkinter import messagebox
+
+    pages = [('python', 'https://docs.python.org/3/'), ('rust', 'https://www.rust-lang.org/'),
+             ('baidu', 'https://www.baidu.com/s?wd=chromium'), ('bing', 'https://www.bing.com/search?q=linux'),
+             ('bilibili', 'https://www.bilibili.com/')]
+    choice = '本次会话浏览公网（HTTPS）'
+    token = view['directory'] / 'public-https.enabled'
+    if view['public_mode'].get() or token.exists():
+        raise RuntimeError('Expected a fresh session')
+    with mock.patch.object(messagebox, 'askokcancel', return_value=True) as ask:
+        view['web'].invoke(choice)
+        ask.assert_called_once()
+    try:
+        if not view['public_mode'].get() or token.read_bytes() != b'public-https-443\n':
+            raise RuntimeError('Public mode did not start')
+        tabs = ['news']
+        for name, url in pages:
+            send(CTRL, ord('t'))
+            yield 1
+            yield from ready(new_tab_surface, 55, 'tab-' + name)
+            yield from navigate(send, url)
+            if name == 'bilibili':
+                yield from ready(close_icon, 150, 'before-dismiss')
+                point = pointer_at(view, 578, 331)
+                view['mouse'](point, True)
+                yield .25
+                view['mouse'](point, False)
+                yield .25
+                view['pointer'](pointer_at(view, 635, 259), immediate=True)
+            yield from ready(lambda image: public_page(image, name), 120, 'body-' + name)
+            yield 5
+            tabs.append(name)
+        with (output / 'public-tabs.tsv').open('x', encoding='ascii') as log:
+            for i in range(10):
+                for j, name in enumerate(tabs):
+                    if not public_page(frame(), tabs[j - 1]):
+                        raise RuntimeError('Lost preceding tab ' + tabs[j - 1])
+                    start = time.monotonic()
+                    send(CTRL, ord(str(j + 1)))
+                    while not public_page(frame(), name):
+                        if time.monotonic() - start > 45:
+                            raise TimeoutError('Switch to ' + name)
+                        yield .05
+                    elapsed = (time.monotonic() - start) * 1000
+                    print(i, name, '%.3f' % elapsed, sep='\t', file=log, flush=True)
+                    if i in (0, 9):
+                        frame().save(output / ('public-%d-%s.png' % (i, name)))
+                    yield .5
+        for name in reversed(tabs[:-1]):
+            send(CTRL, ord('w'))
+            yield from ready(lambda image: public_page(image, name), 55, 'returned-' + name)
+            yield 1
+    except BaseException:
+        # A stopped guest can destroy the Tk menu before the generator closes.
+        # Revoke the grant without a Tcl call and preserve the original failure.
+        view['set_public_mode'](view['directory'], False)
+        raise
+    else:
+        if view['public_mode'].get():
+            view['web'].invoke(choice)
+        if token.exists() or view['public_mode'].get():
+            raise RuntimeError('Public mode was not revoked')
 
 
 def restore_history(view, frame, send, ready, output):
@@ -552,7 +661,10 @@ def run(output, mode):
                     view['close']()
 
         window.after(1000, tick)
-        loop(window)
+        try:
+            loop(window)
+        finally:
+            steps.close()
 
     def on_error(*args, **kwargs):
         failures.append(RuntimeError(str(args)))
@@ -565,12 +677,22 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
+    if mode in ('--mixed', '--public-tabs'):
+        debug = (directory / 'debugcon.log').read_bytes().splitlines()
+        relay = (directory / 'connections.log').read_bytes().splitlines()
+        hits = [line for line in debug if line.startswith(b'CONTENT TCP LIMIT HITS ')]
+        if hits != [b'CONTENT TCP LIMIT HITS 00000000'] or b'CONNECT_LIMIT' in relay:
+            raise RuntimeError('Missing TCP counters or exhausted guest/relay connection slots')
+        if not any(line.startswith(b'CONNECT_OPEN ') for line in relay):
+            raise RuntimeError('Missing relay traffic')
     if mode == '--media':
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
     elif mode == '--pixels':
         print('Nine PNG draws across the shared memory boundary and cleanup passed')
+    elif mode == '--public-tabs':
+        print('Six public tabs, modal dismissal, 60 switches and cleanup passed')
     elif mode == '--history':
         print('Back, forward, tab restore with history and cleanup passed')
     elif mode == '--mixed':
@@ -590,7 +712,9 @@ def run(output, mode):
 if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
-            None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history', '--pixels'):
+            None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
+            '--pixels', '--public-tabs'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
-                         '[--windows | --previews | --soak | --mixed | --media | --reload | --history | --pixels]')
+                         '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
+                         '--pixels | --public-tabs]')
     run(Path(sys.argv[1]).resolve(), mode)

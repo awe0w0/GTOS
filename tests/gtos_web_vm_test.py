@@ -9,7 +9,8 @@ from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'gtos_web_vm'))
-from extra_sites import allow_for_session, read_extra, recent_refusals, session_domains, set_public_mode
+from extra_sites import (allow_for_session, needs_host_dns, read_extra, recent_refusals,
+                         session_domains, set_public_mode)
 import web_session as session
 
 
@@ -179,6 +180,19 @@ CHROMIUM BROWSER CLEANUP PASS""".splitlines()
                 with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
                     session.verify_browser_exit(pool[:i] + replacement + pool[i+1:] + self.normal)
 
+    def test_shared_memory_capacity_and_release(self):
+        pool = [b'CONTENT SHARED LIMIT HITS 00000000']
+        for name in (b'OBJECT', b'HANDLE', b'MAPPING'):
+            pool.extend([b'CHROMIUM SHARED ' + name + b' LIMIT 00000400',
+                         b'CONTENT SHARED PEAK ' + name + b'S 00000400',
+                         b'CONTENT SHARED ' + name + b'S AFTER REAP 00000000'])
+        session.verify_browser_exit(pool + self.normal)
+        for i, line in enumerate(pool):
+            bad = b'00000401' if b' PEAK ' in line else b'00000001'
+            for replacement in ([], [line, line], [line[:-8] + bad]):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(RuntimeError):
+                    session.verify_browser_exit(pool[:i] + replacement + pool[i+1:] + self.normal)
+
     def test_event_wait_cleanup_and_wrapped_counters(self):
         waits = [b'CONTENT EVENT WAITS AT NOTIFICATION 00000004',
                  b'CONTENT EVENT WAIT CANDIDATES FFFFFFFF',
@@ -337,6 +351,21 @@ class WheelPagingTest(unittest.TestCase):
 
 
 class ExtraSitesTest(unittest.TestCase):
+    def test_host_mapping_hint_requires_complete_record_for_a_domain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'connections.log'
+            self.assertFalse(needs_host_dns(root))
+            hit = b'CONNECT_UNREACHABLE example.org HostMappingRequired 13\n'
+            for bad in [hit[:-1], hit.replace(b'13', b'110'), hit.replace(b'example.org', b'127.0.0.1'),
+                        hit.replace(b'HostMappingRequired', b'PermissionError'), hit + b'x' * 65536]:
+                log.write_bytes(bad)
+                self.assertFalse(needs_host_dns(root))
+            log.write_bytes(hit + b'CONNECT_REFUSED cdn.example.org\n')
+            self.assertTrue(needs_host_dns(root))
+            self.assertEqual(recent_refusals(root), [('cdn.example.org', 1)])
+            self.assertFalse((root / 'allowed-sites.txt').exists())
+
     def test_recent_refusals_from_one_session_only(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

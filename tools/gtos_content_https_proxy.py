@@ -16,10 +16,16 @@ from pathlib import Path
 DOMAIN = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+'
 REQUEST = re.compile(rb'CONNECT (' + DOMAIN.encode('ascii') + rb'):443 HTTP/1\.[01]', re.I)
 MAX_HEADER = 8192
-MAX_CLIENTS = 32
+# A guest socket can close before its tunnel has finished draining.
+# Keep a bounded reserve above the guest's 96 simultaneous connections.
+MAX_CLIENTS = 128
 IDLE_TIMEOUT = 300
 HOST_DNS_MAPPINGS = (ipaddress.ip_network('198.18.0.0/15'),
                      ipaddress.ip_network('2001:2::/48'))
+
+
+class HostMappingRequired(PermissionError):
+    """Only host mapping addresses were returned in ordinary DNS mode."""
 
 
 def request_host(header):
@@ -47,8 +53,8 @@ def public_ip(address, host_mapped=False):
     # Some host networking environments return benchmark-range DNS mappings for
     # public domains. The relay still connects only to the selected domain via
     # that host, and the browser must validate the server's TLS certificate.
-    if host_mapped and any(ip in network for network in HOST_DNS_MAPPINGS):
-        return True
+    if any(ip in network for network in HOST_DNS_MAPPINGS):
+        return host_mapped
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
@@ -84,6 +90,11 @@ async def connect_public(name, host_mapped=False, *, ipv4_only=False):
                                  for address in addresses):
                 raise OSError(errno.EACCES, 'Unexpected address family')
             if not addresses or any(not public_ip(address, host_mapped) for address in addresses):
+                # Distinguish a fully mapped response from private, empty or
+                # mixed answers. Never retry it with a different trust policy.
+                if (addresses and not host_mapped and
+                        all(not public_ip(a) and public_ip(a, True) for a in addresses)):
+                    raise HostMappingRequired(errno.EACCES, 'Host DNS mapping is not enabled')
                 raise OSError(errno.EACCES, 'Destination resolved outside the public network')
             # Recheck the entire answer on every lookup, and dial only numeric peers.
             peers = sorted(addresses, key=lambda item: (':' in item, item))[:4]

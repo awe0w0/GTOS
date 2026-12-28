@@ -1578,10 +1578,12 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
     if (!environment.Assign(launchArguments, launchBytes - 1)) return false;
     if (launchOnly && (!deferred || nativeRuntime.OccupiedSlots())) return false;
     process::NativeEvents::BrowserStorage* browserEvents = nullptr;
+    process::NativeSharedMemory::BrowserStorage* browserShared = nullptr;
     if (chromium && !launchOnly) {
         struct BrowserStorage {
             process::NativeLoopback::BrowserStorage sockets;
             process::NativeEvents::BrowserStorage events;
+            process::NativeSharedMemory::BrowserStorage shared;
         };
         const uint32_t pages = (sizeof(BrowserStorage) + 4095) / 4096;
         uint32_t address = 0;
@@ -1599,11 +1601,15 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
             return false;
         }
         browserEvents = &storage->events;
+        browserShared = &storage->shared;
         LogValue("CHROMIUM IPC STORAGE PAGES ", pages);
         LogValue("CONTENT LOOPBACK SOCKET PAGES ", (sizeof(storage->sockets) + 4095) / 4096);
         LogValue("CONTENT LOOPBACK SOCKET LIMIT ", process::NativeLoopback::BrowserMaximumSockets);
         LogValue("CHROMIUM EVENT OBJECT LIMIT ", process::NativeEvents::BrowserMaximumObjects);
         LogValue("CHROMIUM EVENT HANDLE LIMIT ", process::NativeEvents::BrowserMaximumHandles);
+        LogValue("CHROMIUM SHARED OBJECT LIMIT ", process::NativeSharedMemory::BrowserMaximumObjects);
+        LogValue("CHROMIUM SHARED HANDLE LIMIT ", process::NativeSharedMemory::BrowserMaximumHandles);
+        LogValue("CHROMIUM SHARED MAPPING LIMIT ", process::NativeSharedMemory::BrowserMaximumMappings);
         LogValue("CHROMIUM TASK SLOT LIMIT ", process::NativeBrowserThreadSlots);
     }
     if (!launchOnly && (
@@ -1613,7 +1619,7 @@ static bool StartContentApplication(TaskManager &tasks, GlobalDescriptorTable &g
         (useTcp && !StartContentTcp(tasks, interrupts, cpu)) ||
         !paging.sealForSharedProcessors() || !nativeEvents.EnableContentProfile(browserEvents) ||
         !nativeLoopback.AttachEvents(nativeEvents) ||
-        !nativeSharedMemory.EnableContentProfile() ||
+        !nativeSharedMemory.EnableContentProfile(browserShared) ||
         !nativeLoopback.AttachSharedMemory(nativeSharedMemory) ||
         !nativeRuntime.AttachEvents(nativeEvents) ||
         !nativeRuntime.AttachSharedMemory(nativeSharedMemory) ||
@@ -1732,6 +1738,7 @@ static void ServiceContentApplication(bool chromium) {
         }
         const process::NativeStatistics counts = nativeRuntime.Statistics();
         const process::NativeEventStatistics events = nativeEvents.Statistics();
+        const process::NativeSharedMemoryStatistics shared = nativeSharedMemory.Statistics();
         const uint32_t freeAfter = frames.getStatistics().freeFrames;
         const uint32_t highFreeAfter = frames.getHighStatistics().freeFrames;
         LogValue("CONTENT SHELL REAP ", reaped);
@@ -1771,7 +1778,17 @@ static void ServiceContentApplication(bool chromium) {
         LogValue("CONTENT EVENT WAITS AFTER REAP ", counts.eventWaits);
         LogValue("CONTENT EVENT OBJECTS AFTER REAP ", events.objects);
         LogValue("CONTENT EVENT HANDLES AFTER REAP ", events.handles);
+        if (chromium) {
+            LogValue("CONTENT SHARED PEAK OBJECTS ", shared.peakObjects);
+            LogValue("CONTENT SHARED PEAK HANDLES ", shared.peakHandles);
+            LogValue("CONTENT SHARED PEAK MAPPINGS ", shared.peakMappings);
+            LogValue("CONTENT SHARED LIMIT HITS ", shared.limitHits);
+            LogValue("CONTENT SHARED OBJECTS AFTER REAP ", shared.objects);
+            LogValue("CONTENT SHARED HANDLES AFTER REAP ", shared.handles);
+            LogValue("CONTENT SHARED MAPPINGS AFTER REAP ", shared.mappings);
+        }
         const bool clean = httpComplete && reaped && reaped == slotsBefore && !slotsAfter &&
+                           !shared.objects && !shared.handles && !shared.mappings &&
                            !events.objects && !events.handles && !counts.eventWaits && !tcpAfter &&
                            counts.created == counts.reaped &&
                            freeAfter == contentShellFreeBeforeLaunch &&

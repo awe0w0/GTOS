@@ -199,7 +199,7 @@ namespace {
                 Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, close) == GTOS_TCP_ERR_BAD_HANDLE,
                 "TCP ABI reclaims only the stopped owner's handle");
         CheckSourcePorts();
-        static_assert(TcpClient::MaximumConnections == 32, "browser relay concurrency");
+        static_assert(TcpClient::MaximumConnections == 96, "browser relay concurrency");
         unsigned handles[TcpClient::MaximumConnections];
         for (unsigned i = 0; i < TcpClient::MaximumConnections; ++i) {
             const int opened = Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CONNECT, connect);
@@ -214,7 +214,10 @@ namespace {
                 endpoint.ActiveSockets() == TcpClient::MaximumConnections &&
                 endpoint.PeakSockets() == TcpClient::MaximumConnections && endpoint.ConnectionLimits() == 1,
                 "TCP ABI saturation is a bounded resource error");
-        GtosTcpControlRequest release{GTOS_TCP_ABI_VERSION, handles[4]};
+        GtosTcpControlRequest release{GTOS_TCP_ABI_VERSION, handles[TcpClient::MaximumConnections - 1]};
+        Require(Invoke(endpoint, OtherOwner, second, GTOS_SYS_TCP_CLOSE, release) ==
+                    GTOS_TCP_ERR_BAD_HANDLE && endpoint.ActiveSockets() == TcpClient::MaximumConnections,
+                "TCP ABI keeps the last slot isolated at capacity");
         Require(!Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, release) &&
                 Invoke(endpoint, OtherOwner, second, GTOS_SYS_TCP_CONNECT, connect) > 0 &&
                 Invoke(endpoint, Owner, first, GTOS_SYS_TCP_CLOSE, release) == GTOS_TCP_ERR_BAD_HANDLE,

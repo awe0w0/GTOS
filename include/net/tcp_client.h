@@ -19,9 +19,9 @@ public:
         TimedOut = -110,
         Refused = -111,
     };
-    // Keep the browser and its HTTPS relay in step. Page loads can overlap
-    // idle connections from other tabs and bursts of CDN requests.
-    static const unsigned MaximumConnections = 32;
+    // Retained tab connections overlap new page and CDN bursts. Leave
+    // additional headroom in the relay for tunnels still draining on close.
+    static const unsigned MaximumConnections = 96;
 
     explicit TcpClient(InternetProtocolProvider& ip);
     int Open(uint32_t remoteIP, uint16_t remotePort, uint16_t localPort, uint32_t initialSequence);

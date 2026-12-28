@@ -153,6 +153,22 @@ class ViewerTest(unittest.TestCase):
         wheel(-60, 0)
         self.assertFalse(self.packets)
 
+    def test_mapped_dns_hint_does_not_change_access_or_interrupt_browsing(self):
+        from tkinter import messagebox
+        with mock.patch.object(messagebox, 'showinfo') as show:
+            self.scope['ping']()
+            self.assertEqual(self.win.title(), self.scope['title'])
+            (self.root / 'connections.log').write_bytes(
+                b'CONNECT_UNREACHABLE example.org HostMappingRequired 13\n')
+            self.scope['ping']()
+            self.assertIn('DNS 映射', self.win.title())
+            show.assert_not_called()
+            self.scope['web'].invoke('联网说明')
+            self.assertIn('Start-Host-DNS.cmd', show.call_args.args[1])
+            self.assertFalse(self.scope['public_mode'].get())
+            self.assertFalse((self.root / 'public-https.enabled').exists())
+            self.assertFalse((self.root / 'allowed-sites.txt').exists())
+
     def test_public_mode_requires_confirmation_and_can_be_revoked(self):
         from tkinter import messagebox
         command = '本次会话浏览公网（HTTPS）'

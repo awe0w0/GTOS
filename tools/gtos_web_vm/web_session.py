@@ -184,6 +184,15 @@ def verify_browser_exit(lines, *, require_high=False, require_workers=False):
             peak = counter(b'CONTENT EVENT PEAK ' + name + b'S ')
             if not 0 < peak <= counter(b'CHROMIUM EVENT ' + name + b' LIMIT '):
                 raise RuntimeError('Invalid browser event peak')
+    if any(line.startswith((b'CHROMIUM SHARED ', b'CONTENT SHARED ')) for line in lines):
+        if counter(b'CONTENT SHARED LIMIT HITS '):
+            raise RuntimeError('Browser shared memory table exhausted')
+        for name in (b'OBJECT', b'HANDLE', b'MAPPING'):
+            peak = counter(b'CONTENT SHARED PEAK ' + name + b'S ')
+            if not 0 < peak <= counter(b'CHROMIUM SHARED ' + name + b' LIMIT '):
+                raise RuntimeError('Invalid browser shared memory peak')
+            if counter(b'CONTENT SHARED ' + name + b'S AFTER REAP '):
+                raise RuntimeError('Browser shared memory still in use after exit')
     if any(line.startswith(b'CONTENT EVENT WAIT') for line in lines):
         # Both cumulative counts can wrap independently in a long session.
         counter(b'CONTENT EVENT WAITS AT NOTIFICATION ')

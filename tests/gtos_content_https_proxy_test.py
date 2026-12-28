@@ -326,9 +326,29 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             writer.close()
             await writer.wait_closed()
 
+    async def test_only_fully_mapped_answers_suggest_host_dns(self):
+        relay = proxy.ConnectProxy({'example.com'})
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            path = str(Path(directory) / 'r')
+            async with await asyncio.start_unix_server(relay.handle, path):
+                mapped = '198.18.0.2'
+                for ips, hint in [([mapped], True), ([mapped, '198.19.0.3'], True),
+                                  ([mapped, '10.0.0.1'], False), ([mapped, '1.1.1.1'], False),
+                                  (['127.0.0.1'], False), ([], False)]:
+                    answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443)) for ip in ips]
+                    with self.subTest(ips=ips), contextlib.redirect_stdout(io.StringIO()) as output, \
+                            mock.patch.object(asyncio.get_running_loop(), 'getaddrinfo',
+                                              return_value=answers), \
+                            mock.patch('asyncio.open_connection') as dial:
+                        self.assertEqual(await self.exchange(path, 'example.com', b''),
+                                         b'HTTP/1.1 502 Bad Gateway\r\n\r\n')
+                        dial.assert_not_called()
+                        self.assertEqual('CONNECT_UNREACHABLE example.com HostMappingRequired 13'
+                                         in output.getvalue().splitlines(), hint)
+
     async def test_saturated_listener_recovers_after_disconnect(self):
         relay = proxy.ConnectProxy({'example.com'})
-        self.assertEqual(proxy.MAX_CLIENTS, 32)
+        self.assertEqual(proxy.MAX_CLIENTS, 128)
 
         async def wait_count(count):
             for _ in range(200):

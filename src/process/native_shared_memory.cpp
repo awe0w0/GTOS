@@ -14,6 +14,10 @@ namespace {
         return (bytes + PageBytes - 1) / PageBytes;
     }
 
+    void Acquired(uint32_t& count, uint32_t& peak) {
+        if (++count > peak) peak = count;
+    }
+
     template<class Request>
     int32_t Snapshot(ProcessAddressSpace& space, uint32_t address,
                      uint32_t bytes, Request& request) {
@@ -33,15 +37,34 @@ namespace {
 }
 
 NativeSharedMemory::NativeSharedMemory(PhysicalMemoryManager& allocator)
-    : frames(allocator), objects(), handles(), mappings(), nextHandle(1),
-      objectLimit(MaximumObjects), handleLimit(MaximumHandles), mappingLimit(MaximumMappings) {}
+    : frames(allocator), localObjects(), localHandles(), localMappings(),
+      objects(localObjects), handles(localHandles), mappings(localMappings), nextHandle(1),
+      objectLimit(MaximumObjects), handleLimit(MaximumHandles), mappingLimit(MaximumMappings),
+      statistics() {}
 
-bool NativeSharedMemory::EnableContentProfile() {
+NativeSharedMemoryStatistics NativeSharedMemory::Statistics() const {
+    InterruptGuard guard;
+    return statistics;
+}
+
+bool NativeSharedMemory::EnableContentProfile(BrowserStorage* storage) {
     InterruptGuard guard;
     if (nextHandle != 1 || objectLimit != MaximumObjects) return false;
-    objectLimit = ContentMaximumObjects;
-    handleLimit = ContentMaximumHandles;
-    mappingLimit = ContentMaximumMappings;
+    if (storage) {
+        objects = storage->objects;
+        handles = storage->handles;
+        mappings = storage->mappings;
+        objectLimit = BrowserMaximumObjects;
+        handleLimit = BrowserMaximumHandles;
+        mappingLimit = BrowserMaximumMappings;
+        for (uint32_t i = 0; i < objectLimit; ++i) objects[i] = {};
+        for (uint32_t i = 0; i < handleLimit; ++i) handles[i] = {};
+        for (uint32_t i = 0; i < mappingLimit; ++i) mappings[i] = {};
+    } else {
+        objectLimit = ContentMaximumObjects;
+        handleLimit = ContentMaximumHandles;
+        mappingLimit = ContentMaximumMappings;
+    }
     return true;
 }
 
@@ -56,6 +79,7 @@ void NativeSharedMemory::DropReference(Object& object) {
     if (--object.references == 0) {
         frames.freeContiguous(object.firstFrame, Pages(object.bytes));
         object = {};
+        --statistics.objects;
     }
 }
 
@@ -71,7 +95,10 @@ int32_t NativeSharedMemory::Create(uint32_t owner, ProcessAddressSpace& space,
         if (!objects[i].references) { object = &objects[i]; break; }
     for (uint32_t i = 0; i < handleLimit; ++i)
         if (!handles[i].id) { handle = &handles[i]; break; }
-    if (!object || !handle) return GTOS_SHARED_MEMORY_ERR_LIMIT;
+    if (!object || !handle) {
+        ++statistics.limitHits;
+        return GTOS_SHARED_MEMORY_ERR_LIMIT;
+    }
 
     const uint32_t pages = Pages(bytes);
     uint32_t firstFrame = 0;
@@ -85,6 +112,8 @@ int32_t NativeSharedMemory::Create(uint32_t owner, ProcessAddressSpace& space,
     for (uint32_t i = 0; i < pages * PageBytes; ++i) data[i] = 0;
     *object = {firstFrame, bytes, mode, 1};
     *handle = {nextHandle++, owner, object};
+    Acquired(statistics.objects, statistics.peakObjects);
+    Acquired(statistics.handles, statistics.peakHandles);
     return static_cast<int32_t>(handle->id);
 }
 
@@ -96,8 +125,10 @@ int32_t NativeSharedMemory::Duplicate(uint32_t owner, Object& object) {
         if (handle.id) continue;
         handle = {nextHandle++, owner, &object};
         ++object.references;
+        Acquired(statistics.handles, statistics.peakHandles);
         return static_cast<int32_t>(handle.id);
     }
+    ++statistics.limitHits;
     return GTOS_SHARED_MEMORY_ERR_LIMIT;
 }
 
@@ -124,6 +155,7 @@ int32_t NativeSharedMemory::CloseForOwner(uint32_t owner, uint32_t id) {
     if (!handle) return GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
     DropReference(*handle->object);
     *handle = {};
+    --statistics.handles;
     return 0;
 }
 
@@ -143,7 +175,10 @@ int32_t NativeSharedMemory::Map(uint32_t owner, ProcessAddressSpace& space,
     Mapping* mapping = 0;
     for (uint32_t i = 0; i < mappingLimit; ++i)
         if (!mappings[i].owner) { mapping = &mappings[i]; break; }
-    if (!mapping) return GTOS_SHARED_MEMORY_ERR_LIMIT;
+    if (!mapping) {
+        ++statistics.limitHits;
+        return GTOS_SHARED_MEMORY_ERR_LIMIT;
+    }
 
     uint32_t base = 0, region = 0;
     if (!space.MapSharedFrames(object.firstFrame + offset, Pages(bytes) * PageBytes,
@@ -151,6 +186,7 @@ int32_t NativeSharedMemory::Map(uint32_t owner, ProcessAddressSpace& space,
         return MapError(space.GetLastError());
     *mapping = {owner, base, bytes, region, &object};
     ++object.references;
+    Acquired(statistics.mappings, statistics.peakMappings);
     return 0;
 }
 
@@ -163,6 +199,7 @@ int32_t NativeSharedMemory::Unmap(uint32_t owner, ProcessAddressSpace& space,
         if (!space.UnmapSharedFrames(mapping.region)) return MapError(space.GetLastError());
         DropReference(*mapping.object);
         mapping = {};
+        --statistics.mappings;
         return 0;
     }
     return GTOS_SHARED_MEMORY_ERR_BAD_HANDLE;
@@ -235,11 +272,13 @@ void NativeSharedMemory::ReclaimOwner(uint32_t owner) {
         if (mapping.owner != owner) continue;
         DropReference(*mapping.object);
         mapping = {};
+        --statistics.mappings;
     }
     for (uint32_t i = 0; i < handleLimit; ++i) {
         Handle& handle = handles[i];
         if (handle.owner != owner) continue;
         DropReference(*handle.object);
         handle = {};
+        --statistics.handles;
     }
 }

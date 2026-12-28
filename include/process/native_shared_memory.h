@@ -5,13 +5,23 @@
 
 namespace gtos { namespace process {
 
+struct NativeSharedMemoryStatistics {
+    uint32_t objects, handles, mappings;
+    uint32_t peakObjects, peakHandles, peakMappings, limitHits;
+};
+
 class NativeSharedMemory : public NativeSharedMemoryEndpoint {
 public:
     static const uint32_t MaximumObjects = 32, MaximumHandles = 64, MaximumMappings = 64;
     static const uint32_t ContentMaximumObjects = 256, ContentMaximumHandles = 512,
         ContentMaximumMappings = 512;
+    static const uint32_t BrowserMaximumObjects = 1024, BrowserMaximumHandles = 2048,
+        BrowserMaximumMappings = 2048;
+    struct BrowserStorage;
     explicit NativeSharedMemory(memory::PhysicalMemoryManager& allocator);
-    bool EnableContentProfile();
+    NativeSharedMemoryStatistics Statistics() const;
+    // Only the full browser supplies external tables, for the life of the endpoint.
+    bool EnableContentProfile(BrowserStorage* storage = nullptr);
     int32_t Call(uint32_t owner, memory::ProcessAddressSpace& space,
         uint32_t operation, uint32_t request, uint32_t bytes) override;
     void ReclaimOwner(uint32_t owner) override;
@@ -33,12 +43,25 @@ private:
         uint32_t owner, base, bytes, region;
         Object* object;
     };
+public:
+    struct BrowserStorage {
+    private:
+        friend class NativeSharedMemory;
+        Object objects[BrowserMaximumObjects];
+        Handle handles[BrowserMaximumHandles];
+        Mapping mappings[BrowserMaximumMappings];
+    };
+private:
     memory::PhysicalMemoryManager& frames;
-    Object objects[ContentMaximumObjects];
-    Handle handles[ContentMaximumHandles];
-    Mapping mappings[ContentMaximumMappings];
+    Object localObjects[ContentMaximumObjects];
+    Handle localHandles[ContentMaximumHandles];
+    Mapping localMappings[ContentMaximumMappings];
+    Object* objects;
+    Handle* handles;
+    Mapping* mappings;
     uint32_t nextHandle;
     uint32_t objectLimit, handleLimit, mappingLimit;
+    NativeSharedMemoryStatistics statistics;
 
     NativeSharedMemory(const NativeSharedMemory&) = delete;
     NativeSharedMemory& operator=(const NativeSharedMemory&) = delete;

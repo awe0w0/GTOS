@@ -236,6 +236,9 @@ bool TcpClient::Close(int handle) {
 
 void TcpClient::Poll(uint32_t milliseconds) {
     memory::InterruptGuard guard;
+    // Each socket query polls the same table. New and rescheduled segments
+    // always have a future deadline, including those queued in this tick.
+    if (milliseconds == now) return;
     now = milliseconds;
     for (auto& connection : connections) {
         if ((connection.phase != Connecting && connection.phase != Established) ||

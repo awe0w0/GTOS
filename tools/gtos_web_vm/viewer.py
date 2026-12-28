@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 
 import time
 from tkinter import messagebox, simpledialog
-from extra_sites import allow_for_session, public_name, recent_refusals, set_public_mode
+from extra_sites import allow_for_session, needs_host_dns, public_name, recent_refusals, set_public_mode
 from web_session import HEARTBEAT_SECONDS, HoverMotion, WheelPaging, warning_minutes
 
 started = time.monotonic()
@@ -63,6 +63,7 @@ sent_pointer = None
 keys = set()
 win = tk.Tk()
 title = 'GTOS · Chromium 网页测试 · 8 核 · 8 GiB · 临时会话'
+host_dns_hint = False
 win.title(title)
 win.geometry('1000x750')
 
@@ -105,9 +106,22 @@ def change_public_mode():
 def window_title():
     minutes = warning_minutes(time.monotonic() - started)
     prefix = '公网 HTTPS · ' if public_mode.get() else ''
+    if host_dns_hint:
+        prefix += '检测到 DNS 映射，请查看「网页 → 联网说明」 · '
     if minutes is None:
         return prefix + title
     return prefix + f'临时会话剩余约 {minutes} 分钟 · 请保存需要的内容 · GTOS Chromium'
+
+
+def network_help():
+    release(None)
+    messagebox.showinfo('联网说明',
+        '默认仅连接清单内的 HTTPS 网站。缺少资源时，请查看「最近拦截的域名」。\n\n'
+        '如果标题栏提示 DNS 映射，说明有网站仅解析到宿主机的映射地址。'
+        '添加域名或切换到公网模式都不会解除这项限制。\n\n'
+        '仅当你确认本机正在使用可信的映射服务时，才请关闭本窗口并运行 '
+        'Start-Host-DNS.cmd。否则请检查本机 DNS 和代理配置。关闭窗口会丢弃本次会话。', parent=win)
+    canvas.focus_set()
 
 
 def confirm_site(value, parent):
@@ -201,6 +215,7 @@ web.add_checkbutton(label='本次会话浏览公网（HTTPS）', variable=public
                     command=change_public_mode)
 web.add_command(label='临时放行站点…', command=add_site)
 web.add_command(label='最近拦截的域名…', command=blocked_sites)
+web.add_command(label='联网说明', command=network_help)
 web.add_separator()
 web.add_command(label='宽页面（50%）', command=lambda: zoom('0-----'))
 web.add_command(label='放大网页', accelerator='Ctrl + 滚轮向上', command=lambda: zoom('='))
@@ -449,15 +464,21 @@ def release(_event):
             send_point(*sent_pointer[:2])
 
 def ping():
+    global host_dns_hint
     if closing or failure or vm.poll() is not None:
         return
-    if warning_minutes(time.monotonic() - started) is not None:
-        win.title(window_title())
     try:
         if control.exists():
             (control / 'viewer-alive').touch()
     except OSError:
         pass
+    if not host_dns_hint:
+        try:
+            host_dns_hint = needs_host_dns(directory)
+        except (OSError, ValueError):
+            pass
+    if host_dns_hint or warning_minutes(time.monotonic() - started) is not None:
+        win.title(window_title())
     win.after(HEARTBEAT_SECONDS * 1000, ping)
 
 closing = False
