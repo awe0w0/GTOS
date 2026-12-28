@@ -1,12 +1,18 @@
 # GTOS Chromium 临时网页虚拟机
 
-本目录保存 Windows 显示端、WSL 启动逻辑和浏览器自检。cm380-21 是 Windows x64 + WSL2 下独立解压的临时测试环境，使用正式 `//chrome:chrome`。来宾配置为 8 GiB、8 核、PAE、NVMe 资源快照、PCnet、800×600、软件渲染和 jitless。关闭窗口会丢弃本次客体设置、登录状态和下载。虚拟机不连接宿主磁盘。
+本目录保存 Windows 显示端、WSL 启动逻辑和浏览器自检。cm391-26 是 Windows x64 + WSL2 下独立解压的临时测试环境，使用正式 `//chrome:chrome`。来宾配置为 8 GiB、8 核、PAE、NVMe 资源快照、PCnet、800×600、软件渲染和 jitless。关闭窗口会丢弃本次客体设置、登录状态和下载。虚拟机不连接宿主磁盘。
+
+cm391-26 提高多个标签同时加载网页时的连接容量。GTOS 同时支持 96 条出站连接，中继可同时处理 128 条隧道，给仍在收尾的连接预留了空间。同步事件只唤醒可能等待该对象的线程，关闭时核对等待项回收结果。
+
+完整浏览器使用专用的共享内存表，上限为 1,024 个对象、2,048 个句柄和 2,048 个映射。浏览器自检会核对峰值、触顶次数和退出后的回收结果。详见[多站点实测](../../docs/chromium-connection-20261228.md)和[事件等待与 Linux 对照](../../docs/chromium-event-waits-20261228.md)。
 
 cm380-21 修复了 B 站首页关闭浮层时出现的标签页崩溃。[复现步骤和实测记录](../../docs/chromium-pixels-20261228.md)覆盖 Skia 和软件合成器的两条大图解码路径。
 
 正式浏览器专用的同步事件池可容纳 4,096 个对象和 8,192 个句柄。全部浏览器进程共享 384 个任务槽，单进程仍最多 64 个线程。自检在关闭时核对峰值、容量不足次数和回收情况。大量复杂标签仍有可能触及上限。
 
 ## 使用
+
+- 标题栏出现「检测到 DNS 映射」时，点「网页 → 联网说明」。只有确认宿主机配置了可信的 DNS 映射服务，才使用 `Start-Host-DNS.cmd` 重新启动。窗口不会自动放开限制，添加站点或启用本次公网浏览也不会改变 DNS 地址检查。
 
 - 如果启动时提示无法读取实时时钟，请退出后重新启动。浏览器启动前要求两次有效且一致的 UTC 读数。持续无法读到时会中止启动，请检查虚拟机时钟。运行中的单个标签崩溃时，其他标签仍可使用。
 
@@ -32,6 +38,8 @@ cm380-21 修复了 B 站首页关闭浮层时出现的标签页崩溃。[复现�
 本目录下的 Python 文件和 sites.txt 在压缩包中放到 `tools/`，一同发布上一级的 `gtos_content_https_proxy.py`。还需合格的 guard.py、content-proxy-loopback-20261116.py 和 content-proxy-forward-20261116.py，放到同一层。包根目录保留启动脚本、说明和 licenses，下设 runtime/windows（Python、Tk、Pillow）、runtime/qemu（模拟器、加载器、库、模块与固件）和 vm（GTOS-chromium-browser.iso 与 assets.img）。只把出厂文件写入 checksums.json，每个相对路径使用正斜杠，记录 bytes 和 sha256。校验清单不包含清单本身、用户授权文件和运行记录。解压副本必须和待测副本的启动盘及资源盘一致。
 
 在隔离 Linux 环境运行 `tests/gtos_content_https_proxy_test.py` 和 `tests/gtos_web_vm_test.py`。中继使用真实的本地 Unix 套接字与受控目标，时限测试使用模拟时钟。在 Windows 上用带 Tk 和 Pillow 的 Python 运行 `tests/gtos_web_viewer_test.py`。窗口控件和事件处理使用真实代码，测试替代传输管道和确认对话框。验收窗口输入和真实网页另外运行解压副本。
+
+从独立解压目录运行 `tests/gtos_web_tabs_live.py 新输出目录 --public-tabs` 会在新会话中临时启用公网 HTTPS，保留六个标签，切换 60 次后逐个关闭。该测试按当前站点画面识别百度、Bing、B 站等网页，遇到页面改版或验证提示时需要检查截图。长测使用 `--mixed`，保持默认站点清单。两项均核对 GTOS 和中继的连接上限拒绝次数。
 
 在解压目录用包内 Python 运行仓库中的 `tests/gtos_web_tabs_live.py FRESH_OUTPUT`，默认依次打开七个站点，保持标签共存，切换 16 轮后逐个关闭。每次指定新的输出目录，按需在末尾加一项参数。各场景都核对 prepare、web 守卫、客体日志、退出状态和资源回收。网页识别依赖当前布局和配色，超时请查看截图、连接日志和 debugcon。
 
