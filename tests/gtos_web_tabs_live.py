@@ -70,7 +70,7 @@ def check_switches(measured, rounds):
 
 def exercise(view, output, mode, rounds):
     def frame():
-        return view['latest'][1]
+        return view['painted_frame']
 
     def send(*keys):
         for code in keys:
@@ -80,7 +80,7 @@ def exercise(view, output, mode, rounds):
 
     def ready(condition, seconds, name):
         deadline = time.monotonic() + seconds
-        while not view['latest'] or not condition(frame()):
+        while frame() is None or not condition(frame()):
             if time.monotonic() >= deadline:
                 raise TimeoutError('Missing ' + name)
             yield .2
@@ -113,8 +113,13 @@ def exercise(view, output, mode, rounds):
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
                         '--public-tabs': public_tabs, '--recover': recover_tab,
-                        '--history': restore_history, '--reload': reload_tabs}[mode]
-            yield from scenario(view, frame, send, ready, output)
+                        '--history': restore_history, '--reload': reload_tabs,
+                        '--reading': read_articles, '--daily': daily_pages}[mode]
+            steps = scenario(view, frame, send, ready, output)
+            if mode in ('--public-tabs', '--daily'):
+                yield from public_browsing(view, steps)
+            else:
+                yield from steps
             send(CTRL, ord('w'))
             yield 45
             frame().save(output / 'end.png')
@@ -348,14 +353,9 @@ def close_icon(image):
                for x in range(14) for y in range(14))
 
 
-def public_tabs(view, frame, send, ready, output):
-    # Only --public-tabs opts a fresh, disposable session into public HTTPS.
-    # Leave the ordinary seven-site and capacity tests on their default list.
+def public_browsing(view, scenario):
     from tkinter import messagebox
 
-    pages = [('python', 'https://docs.python.org/3/'), ('rust', 'https://www.rust-lang.org/'),
-             ('baidu', 'https://www.baidu.com/s?wd=chromium'), ('bing', 'https://www.bing.com/search?q=linux'),
-             ('bilibili', 'https://www.bilibili.com/')]
     choice = '本次会话浏览公网（HTTPS）'
     token = view['directory'] / 'public-https.enabled'
     if view['public_mode'].get() or token.exists():
@@ -366,43 +366,7 @@ def public_tabs(view, frame, send, ready, output):
     try:
         if not view['public_mode'].get() or token.read_bytes() != b'public-https-443\n':
             raise RuntimeError('Public mode did not start')
-        tabs = ['news']
-        for name, url in pages:
-            send(CTRL, ord('t'))
-            yield 1
-            yield from ready(new_tab_surface, 55, 'tab-' + name)
-            yield from navigate(send, url)
-            if name == 'bilibili':
-                yield from ready(close_icon, 150, 'before-dismiss')
-                point = pointer_at(view, 578, 331)
-                view['mouse'](point, True)
-                yield .25
-                view['mouse'](point, False)
-                yield .25
-                view['pointer'](pointer_at(view, 635, 259), immediate=True)
-            yield from ready(lambda image: public_page(image, name), 120, 'body-' + name)
-            yield 5
-            tabs.append(name)
-        with (output / 'public-tabs.tsv').open('x', encoding='ascii') as log:
-            for i in range(10):
-                for j, name in enumerate(tabs):
-                    if not public_page(frame(), tabs[j - 1]):
-                        raise RuntimeError('Lost preceding tab ' + tabs[j - 1])
-                    start = time.monotonic()
-                    send(CTRL, ord(str(j + 1)))
-                    while not public_page(frame(), name):
-                        if time.monotonic() - start > 45:
-                            raise TimeoutError('Switch to ' + name)
-                        yield .05
-                    elapsed = (time.monotonic() - start) * 1000
-                    print(i, name, '%.3f' % elapsed, sep='\t', file=log, flush=True)
-                    if i in (0, 9):
-                        frame().save(output / ('public-%d-%s.png' % (i, name)))
-                    yield .5
-        for name in reversed(tabs[:-1]):
-            send(CTRL, ord('w'))
-            yield from ready(lambda image: public_page(image, name), 55, 'returned-' + name)
-            yield 1
+        yield from scenario
     except BaseException:
         # A stopped guest can destroy the Tk menu before the generator closes.
         # Revoke the grant without a Tcl call and preserve the original failure.
@@ -413,6 +377,225 @@ def public_tabs(view, frame, send, ready, output):
             view['web'].invoke(choice)
         if token.exists() or view['public_mode'].get():
             raise RuntimeError('Public mode was not revoked')
+
+
+def address_prefix(image):
+    # The leading text of the address bar excludes the site settings button,
+    # extensions and load progress. A title or spinner can change in flight.
+    return image.crop((344, 262, 418, 278)).tobytes()
+
+
+def daily_document(image, name, address):
+    if address_prefix(image) != address:
+        return False
+    # A new address can arrive while the old page is still on screen.
+    # Inspect captures for challenges and login overlays as well.
+    if name in ('news', 'go'):
+        return visible(image) == name
+    body = image.crop((227, 296, 643, 510))
+    counts = {rgb: n for n, rgb in body.getcolors(body.width * body.height)}
+
+    def count(rgb):
+        return counts.get(tuple(bytes.fromhex(rgb)), 0)
+
+    if name == 'mdn':
+        return count('ecf4fe') > 10000 and count('000000') > 1000
+    if name == 'git':
+        return count('f6f8fa') > 15000 and count('000000') > 7000
+    if name == 'movie':
+        return count('f0f3f5') > 10000 and count('545652') > 3500
+    if name == 'shop':
+        # The white home page has a red logo and a bordered search box.
+        # A campaign can replace both with a large red banner.
+        if count('ffffff') > 40000 and count('e2211c') > 850 and count('ff0f23') > 140:
+            return True
+        return sum(n for (r, g, b), n in counts.items() if r > 90 and g * 3 < r and b * 3 < r) > 12000
+    raise ValueError(name)
+
+
+def daily_pages(view, frame, send, ready, output):
+    """Sample real pages. Only a manual check can judge sign-in and challenge screens."""
+    sites = [('mdn', 'https://developer.mozilla.org/zh-CN/docs/Web', 40),
+             ('git', 'https://github.com/python/cpython', 70),
+             ('go', 'https://go.dev/doc/', 55),
+             ('movie', 'https://movie.douban.com/', 65),
+             ('shop', 'https://www.jd.com/', 105)]
+
+    addresses = {'news': address_prefix(frame())}
+    with (output / 'pages.tsv').open('x', encoding='ascii') as log, \
+            (output / 'returns.tsv').open('x', encoding='ascii') as returns:
+        for i, (name, url, limit) in enumerate(sites, 2):
+            send(CTRL, ord('t'))
+            yield from ready(new_tab_surface, 65, 'new-' + name)
+            yield 1
+            # Avoid synthetic Shift events for capitals over VNC.
+            url = ''.join('%%%02x' % ord(c) if c.isupper() else c for c in url)
+            yield from navigate(send, url)
+            start = time.monotonic()
+            for offset in (15, limit - 10, limit):
+                yield max(.1, start + offset - time.monotonic())
+                frame().save(output / ('%s-%d.png' % (name, offset)))
+            sample = frame()
+            addresses[name] = address_prefix(sample)
+            if len(set(addresses.values())) != len(addresses):
+                raise RuntimeError('Did not reach a distinct address for ' + name)
+            if not daily_document(sample, name, addresses[name]):
+                raise RuntimeError('No matching document for ' + name)
+            start = time.monotonic()
+            send(CTRL, ord('1'))
+            yield from ready(lambda im: daily_document(im, 'news', addresses['news']),
+                             45, 'news-' + name)
+            print(name, i, round((time.monotonic() - start) * 1000), sep='\t', file=log, flush=True)
+            yield 1
+            start = time.monotonic()
+            send(CTRL, ord(str(i)))
+            yield from ready(lambda im: daily_document(im, name, addresses[name]), 45, name + '-return')
+            print('return', name, round((time.monotonic() - start) * 1000),
+                  sep='\t', file=returns, flush=True)
+            yield 1
+        for name, _, _ in reversed(sites):
+            # Never close another tab on a timer. A busy page can take longer
+            # to close than the next capture interval.
+            yield from ready(lambda im: daily_document(im, name, addresses[name]), 45, name + '-end')
+            if name != sites[-1][0]:
+                print('close-to', name, round((time.monotonic() - start) * 1000),
+                      sep='\t', file=returns, flush=True)
+            yield 1
+            start = time.monotonic()
+            send(CTRL, ord('w'))
+        yield from ready(lambda im: daily_document(im, 'news', addresses['news']), 45, 'back-to-news')
+        print('close-to', 'news', round((time.monotonic() - start) * 1000),
+              sep='\t', file=returns, flush=True)
+
+
+def public_tabs(view, frame, send, ready, output):
+    pages = [('python', 'https://docs.python.org/3/'), ('rust', 'https://www.rust-lang.org/'),
+             ('baidu', 'https://www.baidu.com/s?wd=chromium'), ('bing', 'https://www.bing.com/search?q=linux'),
+             ('bilibili', 'https://www.bilibili.com/')]
+    tabs = ['news']
+    for name, url in pages:
+        send(CTRL, ord('t'))
+        yield 1
+        yield from ready(new_tab_surface, 55, 'tab-' + name)
+        yield from navigate(send, url)
+        if name == 'bilibili':
+            yield from ready(close_icon, 150, 'before-dismiss')
+            point = pointer_at(view, 578, 331)
+            view['mouse'](point, True)
+            yield .25
+            view['mouse'](point, False)
+            yield .25
+            view['pointer'](pointer_at(view, 635, 259), immediate=True)
+        yield from ready(lambda image: public_page(image, name), 120, 'body-' + name)
+        yield 5
+        tabs.append(name)
+    with (output / 'public-tabs.tsv').open('x', encoding='ascii') as log:
+        for i in range(10):
+            for j, name in enumerate(tabs):
+                if not public_page(frame(), tabs[j - 1]):
+                    raise RuntimeError('Lost preceding tab ' + tabs[j - 1])
+                start = time.monotonic()
+                send(CTRL, ord(str(j + 1)))
+                while not public_page(frame(), name):
+                    if time.monotonic() - start > 45:
+                        raise TimeoutError('Switch to ' + name)
+                    yield .05
+                elapsed = (time.monotonic() - start) * 1000
+                print(i, name, '%.3f' % elapsed, sep='\t', file=log, flush=True)
+                if i in (0, 9):
+                    frame().save(output / ('public-%d-%s.png' % (i, name)))
+                yield .5
+    for name in reversed(tabs[:-1]):
+        send(CTRL, ord('w'))
+        yield from ready(lambda image: public_page(image, name), 55, 'returned-' + name)
+        yield 1
+
+
+def read_articles(view, frame, send, ready, output):
+    """Verify focused wheel input, per-tab scroll position and real Find matches."""
+    def news(image):
+        return visible(image) == 'news'
+
+    def thumb(image):
+        # Ignore the arrows. Reject a missing or incomplete thumb.
+        ys = [y for y in range(308, 518) if image.getpixel((660, y)) == (192, 192, 192)]
+        return ys[0] if len(ys) >= 24 and ys[-1] - ys[0] + 1 == len(ys) else -1
+
+    def articles(image):
+        return image.crop((244, 340, 640, 500)).tobytes()
+
+    def blog(image):
+        return visible(image) == 'blog'
+
+    def wheel(delta):
+        point = pointer_at(view, 236, 404)
+        point.delta, point.state = delta, 0
+        view['scroll'](point)
+
+    def match(image):
+        # Blink paints the active match orange and other matches yellow.
+        # Inspect only the left column of the actual page, below the toolbar.
+        body = image.crop((248, 333, 410, 524))
+        if body.tobytes().count(b'\xff\x96\x32') < 90:
+            return -1
+        for y in range(body.height):
+            if any(body.getpixel((x, y)) == (255, 150, 50) for x in range(body.width)):
+                return y
+        return -1
+
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 45, 'reading-tab')
+    yield from navigate(send, PAGES['blog'][0])
+    yield from ready(blog, 105, 'reading-blog')
+    yield 4
+    send(CTRL, ord('1'))
+    yield from ready(lambda im: news(im) and thumb(im) == 308, 45, 'reading-top')
+    yield 1
+    top = articles(frame())
+    with (output / 'reading.tsv').open('x', encoding='ascii') as log:
+        for i in range(6):
+            wheel(-120)
+            yield from ready(lambda im: thumb(im) >= 319 and articles(im) != top, 20, 'down-%d' % i)
+            yield 1
+            before = thumb(frame())
+            body = articles(frame())
+            if before < 319 or before > 344 or body == top or body.count(b'\xf6\xf6\xef') < 15000:
+                raise RuntimeError('Missing news text after paging')
+            send(CTRL, ord('2'))
+            yield from ready(blog, 30, 'blog-%d' % i)
+            send(CTRL, ord('1'))
+            yield from ready(lambda im: thumb(im) == before and articles(im) == body,
+                             30, 'restored-%d' % i)
+            yield .6
+            if articles(frame()) != body or thumb(frame()) != before:
+                raise RuntimeError('Lost scroll position after first frame')
+            wheel(120)
+            yield from ready(lambda im: news(im) and thumb(im) == 308 and articles(im) == top,
+                             30, 'top-%d' % i)
+            print(i, before, thumb(frame()), sep='\t', file=log, flush=True)
+            yield .5
+
+    if match(frame()) != -1:
+        raise RuntimeError('Find already active')
+    send(CTRL, ord('f'))
+    yield 1.5
+    for ch in 'points':
+        send(ord(ch))
+        yield .35
+    yield from ready(lambda im: match(im) >= 0, 20, 'match')
+    yield .8
+    first = match(frame())
+    if first < 0:
+        raise RuntimeError('Find lost its first match')
+    send(0xff0d)
+    yield from ready(lambda im: match(im) >= 0 and abs(match(im) - first) > 15, 20, 'next-match')
+    yield .8
+    send(0xffe1, 0xff0d)
+    yield from ready(lambda im: match(im) == first, 20, 'previous-match')
+    send(0xff1b)
+    yield from ready(lambda im: news(im) and match(im) == -1, 20, 'find-closed')
+    send(CTRL, ord('w'))
+    yield from ready(blog, 45, 'reading-done')
 
 
 def recover_tab(view, frame, send, ready, output):
@@ -825,6 +1008,20 @@ def run(output, mode):
         # keyboard and RFB display without taking focus on the host desktop.
         view = sys._getframe(1).f_globals
         window.withdraw()
+        # A live RFB receiver can outlast a broken Tk callback. Only sample
+        # frames after they reached the canvas, and fail on callback errors.
+        paint = view['paint']
+        view['painted_frame'] = None
+
+        def record_paint(image, room):
+            paint(image, room)
+            view['painted_frame'] = image
+
+        def callback_error(kind, value, trace):
+            failures.append(value.with_traceback(trace))
+
+        view['paint'] = record_paint
+        window.report_callback_exception = callback_error
         directory = view['directory']
         sessions.append(directory)
         (output / 'session.txt').write_text(str(directory), encoding='utf-8')
@@ -834,6 +1031,9 @@ def run(output, mode):
 
         def tick():
             try:
+                if failures:
+                    view['close']()
+                    return
                 if view['failure'] or view['vm'].poll() is not None:
                     raise RuntimeError('Viewer or guest stopped')
                 if time.monotonic() >= deadline:
@@ -844,8 +1044,10 @@ def run(output, mode):
             except Exception as error:
                 failures.append(error)
                 try:
+                    if view['painted_frame'] is not None:
+                        view['painted_frame'].save(output / 'error.png')
                     if view['latest']:
-                        view['latest'][1].save(output / 'error.png')
+                        view['latest'][1].save(output / 'received.png')
                 finally:
                     view['close']()
 
@@ -854,6 +1056,8 @@ def run(output, mode):
             loop(window)
         finally:
             steps.close()
+            view['paint'] = paint
+            view.pop('painted_frame', None)
 
     def on_error(*args, **kwargs):
         failures.append(RuntimeError(str(args)))
@@ -866,7 +1070,7 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs', '--recover'):
+    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
         check_connections(debug, relay)
@@ -884,6 +1088,10 @@ def run(output, mode):
         print('Site refusal, per-host retry, 36 forward/reverse tab switches and cleanup passed')
     elif mode == '--history':
         print('Back, forward, tab restore with history and cleanup passed')
+    elif mode == '--reading':
+        print('Wheel paging, tab position, Find and cleanup passed')
+    elif mode == '--daily':
+        print('Returned to news and cleaned up. Inspect each site screenshot for loading errors.')
     elif mode == '--mixed':
         events = (output / 'reload.tsv').read_text(encoding='ascii').splitlines()
         if [int(line.split()[0]) for line in events] != list(range(50, rounds + 1, 50)):
@@ -902,8 +1110,8 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
-            '--pixels', '--public-tabs', '--recover', '--display'):
+            '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
-                         '--pixels | --public-tabs | --recover | --display]')
+                         '--pixels | --public-tabs | --recover | --display | --reading | --daily]')
     run(Path(sys.argv[1]).resolve(), mode)
