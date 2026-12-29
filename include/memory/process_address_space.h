@@ -84,11 +84,21 @@ namespace gtos { namespace memory {
         bool PrepareContentFile(KernelPaging&, PhysicalMemoryManager&,
                                 uint32_t capacityPages, uint32_t dynamicEnd);
         struct Page {
-            uint32_t address, frameNumber, region;
-            bool writable : 1;
-            bool present : 1;
-            bool borrowedImage : 1;
-            uint16_t regionSlot;
+            // A run of present pages must agree on all of these properties.
+            // Use one word, without compiler bitfield order or padding.
+            enum : uint32_t { Write = 1, Live = 2, Borrowed = 4, SlotShift = 3 };
+            uint32_t address, frameNumber, region, properties;
+            static uint32_t LiveProperties(bool writable, uint32_t slot = 0) {
+                return (slot << SlotShift) | Live | (writable ? Write : 0u);
+            }
+            uint32_t RegionSlot() const { return properties >> SlotShift; }
+            bool IsWritable() const { return properties & Write; }
+            bool IsPresent() const { return properties & Live; }
+            bool IsBorrowed() const { return properties & Borrowed; }
+            void SetProtection(bool present, bool writable) {
+                properties = (properties & ~(Live | Write)) |
+                    (present ? Live : 0u) | (writable ? Write : 0u);
+            }
         };
         static_assert(sizeof(Page) == 16, "ownership record wire-independent size");
         struct Region { uint32_t base, bytes, handle, sharedFrames; };

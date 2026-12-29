@@ -516,9 +516,9 @@ int ProcessAddressSpace::FindRegion(uint32_t handle) const {
 }
 int ProcessAddressSpace::PageRegion(const Page& page) const {
     // The slot locates the reservation; the full handle still proves identity.
-    if (!page.region || page.regionSlot >= regionLimit
-        || regions[page.regionSlot].handle != page.region) return -1;
-    return page.regionSlot;
+    const uint32_t slot = page.RegionSlot();
+    if (!page.region || slot >= regionLimit || regions[slot].handle != page.region) return -1;
+    return slot;
 }
 bool ProcessAddressSpace::SharesFrame(const Page& page) const {
     const int index = PageRegion(page);
@@ -655,13 +655,13 @@ bool ProcessAddressSpace::LinearImageTable(uint32_t first, uint32_t table) const
     const Page* records = pages + first;
     const uint32_t base = UserBase + first * 4096;
     const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
-    const bool borrowed = records[0].borrowedImage;
+    const uint32_t borrowed = records[0].properties & Page::Borrowed;
     if (borrowed && !imageSource) return false;
+    const uint32_t expected = Page::Live | borrowed;
     uint32_t difference = 0;
     for (uint32_t i = 0; i < 512; ++i) {
         const Page& page = records[i];
-        difference |= (page.address ^ (base + i * 4096)) | page.region | page.regionSlot;
-        difference |= !page.present | page.writable | (page.borrowedImage != borrowed);
+        difference |= (page.address ^ (base + i * 4096)) | page.region | (page.properties ^ expected);
         difference |= (page.frameNumber >> 20) | entries[2 * i + 1];
         difference |= (entries[2 * i] & ~hardwareBits) ^ (uint32_t)PageEntry(page.frameNumber, false);
     }
@@ -892,7 +892,7 @@ uint32_t ProcessAddressSpace::AuditPresentSpan(uint32_t first, uint32_t end,
     if (count > remaining) count = remaining;
     uint32_t* const addressSlots = layoutAddresses + offset + leaf;
     const uint32_t* const entries = reinterpret_cast<const uint32_t*>(table) + 2 * leaf;
-    const uint32_t flags = (uint32_t)PageEntry(0, initial.writable);
+    const uint32_t flags = (uint32_t)PageEntry(0, initial.IsWritable());
     const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
 
     // The caller validated the initial owner and bounds. A change of owner,
@@ -902,10 +902,8 @@ uint32_t ProcessAddressSpace::AuditPresentSpan(uint32_t first, uint32_t end,
     for (; checked < count; ++checked) {
         const Page& page = pages[first + checked];
         const uint32_t recordDifference = (page.address ^ (initial.address + checked * 4096)) |
-            (page.region ^ initial.region) | (page.regionSlot ^ initial.regionSlot);
-        const bool flagDifference = !page.present | (page.writable != initial.writable) |
-                                    (page.borrowedImage != initial.borrowedImage);
-        if (recordDifference | flagDifference) break;
+            (page.region ^ initial.region) | (page.properties ^ initial.properties);
+        if (recordDifference) break;
         const uint32_t expectedLeaf = (page.frameNumber << 12) | flags;
         const uint32_t leafDifference = (entries[2 * checked] & ~hardwareBits) ^ expectedLeaf;
         const uint32_t highDifference = entries[2 * checked + 1] ^ (page.frameNumber >> 20);
@@ -926,7 +924,7 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
     for (uint32_t i = IndexedPae ? linearImagePages : 0; i < pageCount; ++i) {
         const Page& page = records[i];
-        if (page.borrowedImage && (!imageSource || page.region || page.writable))
+        if (page.IsBorrowed() && (!imageSource || page.region || page.IsWritable()))
             return Fail(ProcessMemoryBadMapping);
         uint32_t spanEnd = 0;
         if (page.region) {
@@ -936,14 +934,14 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
                 return Fail(ProcessMemoryBadMapping);
             const Region& region = regions[index];
             if (region.sharedFrames) {
-                if (!page.present || FrameAddress(page.frameNumber) != region.sharedFrames + (page.address - region.base))
+                if (!page.IsPresent() || FrameAddress(page.frameNumber) != region.sharedFrames + (page.address - region.base))
                     return Fail(ProcessMemoryBadMapping);
                 ++sharedCounts[index];
             } else {
                 spanEnd = region.base + region.bytes;
             }
         } else {
-            if (!page.present || page.regionSlot) return Fail(ProcessMemoryBadMapping);
+            if (!page.IsPresent() || page.RegionSlot()) return Fail(ProcessMemoryBadMapping);
             if (page.address < DynamicBase) spanEnd = DynamicBase;
             // Every validated reservation lies in the dynamic address range.
             if (page.address >= DynamicBase && page.address < dynamicLimit) {
@@ -954,9 +952,9 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
                         return Fail(ProcessMemoryBadMapping);
             }
         }
-        if ((!page.present && page.writable) || !UserPage(page.address))
+        if ((!page.IsPresent() && page.IsWritable()) || !UserPage(page.address))
             return Fail(ProcessMemoryBadMapping);
-        if (IndexedPae && page.present && spanEnd) {
+        if (IndexedPae && page.IsPresent() && spanEnd) {
             const uint32_t count = AuditPresentSpan(i, spanEnd, layoutAddresses);
             if (!count) return Fail(ProcessMemoryBadMapping);
             // The span ends within one table. Only a complete table can
@@ -987,9 +985,9 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
         } else {
             leaf = kernel->entry(table, index);
         }
-        if ((leaf & ~(Accessed | Dirty)) != (page.present ? PageEntry(page.frameNumber, page.writable) : 0))
+        if ((leaf & ~(Accessed | Dirty)) != (page.IsPresent() ? PageEntry(page.frameNumber, page.IsWritable()) : 0))
             return Fail(ProcessMemoryBadMapping);
-        presentPages += page.present;
+        presentPages += page.IsPresent();
     }
     return !audit || CheckLeafCount(presentPages, *audit);
 }
@@ -1102,7 +1100,7 @@ bool ProcessAddressSpace::MapOwnedPage(uint32_t address, bool writable) {
     contentLayout = LayoutUnchecked;
     kernel->writeEntry(table, kernel->leafIndex(address), PageEntry(frame >> 12, writable));
     if (newTable) SetTable(di, table);
-    pages[pageCount++] = {address, frame >> 12, 0, writable, true, false, 0};
+    pages[pageCount++] = {address, frame >> 12, 0, Page::LiveProperties(writable)};
     error = ProcessMemoryOk;
     return true;
 }
@@ -1165,14 +1163,14 @@ bool ProcessAddressSpace::ProtectRange(uint32_t address, uint32_t bytes, bool wr
     for (uint32_t page = address; page < end; page += 4096) {
         const int index = IndexedLayoutPage(page);
         if (index < 0) return Fail(ProcessMemoryNotMapped);
-        if (writable && pages[index].borrowedImage) return Fail(ProcessMemoryPermission);
+        if (writable && pages[index].IsBorrowed()) return Fail(ProcessMemoryPermission);
     }
     contentLayout = LayoutUnchecked;
     for (uint32_t page = address; page < end; page += 4096) {
         Page& owned = pages[IndexedLayoutPage(page)];
         const uint64_t entry = Leaf(page);
         WriteLeaf(page, writable ? entry | Writable : entry & ~uint64_t(Writable));
-        owned.writable = writable;
+        owned.SetProtection(owned.IsPresent(), writable);
     }
     error = ProcessMemoryOk;
     return true;
@@ -1191,7 +1189,7 @@ void ProcessAddressSpace::RemovePage(uint32_t index) {
     contentLayout = LayoutUnchecked;
     const uint32_t address = pages[index].address;
     const uint32_t di = kernel->directoryIndex(address), number = pages[index].frameNumber;
-    const bool borrowed = pages[index].borrowedImage;
+    const bool borrowed = pages[index].IsBorrowed();
     WriteLeaf(address, 0);
     pages[index] = pages[--pageCount];
     pages[pageCount] = {};
@@ -1348,7 +1346,7 @@ bool ProcessAddressSpace::MapSharedFrames(uint32_t firstFrame, uint32_t bytes, b
     }
     for (uint32_t offset = 0; offset < bytes; offset += 4096) {
         const uint32_t address = base + offset, frame = firstFrame + offset;
-        pages[pageCount++] = {address, frame >> 12, handle, writable, true, false, regionSlot};
+        pages[pageCount++] = {address, frame >> 12, handle, Page::LiveProperties(writable, regionSlot)};
         WriteLeaf(address, PageEntry(frame >> 12, writable));
         InvalidatePage(address);
     }
@@ -1507,7 +1505,7 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
         }
         for (uint32_t i = 0; i < pendingPageCount; ++i) {
             pages[pageCount++] = {pendingPages[i].address, pendingPages[i].frameNumber, handle,
-                                  protection == ProcessMemoryReadWrite, true, false, regionSlot};
+                                  Page::LiveProperties(protection == ProcessMemoryReadWrite, regionSlot)};
             pendingPages[i].address = pendingPages[i].frameNumber = 0;
         }
         for (uint32_t i = 0; i < pendingTableCount; ++i)
@@ -1515,9 +1513,8 @@ bool ProcessAddressSpace::SetPermissions(uint32_t handle, uint32_t offset, uint3
         pendingPageCount = pendingTableCount = 0;
     }
     const auto applyProtection = [this, protection](Page& page) {
-        page.present = protection != ProcessMemoryNone;
-        page.writable = protection == ProcessMemoryReadWrite;
-        const uint64_t expected = page.present ? PageEntry(page.frameNumber, page.writable) : 0;
+        page.SetProtection(protection != ProcessMemoryNone, protection == ProcessMemoryReadWrite);
+        const uint64_t expected = page.IsPresent() ? PageEntry(page.frameNumber, page.IsWritable()) : 0;
         if ((Leaf(page.address) & ~(Accessed | Dirty)) != expected) {
             WriteLeaf(page.address, expected);
             InvalidatePage(page.address);
@@ -1555,15 +1552,15 @@ bool ProcessAddressSpace::SetDataReadOnly(uint32_t address, uint32_t bytes) {
     const uint32_t end = address + bytes;
     for (uint32_t page = address; page < end; page += 4096) {
         const int index = IndexedLayoutPage(page);
-        if (index < 0 || !pages[index].present) return Fail(ProcessMemoryNotMapped);
+        if (index < 0 || !pages[index].IsPresent()) return Fail(ProcessMemoryNotMapped);
         if (pages[index].region) return Fail(ProcessMemoryPermission);
     }
     // Layout and every page were checked. No fallible operation follows.
     for (uint32_t i = 0; i < pageCount; ++i) {
         Page& page = pages[i];
-        if (page.address < address || page.address >= end || !page.writable) continue;
+        if (page.address < address || page.address >= end || !page.IsWritable()) continue;
         WriteLeaf(page.address, Leaf(page.address) & ~uint64_t(Writable));
-        page.writable = false;
+        page.SetProtection(true, false);
         InvalidatePage(page.address);
     }
     error = ProcessMemoryOk;
@@ -1723,14 +1720,14 @@ bool ProcessAddressSpace::Range(uint32_t address, uint32_t length, bool writable
         const int index = IndexedLayoutPage((uint32_t)current);
         if (index < 0) return Fail(ProcessMemoryNotMapped);
         const Page& page = pages[index];
-        if (!page.present || (writable && !page.writable)) return Fail(ProcessMemoryPermission);
+        if (!page.IsPresent() || (writable && !page.IsWritable())) return Fail(ProcessMemoryPermission);
         if (pageLimit > MaximumCapacityPages) {
             // The cached record is only an index. Revalidate the live leaf and
             // its supervisor alias before using the physical frame for a copy.
             const uint32_t table = OwnTable(kernel->directoryIndex(page.address));
             if (!table || !ValidDataFrame(page.frameNumber)
                 || (kernel->entry(table, kernel->leafIndex(page.address)) & ~(Accessed | Dirty))
-                    != PageEntry(page.frameNumber, page.writable)) {
+                    != PageEntry(page.frameNumber, page.IsWritable())) {
                 contentLayout = LayoutUnchecked;
                 return Fail(ProcessMemoryBadMapping);
             }
@@ -1899,8 +1896,8 @@ bool ProcessAddressSpace::BorrowFileImageSegment(ProcessAddressSpace& image, uin
     if (!image.CheckCopyLayout()) return Fail(image.GetLastError());
     for (uint32_t i = 0; i < count; ++i) {
         const Page& page = image.pages[firstPage + i];
-        if (page.address != begin + i * 4096 || page.region || page.writable ||
-            !page.present || page.borrowedImage || !image.ValidDataFrame(page.frameNumber) ||
+        if (page.address != begin + i * 4096 || page.region || page.IsWritable() ||
+            !page.IsPresent() || page.IsBorrowed() || !image.ValidDataFrame(page.frameNumber) ||
             (image.Leaf(page.address) & ~(Accessed | Dirty)) != PageEntry(page.frameNumber, false))
             return Fail(ProcessMemoryBadMapping);
     }
@@ -1921,7 +1918,7 @@ bool ProcessAddressSpace::BorrowFileImageSegment(ProcessAddressSpace& image, uin
             if (!AllocateFrame(table)) return false;
             SetTable(di, table);
         }
-        pages[pageCount++] = {page.address, page.frameNumber, 0, false, true, true, 0};
+        pages[pageCount++] = {page.address, page.frameNumber, 0, Page::Live | Page::Borrowed};
         WriteLeaf(page.address, PageEntry(page.frameNumber, false));
     }
     error = ProcessMemoryOk;
@@ -1953,12 +1950,11 @@ bool ProcessAddressSpace::RetainRemoteExecution(RemoteExecution& execution,
     InterruptGuard guard;
     if (execution.space || !prepared || !sealed || remoteExecutions == 0xFFFFFFFFU)
         return Fail(ProcessMemoryBadState);
-    if (!Context(true)) return false;
     if (contentLayout == LayoutFullyChecked) {
         // The BSP owns all mapping changes. An AP can set accessed/dirty
         // bits, but it cannot change ownership or add a leaf.
         if (!CheckCopyLayout()) return false;
-    } else if (!Layout(true)) {
+    } else if (!Context(true) || !Layout(true)) {
         return false;
     }
     if (stack < 16) return Fail(ProcessMemoryBadRange);
@@ -1988,7 +1984,7 @@ bool ProcessAddressSpace::Destroy() {
     contentLayout = LayoutUnchecked;
     for (uint32_t i = 0; i < pageCount;) {
         const uint32_t first = pages[i].frameNumber;
-        const bool shared = pages[i].borrowedImage || SharesFrame(pages[i]);
+        const bool shared = pages[i].IsBorrowed() || SharesFrame(pages[i]);
         if (shared || HighFrame(first)) {
             if (!shared) FreeDataFrame(first);
             pages[i++] = {};
@@ -1999,7 +1995,7 @@ bool ProcessAddressSpace::Destroy() {
         // Scrub an adjacent low-memory run before returning any of it.
         uint32_t end = i + 1;
         while (end < pageCount && pages[end].frameNumber == first + (end - i)
-               && !HighFrame(pages[end].frameNumber) && !pages[end].borrowedImage
+               && !HighFrame(pages[end].frameNumber) && !pages[end].IsBorrowed()
                && !SharesFrame(pages[end]))
             ++end;
         const uint32_t address = first << 12;

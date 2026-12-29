@@ -70,9 +70,13 @@ namespace gtos { namespace memory {
             return previous;
         }
         static void SwapPageRegionSlots(ProcessAddressSpace& space, uint32_t a, uint32_t b) {
-            const uint16_t slot = space.pages[a].regionSlot;
-            space.pages[a].regionSlot = space.pages[b].regionSlot;
-            space.pages[b].regionSlot = slot;
+            const uint32_t change = (space.pages[a].RegionSlot() ^ space.pages[b].RegionSlot())
+                << ProcessAddressSpace::Page::SlotShift;
+            space.pages[a].properties ^= change;
+            space.pages[b].properties ^= change;
+        }
+        static void FlipPageProperty(ProcessAddressSpace& space, uint32_t i, uint32_t bit) {
+            space.pages[i].properties ^= 1u << bit;
         }
     };
 } }
@@ -1608,6 +1612,14 @@ namespace {
                 CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
             }
             ProcessMemoryTest::ChangeLeaf(first, address, original | 0x60);
+            CHECK(first.Seal() && ProcessMemoryTest::LinearImagePages(first) == 1024);
+            // A single changed flag or any nonzero slot excludes this
+            // record from a read-only, present, privately owned image.
+            for (uint32_t bit = 0; bit < 32; ++bit) {
+                ProcessMemoryTest::FlipPageProperty(first, i, bit);
+                CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+                ProcessMemoryTest::FlipPageProperty(first, i, bit);
+            }
             CHECK(first.Seal() && ProcessMemoryTest::LinearImagePages(first) == 1024);
         }
         // A later record cannot claim an already indexed address. The
