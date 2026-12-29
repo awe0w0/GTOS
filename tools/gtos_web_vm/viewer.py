@@ -371,6 +371,10 @@ def draw():
     # The connection and failure views need no high-frequency repaint.
     win.after(16 if latest and not failure else 100, draw)
 
+def initial_pointer(w, h):
+    return max(0, w - 30), min(16, h - 1)
+
+
 def send_point(x, y):
     global sent_pointer
     if closing or failure or not transform:
@@ -380,7 +384,7 @@ def send_point(x, y):
         # QEMU uses the first VNC position as its relative mouse origin. Match
         # ModernDesktop's initial pointer instead of losing the first motion.
         if sent_pointer is None or sent_pointer[2:] != (w, h):
-            sx, sy = max(0, w - 30), min(16, h - 1)
+            sx, sy = initial_pointer(w, h)
             packed('>BBHH', 5, 0, sx, sy)
         else:
             sx, sy = sent_pointer[:2]
@@ -395,10 +399,45 @@ def send_point(x, y):
         pass
 
 hover = HoverMotion(win, send_point)
+refresh_timer = None
+
+
+def cancel_refresh():
+    global refresh_timer
+    if refresh_timer is not None:
+        win.after_cancel(refresh_timer)
+        refresh_timer = None
+
+
+def refresh_tab(number, remaining):
+    global refresh_timer, sent_pointer
+    refresh_timer = None
+    if (closing or failure or not transform or seq != number or buttons or
+            hover.pending is not None or keys - controls):
+        return
+    # QEMU backs off display polling on a quiet screen. Reassert the current
+    # relative pointer position without changing any buttons or requesting
+    # another frame. Stop on the first new frame or after four polls.
+    w, h = transform[-2:]
+    if sent_pointer is None:
+        x, y = initial_pointer(w, h)
+    elif sent_pointer[2:] != (w, h):
+        return
+    else:
+        x, y = sent_pointer[:2]
+    try:
+        packed('>BBHH', 5, 0, x, y)
+    except OSError:
+        return
+    sent_pointer = x, y, w, h
+    if remaining > 1:
+        refresh_timer = win.after(90, refresh_tab, number, remaining - 1)
+
 
 def pointer(event, *, immediate=False):
     if closing or failure or not transform:
         return
+    cancel_refresh()
     left, top, dw, dh, w, h = transform
     px = min(w - 1, max(0, (event.x - left) * w // dw))
     py = min(h - 1, max(0, (event.y - top) * h // dh))
@@ -419,6 +458,7 @@ def mouse(event, pressed):
 
 def scroll(event):
     global buttons
+    cancel_refresh()
     hover.flush()
     if not transform or failure or closing:
         return 'break'
@@ -450,6 +490,7 @@ def scroll(event):
     return 'break'
 
 def key(event, pressed):
+    global refresh_timer
     hover.flush()
     try:
         symbol = int(event.keysym_num)
@@ -458,6 +499,7 @@ def key(event, pressed):
     if closing or failure or not symbol or not latest:
         return 'break'
     if pressed:
+        cancel_refresh()
         keys.add(symbol)
     else:
         keys.discard(symbol)
@@ -465,12 +507,16 @@ def key(event, pressed):
         wheel.partial = zoom_wheel.partial = 0
     try:
         packed('>BB2xI', 4, int(pressed), symbol)
+        if (pressed and not buttons and keys & controls and
+                (ord('1') <= symbol <= ord('9') or symbol in (0xff09, 0xfe20))):
+            refresh_timer = win.after(95, refresh_tab, seq, 4)
     except OSError:
         pass
     return 'break'
 
 def release(_event):
     global buttons
+    cancel_refresh()
     hover.flush(discard=True)
     wheel.partial = zoom_wheel.partial = 0
     for symbol in tuple(keys):
@@ -510,6 +556,7 @@ def close():
     if closing:
         return
     closing = True
+    cancel_refresh()
     hover.flush(discard=True)
     win.title('GTOS · 正在结束临时会话')
     canvas.delete('screen')

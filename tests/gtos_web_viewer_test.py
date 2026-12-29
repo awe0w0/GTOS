@@ -248,6 +248,60 @@ class ViewerTest(unittest.TestCase):
         self.assertEqual([struct.unpack('>BBHH', p) for p in self.packets[-2:]],
                          [(5, 0, 370, 16), (5, 0, 380, 25)])
 
+    def shortcut(self, symbol):
+        self.scope['latest'] = True
+        ctrl, key = [SimpleNamespace(keysym_num=n) for n in (0xffe3, symbol)]
+        for event in (ctrl, key):
+            self.scope['key'](event, True)
+        for event in (key, ctrl):
+            self.scope['key'](event, False)
+
+    def test_tab_refresh_has_no_motion_or_extra_frame_requests(self):
+        self.stop_timers()
+        self.shortcut(ord('1'))
+        self.assertIsNotNone(self.scope['refresh_timer'])
+        self.win.after(650, self.win.quit)
+        self.tk.Misc.mainloop(self.win)
+        self.assertIsNone(self.scope['refresh_timer'])
+        self.assertEqual([p[0] for p in self.packets], [4] * 4 + [5] * 4)
+        self.assertEqual(self.packets[4:], [struct.pack('>BBHH', 5, 0, 770, 16)] * 4)
+        self.scope['send_point'](771, 16)
+        self.assertEqual(self.packets[8:], [struct.pack('>BBHH', 5, 0, 771, 16)])
+
+    def test_tab_refresh_stops_at_first_frame_and_preserves_pointer(self):
+        self.stop_timers()
+        self.scope['sent_pointer'] = 405, 328, 800, 600
+        self.shortcut(0xff09)
+        self.win.after(120, self.scope.update, {'seq': 1})
+        self.win.after(340, self.win.quit)
+        self.tk.Misc.mainloop(self.win)
+        self.assertEqual(self.packets[4:], [struct.pack('>BBHH', 5, 0, 405, 328)])
+        self.assertIsNone(self.scope['refresh_timer'])
+
+    def test_tab_refresh_cancels_on_input_focus_and_resize(self):
+        self.stop_timers()
+        for symbol in (ord('0'), ord('a'), 0xff0d):
+            self.shortcut(symbol)
+            self.assertIsNone(self.scope['refresh_timer'])
+        self.shortcut(ord('2'))
+        self.shortcut(ord('9'))
+        self.assertEqual(len(self.win.tk.call('after', 'info')), 1)
+        self.scope['release'](None)
+        self.assertIsNone(self.scope['refresh_timer'])
+        self.shortcut(ord('4'))
+        self.scope['mouse'](SimpleNamespace(num=1, x=65, y=50), True)
+        self.assertIsNone(self.scope['refresh_timer'])
+        self.shortcut(ord('3'))
+        self.assertIsNone(self.scope['refresh_timer'])
+        self.scope['release'](None)
+        self.shortcut(ord('4'))
+        self.scope['transform'] = 0, 0, 800, 600, 400, 300
+        sent = len(self.packets)
+        self.win.after(260, self.win.quit)
+        self.tk.Misc.mainloop(self.win)
+        self.assertEqual(len(self.packets), sent)
+        self.assertIsNone(self.scope['refresh_timer'])
+
     def test_keyboard_and_wheel_preserve_order(self):
         self.scope['latest'] = True
         self.scope['sent_pointer'] = 75, 80, 800, 600
