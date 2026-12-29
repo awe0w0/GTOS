@@ -331,8 +331,14 @@ def public_page(image, name):
         return (visible(image) == 'baidu' and
                 pixels((330, 390, 647, 510), (36, 64, 179)) > 60)
     if name == 'bing':
-        return all(pixels(logo, color) >= 35 for color in
-                   [(242, 80, 34), (128, 186, 1), (2, 164, 239), (255, 185, 2)])
+        # The cookie notice moves the logo and search navigation together.
+        colors = [(242, 80, 34), (128, 186, 1), (2, 164, 239), (255, 185, 2)]
+        for y in (330, 373):
+            badge = (258, y - 3, 282, y + 20)
+            if (all(pixels(badge, color) >= 35 for color in colors) and
+                    pixels((240, y + 49, 274, y + 70), (0, 0, 0)) > 25):
+                return True
+        return False
     if name == 'bilibili':
         # The download popover at the former close-button position disappears
         # on a tab switch. Check the two channel icons in the page itself.
