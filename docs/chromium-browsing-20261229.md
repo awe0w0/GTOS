@@ -1,5 +1,13 @@
 # Chromium 多站点与长时间浏览验证
 
+## 交付包 cm398-29
+
+`GTOS-Chromium-Web-cm398-29.zip` 共 163,742,527 字节，SHA-256 为 `82ea42a39eea1efb601be298c95dfd522fe1f0b956459e60b5f70fbeb8a11bae`。从长测所用的 cm398-28 生成，核对了两个版本中的 1,824 个相同文件，包括引导盘、资源卷、启动器和查看器。仅更新了[使用说明](../tools/gtos_web_vm/使用说明.txt)，加入 [Self-Test-Host-Proxy.cmd](../tools/gtos_web_vm/Self-Test-Host-Proxy.cmd)，并重新生成校验清单。
+
+解压到全新目录后运行 `Verify.cmd`，1,826 个出厂文件通过校验。单独在子进程取消设置 `HTTPS_PROXY` 后运行代理自检，脚本提示所需设置并返回 2，前后会话目录列表一致。
+
+在这台电脑原有的代理环境运行 `Self-Test-Host-Proxy.cmd`，会话 `d1798544295993021400` 的 prepare 和 web 阶段分别耗时 3.330、163.619 秒，两阶段及启动脚本均返回 0。核对 40,000 个 JavaScript 函数、73,728 页内存和 Hacker News 的正文，记录包含 `GTOS WEB SMOKE PASS`。浏览器正常退出，168 个任务全部回收，低位和高位空闲页都恢复到基线，TCP、事件及共享对象句柄归零。`debugcon.log` SHA-256 为 `f5f3aef4f813137ca1b93db4265a807a2f54abb82675533bf90f81eb8e84cf1d`。下文长测使用 cm398-28，未把两次自检合并计时。
+
 ## 实测环境
 
 `GTOS-Chromium-Web-cm398-28.zip` 是 Windows x64、WSL2 下的临时虚拟机。2026-12-29 使用全新解压目录，校验包内 1,825 个文件。GTOS i386 PAE、8 GiB、8 vCPU、NVMe 快照、PCnet、800×600 桌面、480×360 浏览器窗口，软件渲染，V8 jitless。Windows 用包内 Python 驱动 Tk 查看器的按键和鼠标入口，隐藏窗口以免抢占用户焦点。每一项单独启动，客体串行运行。正文计时截至查看器收到并识别像素，未计物理屏幕的显示延迟。
