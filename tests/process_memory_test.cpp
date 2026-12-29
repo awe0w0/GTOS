@@ -1625,13 +1625,54 @@ namespace {
         CHECK(!first.ValidateUserRange(tail - 4096, 8192, true));
         uint32_t base = 0, handle = 0;
         CHECK(first.Reserve(8192, 4096, 0, base, handle));
+        CHECK(ProcessMemoryTest::FullLayout(first));
         CHECK(first.SetPermissions(handle, 0, 8192, ProcessMemoryReadWrite));
+        CHECK(ProcessMemoryTest::FullLayout(first));
+        CHECK(ProcessMemoryTest::IndexedFrame(first, base) && ProcessMemoryTest::IndexedFrame(first, tail));
         CHECK(first.Decommit(handle, 0, 4096));
         CHECK(ProcessMemoryTest::LinearImagePages(first) == 1024);
         CHECK(ProcessMemoryTest::IndexedFrame(first, base + 4096));
         CHECK(!ProcessMemoryTest::IndexedFrame(first, base));
         CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase));
         CHECK(first.Release(handle) && first.Destroy() && used() == prior);
+    }
+    void contentAppendTables() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        const uint32_t boundary = ProcessAddressSpace::DynamicBase + 512 * 4096;
+        for (uint32_t tables = 1; tables <= 2; ++tables) {
+            CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+            CHECK(first.MapNewRange(UserBase, tables * 512 * 4096, false) && first.Seal());
+            uint32_t base = 0, handle = 0;
+            CHECK(first.Reserve(4 * 4096, 4096, boundary - 8192, base, handle));
+            CHECK(base == boundary - 8192 && ProcessMemoryTest::FullLayout(first));
+            CHECK(first.SetPermissions(handle, 0, 4 * 4096, ProcessMemoryReadWrite));
+            // Two new directories need two complete sets of unused leaf slots.
+            CHECK(ProcessMemoryTest::FullLayout(first) == (tables == 2));
+            CHECK(first.ValidateUserRange(base, 4 * 4096, true));
+            CHECK(ProcessMemoryTest::FullLayout(first));
+            for (uint32_t i = 0; i < 4; ++i)
+                CHECK(ProcessMemoryTest::IndexedFrame(first, base + i * 4096));
+            CHECK(!first.ValidateUserRange(base - 4096, 1, false));
+            CHECK(!first.ValidateUserRange(base + 4 * 4096, 1, false));
+            CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase));
+            CHECK(!first.ValidateUserRange(UserBase, 1, true));
+            ProcessAddressSpace::RemoteExecution execution;
+            CHECK(first.RetainRemoteExecution(execution, UserBase, boundary));
+            CHECK(!first.Release(handle) && first.GetLastError() == ProcessMemoryActive);
+            CHECK(first.ReleaseRemoteExecution(execution));
+            // Even after an incremental update, a mutation must reject an
+            // unexpected leaf before changing the first table.
+            CHECK(!ProcessMemoryTest::ChangeLeaf(first, boundary + 8192, 1ULL << 32));
+            CHECK(!first.Decommit(handle, 0, 8192) && first.GetLastError() == ProcessMemoryBadMapping);
+            ProcessMemoryTest::ChangeLeaf(first, boundary + 8192, 0);
+            CHECK(first.ValidateUserRange(base, 4 * 4096, true));
+            CHECK(first.Decommit(handle, 0, 8192));
+            CHECK(first.SetPermissions(handle, 0, 8192, ProcessMemoryRead));
+            CHECK(ProcessMemoryTest::FullLayout(first));
+            CHECK(!first.ValidateUserRange(base, 1, true));
+            CHECK(first.ValidateUserRange(boundary, 8192, true));
+            CHECK(first.Release(handle) && first.Destroy() && used() == prior);
+        }
     }
     void contentCommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
@@ -2033,6 +2074,7 @@ namespace {
         contentFrameIndexRuns();
         contentImageTables();
         contentImagePrefix();
+        contentAppendTables();
         contentCommitIndex();
         contentDiscardIndex();
         contentDecommitIndex();

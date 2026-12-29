@@ -1250,7 +1250,11 @@ bool ProcessAddressSpace::Reserve(uint32_t bytes, uint32_t alignment, uint32_t h
     InterruptGuard guard;
     bool unreservedDynamicPages = false;
     if (!RuntimeMutable(&unreservedDynamicPages)) return false;
-    return ReserveChecked(bytes, alignment, hint, outBase, outHandle, unreservedDynamicPages);
+    if (!ReserveChecked(bytes, alignment, hint, outBase, outHandle, unreservedDynamicPages)) return false;
+    // A reservation alone creates no leaf. The complete audit still holds
+    // when the scheduler next hands this address space to another CPU.
+    if (contentLayout == LayoutCopyChecked) contentLayout = LayoutFullyChecked;
+    return true;
 }
 bool ProcessAddressSpace::ReserveChecked(uint32_t bytes, uint32_t alignment, uint32_t hint,
                                          uint32_t& outBase, uint32_t& outHandle, bool unreservedDynamicPages) {
@@ -1397,9 +1401,13 @@ bool ProcessAddressSpace::IndexAppendedPages(uint32_t first) const {
     // Keep the audit if both indexes can grow in place.
     uint32_t* const addresses = LayoutIndex(false);
     FrameIndexRange ranges[2] = {frameIndexRanges[0], frameIndexRanges[1]};
+    uint32_t needed = 0;
     for (uint32_t i = first; i < pageCount; ++i) {
         const Page& page = pages[i];
-        if (!addresses[(page.address - UserBase) >> 21]) return false;
+        if (i != first && page.address <= pages[i - 1].address) return false;
+        const uint32_t table = (page.address - UserBase) >> 21;
+        if (!addresses[table] && (i == first || ((page.address ^ pages[i - 1].address) >> 21)))
+            needed += 512;
         const bool high = HighFrame(page.frameNumber);
         FrameIndexRange& range = ranges[high];
         const uint32_t frame = page.frameNumber;
@@ -1417,6 +1425,13 @@ bool ProcessAddressSpace::IndexAppendedPages(uint32_t first) const {
         || ranges[0].count > layoutSlots || ranges[1].count > layoutSlots - ranges[0].count)
         return false;
 
+    // A fresh RuntimeMutable audit indexed the leading read-only image
+    // tables by record number. Their leaf slots, between the directory
+    // and the first explicit table, are unused until the next full audit.
+    // Both callers append dynamic pages in ascending address order.
+    const uint32_t directories = (UserLimit - UserBase) >> 21;
+    if (needed > linearImagePages) return false;
+    ClearIndex(addresses + directories, needed);
     uint32_t* const frames = LayoutIndex(true);
     for (unsigned bank = 0, offset = 0; bank < 2; ++bank) {
         for (uint32_t i = frameIndexRanges[bank].count; i < ranges[bank].count; ++i)
@@ -1424,9 +1439,14 @@ bool ProcessAddressSpace::IndexAppendedPages(uint32_t first) const {
         frameIndexRanges[bank] = ranges[bank];
         offset += ranges[bank].count;
     }
+    uint32_t next = directories;
     for (uint32_t i = first; i < pageCount; ++i) {
         const Page& page = pages[i];
-        const uint32_t offset = addresses[(page.address - UserBase) >> 21];
+        uint32_t& offset = addresses[(page.address - UserBase) >> 21];
+        if (!offset) {
+            offset = next;
+            next += 512;
+        }
         addresses[offset + ((page.address >> 12) & 511)] = i + 1;
         const bool high = HighFrame(page.frameNumber);
         const uint32_t slot = page.frameNumber - ranges[high].first + (high ? ranges[0].count : 0);
