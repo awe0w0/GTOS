@@ -5,6 +5,14 @@ They preserve the original files and qualification records. `apply.py` verifies
 the exact input digests, materializes symlink parents using the existing
 composer, and refuses shared source roots, changed inputs or a second application.
 
+The desktop browser registers its GTOS desktop and Autofill help features in
+`feature_engagement::GetAllFeatures()` under the same platform guards as the
+existing declarations. The memory saver controller can query its prompt when
+the tab count reaches ten. The lookup requires an entry even when no provider
+enables the prompt. Keep the configuration check and provider defaults intact.
+Run `tests/gtos_web_tabs_live.py FRESH_OUTPUT --ten-tabs` from the unpacked
+browser kit to cross this threshold twice using local documents.
+
 The changes add GTOS to the platform-independent menu/user-data targets, select
 ELF32 for GTOS NASM, and give GRIT an explicit GTOS identity. GRIT must receive
 `-t gtos`; otherwise resource generation can inherit the build host's platform.

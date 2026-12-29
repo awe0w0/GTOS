@@ -39,6 +39,8 @@ BROWSER_CRASHPAD_INPUTS = {
 }
 
 BROWSER_PORTABILITY_INPUTS = {
+    'components/feature_engagement/public/feature_list.cc':
+        '23cc89501b104dd8fcab2c8f03de6c129a2bd37293e872c53061fe7f579bbae4',
     'components/viz/service/display/direct_renderer.cc':
         '4501f4772309e50b65f7d564a11375919200d19f00a7f07edc8bd001a539f03c',
     'chrome/app/generated_resources.grd':

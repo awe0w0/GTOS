@@ -99,7 +99,11 @@ def exercise(view, output, mode, rounds):
     if mode == '--new-tabs':
         yield from new_tabs(frame, send, ready, output)
         return
+    if mode == '--ten-tabs':
+        yield from ten_tabs(send, ready)
+        return
     opened = []
+    addresses = {}
     for name, (url, _) in PAGES.items():
         if opened:
             if visible(frame()) != opened[-1]:
@@ -113,6 +117,9 @@ def exercise(view, output, mode, rounds):
         yield 8
         frame().save(output / ('steady-' + name + '.png'))
         opened.append(name)
+        if mode == '--dozen':
+            addresses[name] = address_prefix(frame())
+            continue
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
                         '--public-tabs': public_tabs, '--recover': recover_tab,
@@ -127,6 +134,13 @@ def exercise(view, output, mode, rounds):
             yield 45
             frame().save(output / 'end.png')
             return
+
+    if mode == '--dozen':
+        yield from public_browsing(view, dozen_tabs(frame, send, ready, output, addresses))
+        send(CTRL, ord('w'))
+        yield 45
+        frame().save(output / 'end.png')
+        return
 
     yield 12
     with (output / 'many.tsv').open('x', encoding='ascii') as timings:
@@ -399,8 +413,10 @@ def address_prefix(image):
 
 
 def daily_document(image, name, address):
-    if address_prefix(image) != address:
-        return False
+    return address_prefix(image) == address and daily_body(image, name)
+
+
+def daily_body(image, name):
     # A new address can arrive while the old page is still on screen.
     # Inspect captures for challenges and login overlays as well.
     if name in ('news', 'go'):
@@ -426,12 +442,78 @@ def daily_document(image, name, address):
     raise ValueError(name)
 
 
+EXTRA_PAGES = {
+    'python': 'https://docs.python.org/3/',
+    'rust': 'https://www.rust-lang.org/',
+    'mdn': 'https://developer.mozilla.org/zh-CN/docs/Web',
+    'git': 'https://github.com/python/cpython',
+    'movie': 'https://movie.douban.com/',
+}
+
+
+def dozen_document(image, name, address=None):
+    if address is not None and address_prefix(image) != address:
+        return False
+    if name in PAGES:
+        return visible(image) == name
+    if name in ('python', 'rust'):
+        return public_page(image, name)
+    return daily_body(image, name)
+
+
+def dozen_tabs(frame, send, ready, output, addresses):
+    """Switch beyond the range of Ctrl+1 through Ctrl+8, then unwind the tabs."""
+    for name, url in EXTRA_PAGES.items():
+        send(CTRL, ord('t'))
+        yield from ready(new_tab_surface, 65, 'blank-' + name)
+        yield 1
+        url = ''.join('%%%02x' % ord(c) if c.isupper() else c for c in url)
+        yield from navigate(send, url)
+        yield from ready(lambda im: dozen_document(im, name), 120, 'first-' + name)
+        yield 8
+        if not dozen_document(frame(), name):
+            raise RuntimeError('Lost ' + name)
+        addresses[name] = address_prefix(frame())
+        frame().save(output / ('steady-' + name + '.png'))
+    tabs = list(addresses)
+    if len(set(addresses.values())) != 12:
+        raise RuntimeError('Expected twelve distinct addresses')
+
+    def select(operation, keys, name):
+        if dozen_document(frame(), name, addresses[name]):
+            raise RuntimeError('Unexpected source for ' + name)
+        start = time.monotonic()
+        send(*keys)
+        while not dozen_document(frame(), name, addresses[name]):
+            if time.monotonic() - start > 55:
+                raise TimeoutError((operation, name))
+            yield .05
+        elapsed = (time.monotonic() - start) * 1000
+        yield .75
+        if not dozen_document(frame(), name, addresses[name]):
+            raise RuntimeError('Lost page after ' + operation + ' ' + name)
+        frame().save(output / (operation + '-' + name + '.png'))
+        print(operation, name, '%.3f' % elapsed, file=timings, sep='\t', flush=True)
+
+    with (output / 'dozen.tsv').open('x', encoding='ascii') as timings:
+        for name in tabs:
+            yield from select('next', (CTRL, 0xff09), name)
+        for name in reversed(tabs[:-1]):
+            yield from select('prev', (CTRL, 0xffe1, 0xff09), name)
+        yield from select('prev', (CTRL, 0xffe1, 0xff09), tabs[-1])
+        yield from select('first-tab', (CTRL, ord('1')), tabs[0])
+        # Ctrl+9 must select the last tab, even when it isn't tab nine.
+        yield from select('last-tab', (CTRL, ord('9')), tabs[-1])
+        for name in reversed(tabs[:-1]):
+            yield from select('close-to', (CTRL, ord('w')), name)
+
+
 def daily_pages(view, frame, send, ready, output):
     """Sample real pages. Only a manual check can judge sign-in and challenge screens."""
-    sites = [('mdn', 'https://developer.mozilla.org/zh-CN/docs/Web', 40),
-             ('git', 'https://github.com/python/cpython', 70),
+    sites = [('mdn', EXTRA_PAGES['mdn'], 40),
+             ('git', EXTRA_PAGES['git'], 70),
              ('go', 'https://go.dev/doc/', 55),
-             ('movie', 'https://movie.douban.com/', 65),
+             ('movie', EXTRA_PAGES['movie'], 65),
              ('shop', 'https://www.jd.com/', 105)]
 
     addresses = {'news': address_prefix(frame())}
@@ -482,7 +564,7 @@ def daily_pages(view, frame, send, ready, output):
 
 
 def public_tabs(view, frame, send, ready, output):
-    pages = [('python', 'https://docs.python.org/3/'), ('rust', 'https://www.rust-lang.org/'),
+    pages = [('python', EXTRA_PAGES['python']), ('rust', EXTRA_PAGES['rust']),
              ('baidu', 'https://www.baidu.com/s?wd=chromium'), ('bing', 'https://www.bing.com/search?q=linux'),
              ('bilibili', 'https://www.bilibili.com/')]
     tabs = ['news']
@@ -726,6 +808,38 @@ def new_tab_surface(image):
             and image.crop((355, 253, 530, 254)).getextrema() == ((11, 11), (87, 87), (208, 208))
             and image.crop((270, 360, 410, 395)).getextrema() == ((255, 255),) * 3
             and image.crop((465, 360, 575, 395)).getextrema() == ((255, 255),) * 3)
+
+
+def ten_tabs(send, ready):
+    """Cross the memory saver threshold twice without relying on a live site."""
+    colors = ('red', 'lime', 'blue')
+    rgb = ((255, 0, 0), (0, 255, 0), (0, 0, 255))
+
+    def page(index):
+        return lambda image: all(image.getpixel((x, y)) == rgb[index % 3]
+                                 for x in (240, 360, 540, 610) for y in (325, 406, 497))
+
+    def add(i, name):
+        if i:
+            send(CTRL, ord('t'))
+            yield from ready(new_tab_surface, 55, 'blank-' + name)
+            yield 1
+        yield from navigate_html(send, '<body%20bgcolor=' + colors[i % 3] + '>')
+        yield from ready(page(i), 55, name)
+        yield 1
+
+    for i in range(10):
+        yield from add(i, 'document-%d' % (i + 1))
+    send(CTRL, ord('w'))
+    yield from ready(page(8), 30, 'first-return')
+    yield 2
+    yield from add(9, 'tenth-again')
+    for i in reversed(range(9)):
+        send(CTRL, ord('w'))
+        yield from ready(page(i), 35, 'returned-%d' % (i + 1))
+        yield .5
+    send(CTRL, ord('w'))
+    yield 45
 
 
 def new_tabs(frame, send, ready, output):
@@ -1129,7 +1243,7 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily'):
+    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily', '--dozen'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
         check_connections(debug, relay)
@@ -1139,6 +1253,8 @@ def run(output, mode):
         print('80 rendered switches, six input bursts and cleanup passed')
     elif mode == '--new-tabs':
         print('Eight new tabs, focused address input, painted pages and cleanup passed')
+    elif mode == '--ten-tabs':
+        print('Ten painted documents, a second tenth tab and all returns passed')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
     elif mode == '--pixels':
@@ -1153,6 +1269,8 @@ def run(output, mode):
         print('Wheel paging, tab position, Find and cleanup passed')
     elif mode == '--daily':
         print('Returned to news and cleaned up. Inspect each site screenshot for loading errors.')
+    elif mode == '--dozen':
+        print('Twelve sites, 26 tab switches, closing back to news and cleanup passed')
     elif mode == '--mixed':
         events = (output / 'reload.tsv').read_text(encoding='ascii').splitlines()
         if [int(line.split()[0]) for line in events] != list(range(50, rounds + 1, 50)):
@@ -1171,8 +1289,10 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
-            '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily', '--new-tabs'):
+            '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily', '--new-tabs',
+            '--ten-tabs', '--dozen'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
-                         '--pixels | --public-tabs | --recover | --display | --reading | --daily | --new-tabs]')
+                         '--pixels | --public-tabs | --recover | --display | --reading | --daily | --new-tabs | '
+                         '--ten-tabs | --dozen]')
     run(Path(sys.argv[1]).resolve(), mode)
