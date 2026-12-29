@@ -38,7 +38,33 @@ def distro():
             return n
     raise RuntimeError('需要 WSL2 Ubuntu 或 Debian，含 /usr/bin/python3 和 unshare。')
 
+def network_options(mode):
+    if os.environ.get('GTOS_HOST_PROXY') != '1':
+        return ['mapped'] if os.environ.get('GTOS_HOST_MAPPED_DNS') == '1' else []
+    from gtos_content_https_proxy import proxy_endpoint
+    proxy = os.environ.get('HTTPS_PROXY', '')
+    if not proxy and mode == 'show':
+        import tkinter as tk
+        from tkinter import simpledialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            proxy = simpledialog.askstring('GTOS · 使用宿主代理',
+                '请输入 WSL 可访问的可信 HTTP 代理地址（http://IPv4:端口）。\n'
+                '代理会看到访问的域名。不要输入账号或密码，仅本次有效。', parent=root)
+        finally:
+            root.destroy()
+        if proxy is None:
+            raise SystemExit(0)
+    try:
+        address, port = proxy_endpoint(proxy)
+    except ValueError:
+        raise ValueError('请使用 WSL 可访问的 http://IPv4:端口，不支持账号、密码或其他地址格式。') from None
+    return ['proxy', f'http://{address}:{port}']
+
+
 def launch(mode):
+    options=network_options(mode)
     dist=distro()
     if not re.fullmatch('[a-zA-Z]:',BASE.drive) or ',' in str(BASE):
         raise ValueError('请解压到本地磁盘，路径不要包含英文逗号。')
@@ -47,8 +73,7 @@ def launch(mode):
     directory=BASE/'sessions'/tag
     directory.mkdir(parents=True)
     command=[WSL,'-d',dist,'--exec','/usr/bin/python3','-I','-B',linux+'/tools/runner.py',tag,mode]
-    if os.environ.get('GTOS_HOST_MAPPED_DNS') == '1':
-        command.append('mapped')
+    command.extend(options)
     with (directory/'launch.log').open('xb') as out:
         vm=subprocess.Popen(command,cwd=BASE,stdout=out,stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
@@ -85,7 +110,8 @@ def main():
             print('Test logs', directory)
             raise SystemExit(code)
         runpy.run_path(str(TOOLS/'viewer.py'),init_globals=dict(
-            vm=vm,directory=directory,control=directory,stage=stage,dist=dist,wsl=WSL))
+            vm=vm,directory=directory,control=directory,stage=stage,dist=dist,wsl=WSL,
+            via_proxy=os.environ.get('GTOS_HOST_PROXY') == '1'))
     finally:
         if vm.poll() is None:
             (directory/'close').touch()

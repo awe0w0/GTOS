@@ -16,6 +16,15 @@ import gtos_content_https_proxy as proxy
 
 
 class ConnectRequestTest(unittest.TestCase):
+    def test_proxy_is_an_explicit_numeric_http_endpoint(self):
+        self.assertEqual(proxy.proxy_endpoint('http://192.168.1.2:8080/'), ('192.168.1.2', 8080))
+        for value in ('http://user:pwd@192.168.1.2:80', 'https://192.168.1.2:80',
+                      'http://0.0.0.0:80', 'http://proxy.example.com:80',
+                      'http://127.0.0.1:0', 'http://127.0.0.1:65536',
+                      'http://127.0.0.1:80?test', 'http://127.0.0.1:80\r\n'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                proxy.proxy_endpoint(value)
+
     def test_web_assets_and_video_subdomains(self):
         sites = Path(proxy.__file__).with_name('gtos_web_vm') / 'sites.txt'
         domains = sites.read_text(encoding='ascii').split()
@@ -90,6 +99,81 @@ class ConnectRequestTest(unittest.TestCase):
 
 
 class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_upstream_uses_fresh_connect_preserves_early_data_and_half_close(self):
+        with tempfile.TemporaryDirectory(prefix='cx') as directory:
+            origin_path = str(Path(directory) / 'o')
+            relay_path = str(Path(directory) / 'r')
+            captured = []
+
+            async def respond(reader, writer):
+                try:
+                    captured.append(await reader.readuntil(b'\r\n\r\n'))
+                    writer.write(b'HTTP/1.1 200 OK\r\n\r\nreply-')
+                    await writer.drain()
+                    writer.write(await reader.read())
+                    await writer.drain()
+                finally:
+                    writer.close()
+
+            relay = proxy.ConnectProxy({'example.org'}, upstream=('192.168.1.2', 8080))
+            origin = await asyncio.start_unix_server(respond, origin_path)
+            listener = await asyncio.start_unix_server(relay.handle, relay_path)
+            loop = asyncio.get_running_loop()
+            dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('1.1.1.1', 443))]
+            async def local(*args, **kwargs):
+                return await asyncio.open_unix_connection(origin_path)
+
+            async with origin, listener:
+                with mock.patch.object(loop, 'getaddrinfo', return_value=dns) as lookup, \
+                        mock.patch('asyncio.open_connection', side_effect=local) as dial:
+                    self.assertIn(b'403', await self.exchange(relay_path, 'other.org', b''))
+                    lookup.assert_not_called()
+                    dial.assert_not_called()
+                    reader, writer = await asyncio.open_unix_connection(relay_path)
+                    try:
+                        writer.write(b'CONNECT example.org:443 HTTP/1.1\r\nX-Guest: private\r\n\r\npayload')
+                        writer.write_eof()
+                        self.assertEqual(await asyncio.wait_for(reader.read(), 3),
+                                         b'HTTP/1.1 200 Connection Established\r\n\r\nreply-payload')
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+                    self.assertEqual(captured, [b'CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n'])
+                    dial.assert_awaited_once_with('192.168.1.2', 8080, limit=proxy.MAX_HEADER)
+                    lookup.return_value = dns + [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 443))]
+                    self.assertIn(b'502', await self.exchange(relay_path, 'example.org', b''))
+                    self.assertEqual(dial.await_count, 1)
+
+    async def test_failed_proxy_closes_writer_and_never_falls_back_to_direct(self):
+        dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('1.1.1.1', 443))]
+        for reply in (b'HTTP/1.1 407 Proxy Authentication Required\r\n\r\n',
+                      b'HTTP/1.1 2000 Bad\r\n\r\n', b'HTTP/1.1 200',
+                      b'HTTP/1.1 200 OK\r\nX: ' + b'A' * proxy.MAX_HEADER + b'\r\n\r\n'):
+            reader = asyncio.StreamReader(limit=proxy.MAX_HEADER)
+            reader.feed_data(reply)
+            reader.feed_eof()
+            writer = mock.Mock(drain=mock.AsyncMock())
+            with mock.patch.object(asyncio.get_running_loop(), 'getaddrinfo', return_value=dns), \
+                    mock.patch('asyncio.open_connection', return_value=(reader, writer)) as dial:
+                with self.assertRaises(OSError) as failure:
+                    await proxy.connect_public('example.org', upstream=('192.168.1.2', 8080))
+                self.assertEqual(failure.exception.errno, errno.EPROTO)
+                dial.assert_awaited_once_with('192.168.1.2', 8080, limit=proxy.MAX_HEADER)
+                writer.close.assert_called_once()
+
+    async def test_cancelling_proxy_handshake_closes_connection(self):
+        reader = asyncio.StreamReader()
+        request = asyncio.Event()
+        writer = mock.Mock(drain=mock.AsyncMock())
+        writer.write.side_effect = lambda data: request.set()
+        with mock.patch('asyncio.open_connection', return_value=(reader, writer)):
+            task = asyncio.create_task(proxy.connect_via_proxy('example.org', ('192.168.1.2', 8080)))
+            await asyncio.wait_for(request.wait(), 2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            writer.close.assert_called_once()
+
     async def test_session_domains_take_effect_on_new_tunnels_only(self):
         with tempfile.TemporaryDirectory(prefix='cx') as directory:
             path = str(Path(directory) / 'r')
@@ -301,7 +385,7 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             origin = await asyncio.start_unix_server(respond, origin_path)
             listener = await asyncio.start_unix_server(relay.handle, relay_path)
 
-            async def connect_local(name, host_mapped, *, ipv4_only):
+            async def connect_local(name, host_mapped, *, ipv4_only, upstream=None):
                 self.assertFalse(ipv4_only)
                 return await asyncio.open_unix_connection(origin_path)
 
@@ -313,7 +397,7 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
                     connect.assert_not_called()
                     reply = await self.exchange(relay_path, 'example.com', b'\x01abc')
                     self.assertEqual(reply, b'HTTP/1.1 200 Connection Established\r\n\r\ncba\x01')
-                    connect.assert_awaited_once_with('example.com', False, ipv4_only=False)
+                    connect.assert_awaited_once_with('example.com', False, ipv4_only=False, upstream=None)
 
     async def exchange(self, path, name, payload):
         reader, writer = await asyncio.open_unix_connection(path)
@@ -401,7 +485,7 @@ class ConnectProxyTest(unittest.IsolatedAsyncioTestCase):
             origin = await asyncio.start_unix_server(stream_video, origin_path)
             listener = await asyncio.start_unix_server(relay.handle, relay_path)
 
-            async def connect_local(name, host_mapped, *, ipv4_only):
+            async def connect_local(name, host_mapped, *, ipv4_only, upstream=None):
                 self.assertTrue(ipv4_only)
                 return await asyncio.open_unix_connection(origin_path)
 

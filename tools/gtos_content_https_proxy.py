@@ -58,7 +58,39 @@ def public_ip(address, host_mapped=False):
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
-async def connect_public(name, host_mapped=False, *, ipv4_only=False):
+def proxy_endpoint(value):
+    """Only a user-selected HTTP proxy, never a URL supplied by the guest."""
+    match = re.fullmatch(r'http://([0-9.]+):([0-9]{1,5})/?', value, re.I)
+    if not match or not 0 < int(match[2]) <= 65535:
+        raise ValueError('Expected an HTTP proxy IPv4 address and port without credentials')
+    address = ipaddress.IPv4Address(match[1])
+    if address.is_unspecified or address.is_multicast or address.is_reserved:
+        raise ValueError('Invalid HTTP proxy address')
+    return str(address), int(match[2])
+
+
+async def connect_via_proxy(name, endpoint):
+    # The proxy handles remote DNS for this already approved public name.
+    # Start a fresh CONNECT. Do not forward any headers from the browser.
+    destination = name + ':443'
+    reader, writer = await asyncio.open_connection(*endpoint, limit=MAX_HEADER)
+    try:
+        writer.write(f'CONNECT {destination} HTTP/1.1\r\nHost: {destination}\r\n\r\n'.encode('ascii'))
+        await writer.drain()
+        try:
+            reply = await reader.readuntil(b'\r\n\r\n')
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
+            raise OSError(errno.EPROTO, 'Incomplete HTTP proxy response') from error
+        status = reply.split(b'\r\n', 1)[0]
+        if len(reply) > MAX_HEADER or not re.fullmatch(rb'HTTP/1\.[01] 200(?: [^\r\n]*)?', status):
+            raise OSError(errno.EPROTO, 'HTTP proxy did not establish a tunnel')
+        return reader, writer
+    except BaseException:
+        writer.close()
+        raise
+
+
+async def connect_public(name, host_mapped=False, *, ipv4_only=False, upstream=None):
     loop = asyncio.get_running_loop()
     # Some host mappers provide only IPv4 endpoints for this test network.
     # Select that family before DNS and keep it fixed across both attempts.
@@ -96,6 +128,10 @@ async def connect_public(name, host_mapped=False, *, ipv4_only=False):
                         all(not public_ip(a) and public_ip(a, True) for a in addresses)):
                     raise HostMappingRequired(errno.EACCES, 'Host DNS mapping is not enabled')
                 raise OSError(errno.EACCES, 'Destination resolved outside the public network')
+            # Even in proxy mode reject mixed/private local DNS answers.
+            # Do not try direct connections if an explicit proxy fails.
+            if upstream is not None:
+                return await asyncio.wait_for(connect_via_proxy(name, upstream), remaining(12))
             # Recheck the entire answer on every lookup, and dial only numeric peers.
             peers = sorted(addresses, key=lambda item: (':' in item, item))[:4]
             for index, address in enumerate(peers):
@@ -143,11 +179,12 @@ async def wait_for_idle(activity):
 
 class ConnectProxy:
     def __init__(self, allowed_domains, host_mapped=False, *, ipv4_only=False,
-                 session_domains=None):
+                 session_domains=None, upstream=None):
         self.allowed_domains = allowed_domains
         self.host_mapped = host_mapped
         self.ipv4_only = ipv4_only
         self.session_domains = session_domains
+        self.upstream = upstream
         self.clients = set()
 
     async def handle(self, reader, writer):
@@ -185,7 +222,7 @@ class ConnectProxy:
                 return
             try:
                 remote_reader, remote_writer = await connect_public(
-                    name, self.host_mapped, ipv4_only=self.ipv4_only)
+                    name, self.host_mapped, ipv4_only=self.ipv4_only, upstream=self.upstream)
             except (OSError, asyncio.TimeoutError) as error:
                 await send_reply(writer, '502 Bad Gateway')
                 print('CONNECT_UNREACHABLE', name, type(error).__name__,
@@ -224,9 +261,9 @@ class ConnectProxy:
 
 
 async def serve(path, seconds, allowed_domains, host_mapped=False, *, ipv4_only=False,
-                parent_pipe=None, session_domains=None):
+                parent_pipe=None, session_domains=None, upstream=None):
     proxy = ConnectProxy(allowed_domains, host_mapped, ipv4_only=ipv4_only,
-                         session_domains=session_domains)
+                         session_domains=session_domains, upstream=upstream)
     old_mask = os.umask(0o177)
     try:
         server = await asyncio.start_unix_server(
@@ -266,8 +303,10 @@ def main(*, session_domains=None):
     parser.add_argument('--parent-pipe', action='store_true',
                         help='stop on launcher stdin EOF, required for extended VM sessions')
     parser.add_argument('--allow', action='append', required=True, metavar='DOMAIN')
-    parser.add_argument('--host-mapped-dns', action='store_true',
-                        help='permit benchmark-range DNS mappings provided by the host network')
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument('--host-mapped-dns', action='store_true',
+                         help='permit benchmark-range DNS mappings provided by the host network')
+    network.add_argument('--upstream', type=proxy_endpoint, help='trusted HTTP proxy for CONNECT')
     parser.add_argument('--ipv4-only', action='store_true',
                         help='request and connect only to IPv4 destinations')
     args = parser.parse_args()
@@ -288,7 +327,7 @@ def main(*, session_domains=None):
         parser.error('expected a new absolute Unix socket in an existing directory')
     asyncio.run(serve(args.socket, args.seconds, domains, args.host_mapped_dns,
                       ipv4_only=args.ipv4_only, parent_pipe=parent_pipe,
-                      session_domains=session_domains))
+                      session_domains=session_domains, upstream=args.upstream))
 
 
 if __name__ == '__main__':

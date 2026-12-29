@@ -111,6 +111,26 @@ class HoverMotionTest(unittest.TestCase):
 
 
 class WebBootTest(unittest.TestCase):
+    def test_network_mode_is_chosen_by_the_launcher_not_the_guest(self):
+        import runpy
+        tools = Path(session.__file__).parent
+        with mock.patch.object(sys, 'path', sys.path.copy()):
+            options = runpy.run_path(str(tools / 'launcher.py'))['network_options']
+        with mock.patch.object(sys, 'path', [str(tools.parent)] + sys.path), \
+                mock.patch.dict(os.environ, {'HTTPS_PROXY': 'http://192.168.1.2:8080'}, clear=True):
+            self.assertEqual(options('test'), [])
+            os.environ['GTOS_HOST_MAPPED_DNS'] = '1'
+            self.assertEqual(options('show'), ['mapped'])
+            os.environ['GTOS_HOST_PROXY'] = '1'
+            self.assertEqual(options('show'), ['proxy', os.environ['HTTPS_PROXY']])
+            os.environ['HTTPS_PROXY'] = 'http://bad:secret@192.168.1.2:8080/'
+            with self.assertRaises(ValueError) as failure:
+                options('test')
+            self.assertNotIn('secret', str(failure.exception))
+            del os.environ['HTTPS_PROXY']
+            with self.assertRaises(ValueError):
+                options('test')
+
     def test_tcg_browser_options(self):
         cfg = (Path(session.__file__).with_name('grub.cfg')).read_text()
         commands = [line.split() for line in cfg.splitlines() if line.strip().startswith('multiboot ')]

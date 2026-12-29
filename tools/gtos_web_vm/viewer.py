@@ -63,6 +63,8 @@ sent_pointer = None
 keys = set()
 win = tk.Tk()
 title = 'GTOS · Chromium 网页测试 · 8 核 · 8 GiB · 临时会话'
+if globals().get('via_proxy'):
+    title += ' · 宿主代理'
 host_dns_hint = False
 win.title(title)
 win.geometry('1000x750')
@@ -117,6 +119,8 @@ def network_help():
     release(None)
     messagebox.showinfo('联网说明',
         '默认仅连接清单内的 HTTPS 网站。缺少资源时，请查看「最近拦截的域名」。\n\n'
+        '需要使用代理时，关闭后运行 Start-Host-Proxy.cmd。请只使用可信代理，代理会看到访问的域名。'
+        '此入口读取 HTTPS_PROXY，未设置时会询问地址。仅支持 WSL 可达的无认证 HTTP 代理。\n\n'
         '如果标题栏提示 DNS 映射，说明有网站仅解析到宿主机的映射地址。'
         '添加域名或切换到公网模式都不会解除这项限制。\n\n'
         '仅当你确认本机正在使用可信的映射服务时，才请关闭本窗口并运行 '
@@ -264,9 +268,11 @@ def updates():
         packed('>B3xBBBBHHHBBB3x', 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         packed('>BxHii', 2, 2, 0, -223)
         frame = Image.new('RGB', (width, height))
+        # Keep exactly one outstanding request. Bells and clipboard messages
+        # can arrive between updates and do not answer that request.
+        packed('>BBHHHH', 3, 0, 0, 0, width, height)
         incremental = 0
         while True:
-            packed('>BBHHHH', 3, incremental, 0, 0, width, height)
             kind = receive(1)[0]
             if kind == 2:
                 continue
@@ -276,20 +282,29 @@ def updates():
             if kind != 0:
                 raise RuntimeError('Unexpected QEMU screen message: ' + str(kind))
             rects = struct.unpack('>xH', receive(3))[0]
-            incremental = 1
+            changed = False
             for _ in range(rects):
                 x, y, w, h, mode = struct.unpack('>HHHHi', receive(12))
                 if mode == -223:
                     width, height = w, h
                     frame = Image.new('RGB', (w, h))
                     incremental = 0
+                    changed = False
                 elif mode == 0:
+                    if not w or not h:
+                        continue
                     pixels = receive(w * h * 4)
                     frame.paste(Image.frombytes('RGB', (w, h), pixels, 'raw', 'BGRX'), (x, y))
+                    changed = True
+                    incremental = 1
                 else:
                     raise RuntimeError('Unexpected QEMU screen encoding: ' + str(mode))
-            seq += 1
-            latest = (seq, frame.copy())
+            # A resize describes the next buffer, not a new black frame.
+            # Empty updates must not trigger a full copy and window resize.
+            if changed:
+                seq += 1
+                latest = (seq, frame.copy())
+            packed('>BBHHHH', 3, incremental, 0, 0, width, height)
     except Exception as error:
         if closing and isinstance(error, (EOFError, OSError)):
             return
@@ -348,7 +363,9 @@ def draw():
                     'visible': True, 'width': width, 'height': height,
                     'host_window': int(win.winfo_id()),
                     'frames': number}, indent=2), encoding='utf-8')
-    win.after(48, draw)
+    # Poll once per display interval, still drawing only the latest frame.
+    # The connection and failure views need no high-frequency repaint.
+    win.after(16 if latest and not failure else 100, draw)
 
 def send_point(x, y):
     global sent_pointer

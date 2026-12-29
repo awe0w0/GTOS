@@ -15,9 +15,12 @@ tools = base/'tools'
 runtime = base/'runtime'
 python = '/usr/bin/python3'
 tag, mode, *options = sys.argv[1:]
-if (mode not in ('show','test') or options not in ([], ['mapped'])
+via_proxy = len(options) == 2 and options[0] == 'proxy'
+if (mode not in ('show','test') or (not via_proxy and options not in ([], ['mapped']))
         or not re.fullmatch(r'd[0-9]{15,22}', tag)):
     raise ValueError('Invalid GTOS session')
+if via_proxy:
+    runpy.run_path(str(tools/'gtos_content_https_proxy.py'))['proxy_endpoint'](options[1])
 session = base/'sessions'/tag
 if not session.is_dir() or session.is_symlink():
     raise ValueError('Missing GTOS session directory')
@@ -107,6 +110,8 @@ print('NVMe base:', 'verified runtime copy' if cached else 'package',flush=True)
     proxy_cmd += ['--socket',sock,'--seconds',str(relay_seconds),'--parent-pipe','--ipv4-only']
     if options == ['mapped']:
         proxy_cmd += ['--host-mapped-dns']
+    elif via_proxy:
+        proxy_cmd += ['--upstream', options[1]]
     for domain in domains:
         proxy_cmd += ['--allow',domain]
     with (session/'connections.log').open('xb') as log:

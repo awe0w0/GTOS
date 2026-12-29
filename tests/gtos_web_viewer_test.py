@@ -1,4 +1,6 @@
 """Windows Tk integration checks using the packaged viewer, without starting WSL."""
+import io
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -8,6 +10,40 @@ import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'requires Windows Tk')
+class ProxyPromptTest(unittest.TestCase):
+    def test_prompt_only_when_explicitly_selected(self):
+        from tkinter import simpledialog
+        tools = Path(__file__).resolve().parents[1] / 'tools'
+        with mock.patch.object(sys, 'path', [str(tools)] + sys.path), \
+                mock.patch.dict(os.environ), mock.patch.object(simpledialog, 'askstring') as ask:
+            for key in ('HTTPS_PROXY', 'GTOS_HOST_PROXY', 'GTOS_HOST_MAPPED_DNS'):
+                os.environ.pop(key, None)
+            options = runpy.run_path(str(tools / 'gtos_web_vm/launcher.py'))['network_options']
+            self.assertEqual(options('show'), [])
+            os.environ['GTOS_HOST_PROXY'] = '1'
+            with self.assertRaises(ValueError):
+                options('test')
+            ask.assert_not_called()
+            replies = iter([None, 'http://bad:secret@192.168.1.2:8080/', 'http://192.168.1.2:8080/'])
+
+            def reply(title, prompt, parent):
+                # Process the initial Tk events as a real modal dialog would.
+                parent.update_idletasks()
+                return next(replies)
+
+            ask.side_effect = reply
+            with self.assertRaises(SystemExit) as cancelled:
+                options('show')
+            self.assertEqual(cancelled.exception.code, 0)
+            with self.assertRaises(ValueError) as rejected:
+                options('show')
+            self.assertNotIn('secret', str(rejected.exception))
+            self.assertEqual(options('show'), ['proxy', 'http://192.168.1.2:8080'])
+            self.assertEqual(ask.call_count, 3)
+            self.assertNotIn('HTTPS_PROXY', os.environ)
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'requires Windows Tk and Pillow')
@@ -51,13 +87,62 @@ class ViewerTest(unittest.TestCase):
         item, = canvas.find_withtag('screen')
         self.assertIn('主机时钟', canvas.itemcget(item, 'text'))
 
+    def stream(self, messages):
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        self.scope['bridge'].stdout = io.BytesIO(greeting + messages)
+        self.scope['closing'] = True  # End the receiver on EOF as on a normal close.
+        self.scope['updates']()
+        self.assertIsNone(self.scope['failure'])
+        return [struct.unpack('>BBHHHH', p)[1:] for p in self.packets if p[0] == 3]
+
+    def test_screen_request_survives_bells_and_clipboard(self):
+        control = b'\x02' + struct.pack('>B3xI', 3, 5) + b'hello'
+        red = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 3, 2, 0) + b'\0\0\xff\0' * 6
+        blue = struct.pack('>BxHHHHHi', 0, 1, 2, 1, 1, 1, 0) + b'\xff\0\0\0'
+        requests = self.stream(control * 8 + red + control * 8 + blue)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(requests, [(0, 0, 0, 3, 2)] + [(1, 0, 0, 3, 2)] * 2)
+        number, screen = self.scope['latest']
+        self.assertEqual(number, 2)
+        self.assertEqual(screen.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(screen.getpixel((2, 1)), (0, 0, 255))
+
+    def test_empty_updates_and_resize_do_not_publish_blank_frames(self):
+        green = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 3, 2, 0) + b'\0\xff\0\0' * 6
+        resize = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 4, 3, -223)
+        requests = self.stream(green + bytes(4) * 100 + resize + bytes(4))
+        self.assertEqual(requests[-2:], [(0, 0, 0, 4, 3)] * 2)
+        number, screen = self.scope['latest']
+        self.assertEqual((number, screen.size), (1, (3, 2)))
+        self.assertEqual(screen.getpixel((2, 1)), (0, 255, 0))
+
+    def test_repaint_after_resize(self):
+        resize = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 4, 3, -223)
+        image = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 4, 3, 0) + b'\x11\x22\x33\0' * 12
+        requests = self.stream(resize + bytes(4) + image)
+        self.assertEqual(requests, [(0, 0, 0, 3, 2), (0, 0, 0, 4, 3),
+                                    (0, 0, 0, 4, 3), (1, 0, 0, 4, 3)])
+        number, screen = self.scope['latest']
+        self.assertEqual((number, screen.size), (1, (4, 3)))
+        self.assertEqual(screen.getpixel((3, 2)), (51, 34, 17))
+
+    def test_incomplete_frame_keeps_previous_image_and_reports_disconnect(self):
+        red = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 3, 2, 0) + b'\0\0\xff\0' * 6
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        self.scope['bridge'].stdout = io.BytesIO(greeting + red + red[:-1])
+        self.scope['updates']()
+        self.assertIn('connection closed', self.scope['failure'])
+        number, screen = self.scope['latest']
+        self.assertEqual(number, 1)
+        self.assertEqual(screen.getpixel((0, 0)), (255, 0, 0))
+
     def test_refresh_and_resize(self):
         from PIL import Image, ImageTk
         canvas = self.scope['canvas']
         room = [160, 120]
         with mock.patch.object(canvas, 'winfo_width', side_effect=lambda: room[0]), \
                 mock.patch.object(canvas, 'winfo_height', side_effect=lambda: room[1]), \
-                mock.patch.object(self.win, 'after'):
+                mock.patch.object(self.win, 'after') as schedule:
             def draw(number, size=(80, 60)):
                 image = Image.new('RGB', size, (number % 256, 172, 221))
                 image.putpixel((0, 0), (128, 28, 220))
@@ -72,6 +157,10 @@ class ViewerTest(unittest.TestCase):
                 return item, photo
 
             first = draw(1)
+            schedule.assert_called_once_with(16, self.scope['draw'])
+            with mock.patch.object(first[1], 'paste') as paste:
+                self.scope['draw']()
+                paste.assert_not_called()
             for i in range(2, 66):
                 self.assertEqual(draw(i), first)
             room[0] += 40
