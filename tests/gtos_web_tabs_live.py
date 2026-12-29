@@ -51,14 +51,21 @@ def check_session(directory, output, rounds):
             raise RuntimeError('Missing capacity counters')
     if not rounds:
         return
+    return check_switches((output / 'many.tsv').read_text(encoding='ascii').splitlines(), rounds)
+
+
+def check_switches(measured, rounds):
     expected = [(str(i), label) for i in range(rounds) for label in PAGES]
-    measured = (output / 'many.tsv').read_text().splitlines()
     if len(measured) != len(expected):
         raise RuntimeError('Missing switch samples')
+    samples = []
     for event, (index, site) in zip(measured, expected):
         run, target, elapsed = event.split()
-        if (run, target) != (index, site) or not 0 < float(elapsed) <= 40000:
+        ms = float(elapsed)
+        if (run, target) != (index, site) or not 0 < ms <= 40000:
             raise RuntimeError('Unexpected switch: ' + event)
+        samples.append(ms)
+    return samples
 
 
 def exercise(view, output, mode, rounds):
@@ -102,7 +109,7 @@ def exercise(view, output, mode, rounds):
         opened.append(name)
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
-                        '--public-tabs': public_tabs,
+                        '--public-tabs': public_tabs, '--recover': recover_tab,
                         '--history': restore_history, '--reload': reload_tabs}[mode]
             yield from scenario(view, frame, send, ready, output)
             send(CTRL, ord('w'))
@@ -306,6 +313,80 @@ def public_tabs(view, frame, send, ready, output):
             view['web'].invoke(choice)
         if token.exists() or view['public_mode'].get():
             raise RuntimeError('Public mode was not revoked')
+
+
+def recover_tab(view, frame, send, ready, output):
+    """Refuse a real page, allow just that hostname and retry in the same tab."""
+    from tkinter import messagebox, simpledialog
+
+    session = view['directory']
+    host = 'docs.python.org'
+    grants = session / 'allowed-sites.txt'
+    marker = session / 'public-https.enabled'
+    if grants.exists() or marker.exists():
+        raise RuntimeError('Expected an unmodified site list')
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 40, 'new-doc')
+    yield 1
+    yield from navigate(send, 'https://' + host + '/3/')
+
+    def blocked(image):
+        # The folded-file error icon and heading must both be visible.
+        icon = image.crop((248, 344, 280, 385))
+        title = image.crop((246, 400, 600, 429))
+        return (icon.tobytes().count(b'\x53\x53\x53') > 200 and
+                title.tobytes().count(b'\x20\x21\x24') > 120 and
+                host in dict(view['recent_refusals'](session)))
+
+    yield from ready(blocked, 80, 'denied')
+    for approved in (False, True):
+        with mock.patch.object(simpledialog, 'askstring', return_value=host), \
+                mock.patch.object(messagebox, 'askokcancel', return_value=approved) as prompt, \
+                mock.patch.object(messagebox, 'showinfo') as info:
+            view['web'].invoke('临时放行站点…')
+            prompt.assert_called_once()
+            if grants.exists() != approved or info.called != approved:
+                raise RuntimeError('Incorrect temporary grant')
+    if grants.read_bytes() != (host + '\n').encode('ascii') or marker.exists():
+        raise RuntimeError('Unexpected hosts allowed')
+    send(CTRL, ord('r'))
+    yield from ready(lambda im: public_page(im, 'python'), 105, 'recovered')
+    if b'CONNECT_OPEN docs.python.org' not in (session / 'connections.log').read_bytes().splitlines():
+        raise RuntimeError('No connection to the recovered tab')
+
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 40, 'new-blog')
+    yield 1
+    yield from navigate(send, PAGES['blog'][0])
+    yield from ready(lambda im: visible(im) == 'blog', 105, 'blog')
+    yield 3
+    # With just two tabs or an immediate reversal, ignoring Shift can pass.
+    # Always complete a full cycle of three distinct documents each way.
+    with (output / 'tab-cycle.tsv').open('x', encoding='ascii') as log:
+        for i in range(12):
+            backwards = i % 2
+            keys = (CTRL, 0xffe1, 0xff09) if backwards else (CTRL, 0xff09)
+            for target in (('python', 'news', 'blog') if backwards else ('news', 'python', 'blog')):
+                def matches(image):
+                    return public_page(image, 'python') if target == 'python' else visible(image) == target
+
+                if matches(frame()):
+                    raise RuntimeError('Unexpected source page: ' + target)
+                start = time.monotonic()
+                send(*keys)
+                while not matches(frame()):
+                    if time.monotonic() - start >= 40:
+                        raise TimeoutError(('Ctrl+Tab', i, target))
+                    yield .05
+                elapsed = (time.monotonic() - start) * 1000
+                print(i, target, '%.3f' % elapsed, sep='\t', file=log, flush=True)
+                if i < 2:
+                    frame().save(output / ('cycle-%d-%s.png' % (i, target)))
+                yield .25
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: public_page(im, 'python'), 45, 'returned-doc')
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: visible(im) == 'news', 45, 'returned-news')
 
 
 def restore_history(view, frame, send, ready, output):
@@ -621,6 +702,14 @@ def game_and_video(view, frame, send, ready, output):
     yield from ready(news, 55, 'back-after-video')
 
 
+def check_connections(debug, relay):
+    hits = [line for line in debug if line.startswith(b'CONTENT TCP LIMIT HITS ')]
+    if hits != [b'CONTENT TCP LIMIT HITS 00000000'] or b'CONNECT_LIMIT' in relay:
+        raise RuntimeError('Missing TCP counters or exhausted guest/relay connection slots')
+    if not any(line.startswith(b'CONNECT_OPEN ') for line in relay):
+        raise RuntimeError('Missing relay traffic')
+
+
 def run(output, mode):
     import tkinter
     from tkinter import messagebox
@@ -677,14 +766,10 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs'):
+    if mode in ('--mixed', '--public-tabs', '--recover'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
-        hits = [line for line in debug if line.startswith(b'CONTENT TCP LIMIT HITS ')]
-        if hits != [b'CONTENT TCP LIMIT HITS 00000000'] or b'CONNECT_LIMIT' in relay:
-            raise RuntimeError('Missing TCP counters or exhausted guest/relay connection slots')
-        if not any(line.startswith(b'CONNECT_OPEN ') for line in relay):
-            raise RuntimeError('Missing relay traffic')
+        check_connections(debug, relay)
     if mode == '--media':
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
     elif mode == '--reload':
@@ -693,6 +778,8 @@ def run(output, mode):
         print('Nine PNG draws across the shared memory boundary and cleanup passed')
     elif mode == '--public-tabs':
         print('Six public tabs, modal dismissal, 60 switches and cleanup passed')
+    elif mode == '--recover':
+        print('Site refusal, per-host retry, 36 forward/reverse tab switches and cleanup passed')
     elif mode == '--history':
         print('Back, forward, tab restore with history and cleanup passed')
     elif mode == '--mixed':
@@ -713,8 +800,8 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
-            '--pixels', '--public-tabs'):
+            '--pixels', '--public-tabs', '--recover'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
-                         '--pixels | --public-tabs]')
+                         '--pixels | --public-tabs | --recover]')
     run(Path(sys.argv[1]).resolve(), mode)
