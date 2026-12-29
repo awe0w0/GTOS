@@ -59,6 +59,7 @@ photo = None
 pixel_block = None
 memory_wait = False
 receiver_wait = False
+rebuild_photo = False
 previous_size = None
 buttons = 0
 sent_pointer = None
@@ -112,6 +113,8 @@ def window_title():
     prefix = '公网 HTTPS · ' if public_mode.get() else ''
     if memory_wait or receiver_wait:
         prefix += '内存不足，正在重试画面刷新 · '
+    elif rebuild_photo:
+        prefix += '正在恢复画面 · '
     if host_dns_hint:
         prefix += '检测到 DNS 映射，请查看「网页 → 联网说明」 · '
     if minutes is None:
@@ -371,7 +374,7 @@ def paint(screen, room):
     if pixel_block is None or pixel_block.size != target:
         pixel_block = Image.Image()._new(Image.core.new_block('RGB', target))
     pixel_block.paste(scaled)
-    if photo is None or (photo.width(), photo.height()) != target:
+    if rebuild_photo or photo is None or (photo.width(), photo.height()) != target:
         # Keep the previous item and the matching pointer transform until
         # its replacement is actually on the canvas.
         replacement = ImageTk.PhotoImage(pixel_block)
@@ -388,7 +391,7 @@ def paint(screen, room):
 
 
 def draw():
-    global displayed, previous_size, memory_wait
+    global displayed, previous_size, memory_wait, rebuild_photo
     if closing:
         return
     if vm.poll() is not None:
@@ -420,9 +423,19 @@ def draw():
         number, screen = latest
         room = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
         signature = number, room
-        if signature != displayed:
+        if signature != displayed or rebuild_photo:
             try:
                 paint(screen, room)
+            except tk.TclError:
+                # A lost Tk image can never accept another paste. Retry
+                # with a replacement, keeping the previous image alive
+                # until the new one is attached. Do not replay any input.
+                if not closing:
+                    win.after(250, draw)
+                    if not rebuild_photo:
+                        rebuild_photo = True
+                        win.title(window_title())
+                return
             except MemoryError:
                 # Retry the newest frame, even if the guest stops sending.
                 # A failed Tk callback would otherwise stop repainting forever.
@@ -432,6 +445,9 @@ def draw():
                     win.title(window_title())
                 return
             displayed = signature
+            if rebuild_photo:
+                rebuild_photo = False
+                win.title(window_title())
             if screen.size != previous_size:
                 previous_size = screen.size
                 width, height = screen.size

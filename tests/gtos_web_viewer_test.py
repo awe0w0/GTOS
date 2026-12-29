@@ -422,6 +422,60 @@ class ViewerTest(unittest.TestCase):
             resume()
             schedule.assert_not_called()
 
+    def test_draw_recreates_lost_tk_image_and_shows_the_latest_frame(self):
+        from PIL import Image, ImageTk
+        self.stop_timers()
+        canvas, draw = self.scope['canvas'], self.scope['draw']
+        with mock.patch.object(canvas, 'winfo_width', return_value=160), \
+                mock.patch.object(canvas, 'winfo_height', return_value=120), \
+                mock.patch.object(self.win, 'after') as schedule:
+            self.scope['latest'] = 1, Image.new('RGB', (160, 120), 'red')
+            draw()
+            old = self.scope['photo']
+            self.win.tk.call('image', 'delete', str(old))
+            self.scope['latest'] = 2, Image.new('RGB', (160, 120), 'green')
+            schedule.reset_mock()
+            draw()
+            self.assertEqual(self.scope['displayed'][0], 1)
+            schedule.assert_called_once_with(250, draw)
+            self.scope['latest'] = 3, Image.new('RGB', (160, 120), 'blue')
+            schedule.reset_mock()
+            draw()
+            self.assertEqual(self.scope['displayed'][0], 3)
+            self.assertIsNot(self.scope['photo'], old)
+            self.assertEqual(len(canvas.find_withtag('screen')), 1)
+            image = ImageTk.getimage(self.scope['photo'])
+            self.assertEqual(image.getpixel((85, 65))[:3], (0, 0, 255))
+            schedule.assert_called_once_with(16, draw)
+
+    def test_tk_resize_retries_keep_the_previous_transform_until_replacement(self):
+        from PIL import Image, ImageTk
+        self.stop_timers()
+        canvas, draw = self.scope['canvas'], self.scope['draw']
+        with mock.patch.object(canvas, 'winfo_width', return_value=160), \
+                mock.patch.object(canvas, 'winfo_height', return_value=120), \
+                mock.patch.object(self.win, 'after') as schedule:
+            self.scope['latest'] = 1, Image.new('RGB', (80, 60), 'red')
+            draw()
+            old = self.scope['photo']
+            self.scope['latest'] = 2, Image.new('RGB', (80, 40), 'blue')
+            with mock.patch.object(canvas, 'create_image', side_effect=self.tk.TclError('busy')):
+                for _ in range(3):
+                    schedule.reset_mock()
+                    draw()
+                    self.assertEqual(self.scope['transform'], (0, 0, 160, 120, 80, 60))
+                    self.assertIs(self.scope['photo'], old)
+                    self.assertIn('恢复画面', self.win.title())
+                    self.assertEqual(len(canvas.find_withtag('screen')), 1)
+                    schedule.assert_called_once_with(250, draw)
+            draw()
+            self.assertEqual(self.scope['transform'], (0, 20, 160, 80, 80, 40))
+            self.assertNotIn('恢复画面', self.win.title())
+            self.assertEqual(len(canvas.find_withtag('screen')), 1)
+            image = ImageTk.getimage(self.scope['photo'])
+            self.assertEqual(image.getpixel((85, 65))[:3], (0, 0, 255))
+            self.assertFalse(self.packets)
+
     def test_first_block_allocation_recovers_on_the_tk_loop_without_new_input(self):
         from PIL import Image, ImageTk
         self.stop_timers()
