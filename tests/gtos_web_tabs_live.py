@@ -353,13 +353,25 @@ def public_page(image, name):
         return (visible(image) == 'baidu' and
                 pixels((330, 390, 647, 510), (36, 64, 179)) > 60)
     if name == 'bing':
-        # The cookie notice moves the logo and search navigation together.
+        # The domestic selector and the cookie notice move the whole header.
+        # "All" can come before or after AI Mode. Require the query and
+        # the active underline together so an unstyled page won't pass.
         colors = [(242, 80, 34), (128, 186, 1), (2, 164, 239), (255, 185, 2)]
-        for y in (330, 373):
+        for y in (330, 358, 373):
             badge = (258, y - 3, 282, y + 20)
-            if (all(pixels(badge, color) >= 35 for color in colors) and
-                    pixels((240, y + 49, 274, y + 70), (0, 0, 0)) > 25):
-                return True
+            if not all(pixels(badge, color) >= 35 for color in colors):
+                continue
+            # Dark columns occupied by "linux" in the search field.
+            query = image.crop((430, y, 470, y + 18))
+            ink = ''.join('#' if any(max(query.getpixel((x, row))) <= 32
+                                     for row in range(query.height)) else '.'
+                          for x in range(query.width))
+            if ink != '...........##.###...####.#...######.....':
+                continue
+            for left in (242, 353):
+                if (pixels((left, y + 49, left + 34, y + 70), (0, 0, 0)) > 25 and
+                        pixels((left, y + 76, left + 30, y + 82), (64, 64, 64)) >= 70):
+                    return True
         return False
     if name == 'bilibili':
         # The download popover at the former close-button position disappears
