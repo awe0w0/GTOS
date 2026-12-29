@@ -214,6 +214,109 @@ class ViewerTest(unittest.TestCase):
             self.assertNotEqual(draw(69, (200, 100)), second)
             self.assertEqual(self.scope['transform'], (0, 25, 200, 100, 200, 100))
 
+    def test_draw_retries_the_latest_frame_after_paste_runs_out_of_memory(self):
+        from PIL import Image, ImageTk
+        self.stop_timers()
+        draw = self.scope['draw']
+        canvas = self.scope['canvas']
+        with mock.patch.object(canvas, 'winfo_width', return_value=160), \
+                mock.patch.object(canvas, 'winfo_height', return_value=120), \
+                mock.patch.object(self.win, 'after') as schedule:
+            self.scope['latest'] = 1, Image.new('RGB', (160, 120), 'red')
+            draw()
+            old = self.scope['displayed']
+            photo = self.scope['photo']
+            schedule.reset_mock()
+            self.scope['latest'] = 2, Image.new('RGB', (160, 120), 'green')
+            with mock.patch.object(photo, 'paste', side_effect=MemoryError):
+                draw()
+                self.assertEqual(self.scope['displayed'], old)
+                self.assertEqual(ImageTk.getimage(photo).getpixel((10, 10))[:3], (255, 0, 0))
+                schedule.assert_called_once_with(250, draw)
+                self.assertIn('内存', self.win.title())
+                schedule.reset_mock()
+                draw()
+                schedule.assert_called_once_with(250, draw)
+            self.scope['latest'] = 3, Image.new('RGB', (160, 120), 'blue')
+            resume = schedule.call_args.args[1]
+            schedule.reset_mock()
+            resume()
+            self.assertEqual(self.scope['displayed'][0], 3)
+            self.assertEqual(ImageTk.getimage(photo).getpixel((10, 10))[:3], (0, 0, 255))
+            self.assertEqual(self.win.title(), self.scope['window_title']())
+            self.assertNotIn('内存', self.win.title())
+            schedule.assert_called_once_with(16, draw)
+            self.scope['closing'] = True
+            schedule.reset_mock()
+            resume()
+            schedule.assert_not_called()
+
+    def test_first_block_allocation_recovers_on_the_tk_loop_without_new_input(self):
+        from PIL import Image, ImageTk
+        self.stop_timers()
+        canvas = self.scope['canvas']
+        first = Image.new('RGB', (800, 600), (50, 80, 100))
+        self.scope['latest'] = 1, first
+        waiting, errors = [], []
+        self.win.report_callback_exception = lambda *args: errors.append(args)
+        new_block = Image.core.new_block
+
+        def allocate(mode, size):
+            waiting.append(self.scope['memory_wait'])
+            if len(waiting) == 1:
+                raise MemoryError
+            return new_block(mode, size)
+
+        with mock.patch.object(canvas, 'winfo_width', return_value=1000), \
+                mock.patch.object(canvas, 'winfo_height', return_value=750), \
+                mock.patch.object(Image.core, 'new_block', side_effect=allocate):
+            self.win.after(0, self.scope['draw'])
+            self.win.after(900, self.win.quit)
+            self.tk.Misc.mainloop(self.win)
+        self.assertFalse(errors)
+        self.assertEqual(waiting, [False, True])
+        self.assertFalse(self.scope['memory_wait'])
+        self.assertEqual(self.scope['displayed'], (1, (1000, 750)))
+        output = ImageTk.getimage(self.scope['photo']).convert('RGB')
+        self.assertEqual(output.getextrema(), ((50, 50), (80, 80), (100, 100)))
+
+    def test_resize_failure_keeps_previous_image_and_coordinates(self):
+        from PIL import Image, ImageTk
+        canvas = self.scope['canvas']
+        self.scope['latest'] = 1, Image.new('RGB', (80, 60), 'red')
+        with mock.patch.object(self.win, 'after') as schedule, \
+                mock.patch.object(canvas, 'winfo_width', return_value=160), \
+                mock.patch.object(canvas, 'winfo_height', return_value=120):
+            self.scope['draw']()
+            old = self.scope['transform']
+            photo = self.scope['photo']
+            self.scope['latest'] = 2, Image.new('RGB', (80, 40), 'blue')
+            with mock.patch.object(ImageTk, 'PhotoImage', side_effect=MemoryError):
+                self.scope['draw']()
+                self.assertEqual(self.scope['transform'], old)
+                self.assertIs(self.scope['photo'], photo)
+            schedule.call_args.args[1]()
+            self.assertEqual(self.scope['transform'], (0, 20, 160, 80, 80, 40))
+            self.assertEqual(self.scope['displayed'][0], 2)
+            self.assertEqual(len(canvas.find_withtag('screen')), 1)
+
+    def test_paste_reuses_the_pillow_block_until_dimensions_change(self):
+        from PIL import Image, ImageTk
+        canvas = self.scope['canvas']
+        new_block = Image.core.new_block
+        with mock.patch.object(canvas, 'winfo_width', return_value=160), \
+                mock.patch.object(canvas, 'winfo_height', return_value=120), \
+                mock.patch.object(self.win, 'after'), \
+                mock.patch.object(Image.core, 'new_block', wraps=new_block) as alloc:
+            for number in range(1, 81):
+                self.scope['latest'] = number, Image.new('RGB', (80, 60), (number, 10, 99))
+                self.scope['draw']()
+            self.assertEqual(alloc.call_count, 1)
+            self.scope['latest'] = 81, Image.new('RGB', (80, 40), 'blue')
+            self.scope['draw']()
+            self.assertEqual(alloc.call_count, 2)
+            self.assertEqual(ImageTk.getimage(self.scope['photo']).getpixel((1, 1))[:3], (0, 0, 255))
+
     def test_hover_drag_and_release(self):
         def event(x):
             return SimpleNamespace(num=1, x=x, y=234)

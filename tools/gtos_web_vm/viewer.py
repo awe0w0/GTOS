@@ -56,6 +56,8 @@ seq = 0
 transform = None
 displayed = None
 photo = None
+pixel_block = None
+memory_wait = False
 previous_size = None
 buttons = 0
 sent_pointer = None
@@ -107,6 +109,8 @@ def change_public_mode():
 def window_title():
     minutes = warning_minutes(time.monotonic() - started)
     prefix = '公网 HTTPS · ' if public_mode.get() else ''
+    if memory_wait:
+        prefix += '内存不足，正在重试画面刷新 · '
     if host_dns_hint:
         prefix += '检测到 DNS 映射，请查看「网页 → 联网说明」 · '
     if minutes is None:
@@ -315,8 +319,36 @@ def updates():
     finally:
         writer.stop()
 
+def paint(screen, room):
+    global photo, pixel_block, transform
+    width, height = screen.size
+    ratio = min(room[0] / width, room[1] / height)
+    target = max(1, int(width * ratio)), max(1, int(height * ratio))
+    left, top = (room[0] - target[0]) // 2, (room[1] - target[1]) // 2
+    scaled = screen if target == screen.size else screen.resize(target, Image.Resampling.BILINEAR)
+    # The bundled Pillow otherwise allocates a full contiguous scratch image
+    # on every ImageTk paste. Only Tk writes this block, never the RFB thread.
+    if pixel_block is None or pixel_block.size != target:
+        pixel_block = Image.Image()._new(Image.core.new_block('RGB', target))
+    pixel_block.paste(scaled)
+    if photo is None or (photo.width(), photo.height()) != target:
+        # Keep the previous item and the matching pointer transform until
+        # its replacement is actually on the canvas.
+        replacement = ImageTk.PhotoImage(pixel_block)
+        old = canvas.find_withtag('screen')
+        canvas.create_image(left, top, anchor='nw', image=replacement, tags='screen')
+        if old:
+            canvas.delete(*old)
+        photo = replacement
+    else:
+        photo.paste(pixel_block)
+        if displayed[1] != room:
+            canvas.coords('screen', left, top)
+    transform = (left, top, target[0], target[1], width, height)
+
+
 def draw():
-    global photo, displayed, transform, previous_size
+    global displayed, previous_size, memory_wait
     if closing:
         return
     if vm.poll() is not None:
@@ -346,27 +378,27 @@ def draw():
         room = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
         signature = number, room
         if signature != displayed:
-            width, height = screen.size
-            ratio = min(room[0] / width, room[1] / height)
-            target = max(1, int(width * ratio)), max(1, int(height * ratio))
-            left, top = (room[0] - target[0]) // 2, (room[1] - target[1]) // 2
-            transform = (left, top, target[0], target[1], width, height)
-            scaled = screen if target == screen.size else screen.resize(target, Image.Resampling.BILINEAR)
-            if photo is None or (photo.width(), photo.height()) != target:
-                photo = ImageTk.PhotoImage(scaled)
-                canvas.delete('screen')
-                canvas.create_image(left, top, anchor='nw', image=photo, tags='screen')
-            else:
-                photo.paste(scaled)
-                if displayed[1] != room:
-                    canvas.coords('screen', left, top)
+            try:
+                paint(screen, room)
+            except MemoryError:
+                # Retry the newest frame, even if the guest stops sending.
+                # A failed Tk callback would otherwise stop repainting forever.
+                win.after(250, draw)
+                if not memory_wait:
+                    memory_wait = True
+                    win.title(window_title())
+                return
             displayed = signature
             if screen.size != previous_size:
                 previous_size = screen.size
+                width, height = screen.size
                 (directory / 'viewer.json').write_text(json.dumps({
                     'visible': True, 'width': width, 'height': height,
                     'host_window': int(win.winfo_id()),
                     'frames': number}, indent=2), encoding='utf-8')
+        if memory_wait:
+            memory_wait = False
+            win.title(window_title())
     # Poll once per display interval, still drawing only the latest frame.
     # The connection and failure views need no high-frequency repaint.
     win.after(16 if latest and not failure else 100, draw)
