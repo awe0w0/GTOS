@@ -63,15 +63,20 @@ class DisplayWriter(threading.Thread):
         with self.ready:
             if self.stopped:
                 raise OSError('Display writer closed')
-            if len(self.pending) + len(packet) <= self.BUFFER_LIMIT:
-                self.pending.extend(packet)
-                self.ready.notify()
-                return
+            if len(self.pending) + len(packet) > self.BUFFER_LIMIT:
+                message = '画面连接持续阻塞，输入队列已满'
+            else:
+                try:
+                    self.pending.extend(packet)
+                except MemoryError:
+                    message = '内存不足，无法继续发送输入'
+                else:
+                    self.ready.notify()
+                    return
             # Never discard just one key release or part of an RFB message.
             self.stopped = True
             self.pending.clear()
             self.ready.notify()
-        message = '画面连接持续阻塞，输入队列已满'
         self.on_error(message)
         raise OSError(message)
 
@@ -97,9 +102,9 @@ class DisplayWriter(threading.Thread):
                     if n <= 0:
                         raise OSError('Display pipe closed')
                     data = data[n:]
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, MemoryError) as error:
             self.stop()
-            self.on_error(str(error))
+            self.on_error(str(error) or type(error).__name__)
 
 
 class HoverMotion:

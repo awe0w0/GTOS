@@ -134,6 +134,28 @@ class DisplayWriterTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.writer.send(b'input')
 
+    def test_enqueue_failure_stops_before_a_later_key_release(self):
+        class LimitedQueue(bytearray):
+            def extend(self, packet):
+                raise MemoryError
+        self.writer.pending = LimitedQueue(b'prefix')
+        with self.assertRaises(OSError):
+            self.writer.send(b'press')
+        self.assertFalse(self.writer.pending)
+        with self.assertRaisesRegex(OSError, 'closed'):
+            self.writer.send(b'release')
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('内存', self.errors[0])
+
+    def test_allocation_failure_during_short_write_is_not_replayed(self):
+        self.writer.send(b'press')
+        with mock.patch.object(session.os, 'write', side_effect=[2, MemoryError]) as write:
+            self.writer.run()
+        self.assertEqual([bytes(call.args[1]) for call in write.call_args_list], [b'press', b'ess'])
+        self.assertEqual(self.errors, ['MemoryError'])
+        with self.assertRaisesRegex(OSError, 'closed'):
+            self.writer.send(b'release')
+
     def test_zero_progress_is_a_failure(self):
         with mock.patch.object(session.os, 'write', return_value=0) as write:
             self.writer.start()

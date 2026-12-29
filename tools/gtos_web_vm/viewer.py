@@ -249,7 +249,7 @@ def receive(size):
 def write_failed(message):
     global failure
     if not closing and not failure:
-        failure = message
+        failure = message or '画面通道已停止'
 
 writer = DisplayWriter(bridge.stdin, write_failed)
 send = writer.send
@@ -297,6 +297,7 @@ def updates():
         packed('>B3xBBBBHHHBBB3x', 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         packed('>BxHii', 2, 2, 0, -223)
         frame = receive_image(Image.new, 'RGB', (width, height))
+        pixels = None
         # Keep exactly one outstanding request. Bells and clipboard messages
         # can arrive between updates and do not answer that request.
         packed('>BBHHHH', 3, 0, 0, 0, width, height)
@@ -316,13 +317,29 @@ def updates():
                 x, y, w, h, mode = struct.unpack('>HHHHi', receive(12))
                 if mode == -223:
                     width, height = w, h
+                    pixels = None
                     frame = receive_image(Image.new, 'RGB', (w, h))
                     incremental = 0
                     changed = False
                 elif mode == 0:
                     if not w or not h:
                         continue
-                    receive_image(paste_rectangle, frame, x, y, w, h, receive(w * h * 4))
+                    if x + w > width or y + h > height:
+                        raise RuntimeError('GTOS rectangle outside display')
+                    # Allocate before consuming bytes. A failed read itself
+                    # cannot safely be replayed on a non-seekable pipe.
+                    size = w * h * 4
+                    if pixels is None or len(pixels) < size:
+                        pixels = None
+                        pixels = receive_image(bytearray, size)
+                    with memoryview(pixels)[:size] as data:
+                        offset = 0
+                        while offset < size:
+                            n = bridge.stdout.readinto(data[offset:])
+                            if not n:
+                                raise EOFError('GTOS display connection closed')
+                            offset += n
+                        receive_image(paste_rectangle, frame, x, y, w, h, data)
                     changed = True
                     incremental = 1
                 else:
@@ -337,7 +354,7 @@ def updates():
     except Exception as error:
         if closing and isinstance(error, (EOFError, OSError)):
             return
-        write_failed(str(error))
+        write_failed(str(error) or type(error).__name__)
         (directory / 'viewer-error.log').write_text(traceback.format_exc(), encoding='utf-8')
     finally:
         writer.stop()
@@ -596,19 +613,21 @@ def ping():
     global host_dns_hint
     if closing or failure or vm.poll() is not None:
         return
+    # A temporary failure to update the marker or the optional DNS hint
+    # must not permanently drop the next heartbeat.
+    win.after(HEARTBEAT_SECONDS * 1000, ping)
     try:
         if control.exists():
             (control / 'viewer-alive').touch()
-    except OSError:
+    except (OSError, MemoryError):
         pass
-    if not host_dns_hint:
-        try:
+    try:
+        if not host_dns_hint:
             host_dns_hint = needs_host_dns(directory)
-        except (OSError, ValueError):
-            pass
-    if host_dns_hint or warning_minutes(time.monotonic() - started) is not None:
-        win.title(window_title())
-    win.after(HEARTBEAT_SECONDS * 1000, ping)
+        if host_dns_hint or warning_minutes(time.monotonic() - started) is not None:
+            win.title(window_title())
+    except (OSError, ValueError, MemoryError):
+        pass
 
 closing = False
 

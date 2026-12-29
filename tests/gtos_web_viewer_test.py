@@ -175,6 +175,101 @@ class ViewerTest(unittest.TestCase):
         self.assertEqual(number, 1)
         self.assertEqual(screen.getpixel((0, 0)), (255, 0, 0))
 
+    def test_stream_failure_without_a_message_is_visible(self):
+        data = mock.Mock()
+        data.read.side_effect = MemoryError
+        self.scope['bridge'].stdout = data
+        self.scope['updates']()
+        self.assertTrue(self.scope['failure'])
+        self.scope['draw']()
+        screen, = self.scope['canvas'].find_withtag('screen')
+        message = self.scope['canvas'].itemcget(screen, 'text')
+        self.assertIn('画面连接失败', message)
+        self.assertIn('MemoryError', message)
+        self.scope['ping']()
+        self.assertFalse((self.root / 'viewer-alive').exists())
+
+    def test_receive_pixels_reserves_before_reading_and_reuses_after_short_reads(self):
+        from PIL import Image
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        red = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 3, 2, 0) + b'\0\0\xff\0' * 6
+        blue = struct.pack('>BxHHHHHi', 0, 1, 2, 1, 1, 1, 0) + b'\xff\0\0\0'
+        blocks = []
+
+        class ShortReader(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell() == len(greeting) + 16:
+                    raise MemoryError
+                return super().read(size)
+
+            def readinto(self, buffer):
+                blocks.append(buffer.obj)
+                return super().readinto(buffer[:5])
+
+        self.scope['bridge'].stdout = data = ShortReader(greeting + red + blue)
+        sizes = []
+
+        def allocate(size):
+            sizes.append(size)
+            if len(sizes) == 1:
+                raise MemoryError
+            return bytearray(size)
+
+        def blocked(seconds):
+            self.assertEqual(data.tell(), len(greeting) + 16)
+            self.assertIn('内存', self.scope['window_title']())
+
+        with mock.patch.dict(self.scope, bytearray=allocate), \
+                mock.patch('time.sleep', side_effect=blocked) as wait:
+            self.scope['updates']()
+            self.assertIn('connection closed', self.scope['failure'])
+            number, frame = self.scope['latest']
+        self.assertEqual(sizes, [24, 24])
+        self.assertEqual(wait.call_count, 1)
+        self.assertEqual(len(blocks), 6)
+        self.assertTrue(all(item is blocks[0] for item in blocks))
+        self.assertEqual(number, 2)
+        self.assertIsInstance(frame, Image.Image)
+        self.assertEqual(frame.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(frame.getpixel((2, 1)), (0, 0, 255))
+        self.assertEqual(sum(p[0] == 3 for p in self.packets), 3)
+
+    def test_partial_frame_failure_never_replays_the_pipe(self):
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 1, 1)
+        rect = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 1, 1, 0)
+        complete = greeting + rect + b'\0\0\xff\0'
+
+        class BrokenReader(io.BytesIO):
+            def readinto(self, buffer):
+                if self.tell() == len(complete) + len(rect) + 2:
+                    raise MemoryError
+                return super().readinto(buffer[:2])
+
+        self.scope['bridge'].stdout = data = BrokenReader(complete + rect + b'\xff\0\0\0')
+        with mock.patch('time.sleep', side_effect=AssertionError) as wait:
+            self.scope['updates']()
+        self.assertIn('MemoryError', self.scope['failure'])
+        self.assertEqual(data.tell(), len(complete) + len(rect) + 2)
+        wait.assert_not_called()
+        number, frame = self.scope['latest']
+        self.assertEqual(number, 1)
+        self.assertEqual(frame.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(sum(p[0] == 3 for p in self.packets), 2)
+
+    def test_invalid_rectangle_is_rejected_before_allocating_pixels(self):
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        for x, y, w, h in [(2, 1, 2, 1), (1, 0, 1, 3), (0, 0, 65535, 65535)]:
+            with self.subTest(bounds=(x, y, w, h)):
+                self.scope['failure'] = None
+                rect = struct.pack('>BxHHHHHi', 0, 1, x, y, w, h, 0)
+                self.scope['bridge'].stdout = io.BytesIO(greeting + rect)
+                allocate = mock.Mock(side_effect=AssertionError)
+                with mock.patch.dict(self.scope, bytearray=allocate):
+                    self.scope['updates']()
+                    self.assertIn('rectangle', self.scope['failure'])
+                    self.assertIsNone(self.scope['latest'])
+                    allocate.assert_not_called()
+
     def test_receiver_retries_same_rectangle_and_snapshot(self):
         from PIL import Image
         greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
@@ -513,6 +608,35 @@ class ViewerTest(unittest.TestCase):
         wheel(-60)
         wheel(-60, 0)
         self.assertFalse(self.packets)
+
+    def test_heartbeat_recovers_from_file_and_hint_allocation_failures(self):
+        self.stop_timers()
+        beat = self.root / 'viewer-alive'
+        ping = self.scope['ping']
+        with mock.patch.object(self.win, 'after') as schedule:
+            with mock.patch.object(Path, 'touch', side_effect=MemoryError), \
+                    mock.patch.dict(self.scope, needs_host_dns=mock.Mock(side_effect=MemoryError)):
+                ping()
+            self.assertFalse(beat.exists())
+            schedule.assert_called_once_with(self.scope['HEARTBEAT_SECONDS'] * 1000, ping)
+            schedule.reset_mock()
+            with mock.patch.dict(self.scope, needs_host_dns=mock.Mock(side_effect=MemoryError)):
+                ping()
+            self.assertTrue(beat.is_file())
+            schedule.assert_called_once()
+            self.assertFalse(self.scope['host_dns_hint'])
+            (self.root / 'connections.log').write_bytes(
+                b'CONNECT_UNREACHABLE example.org HostMappingRequired 13\n')
+            schedule.reset_mock()
+            ping()
+            self.assertTrue(self.scope['host_dns_hint'])
+            self.assertIn('DNS 映射', self.win.title())
+            self.assertFalse(self.scope['public_mode'].get())
+            schedule.assert_called_once()
+            schedule.reset_mock()
+            self.scope['failure'] = 'disconnected'
+            ping()
+            schedule.assert_not_called()
 
     def test_mapped_dns_hint_does_not_change_access_or_interrupt_browsing(self):
         from tkinter import messagebox
