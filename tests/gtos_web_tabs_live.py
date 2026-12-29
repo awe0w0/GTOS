@@ -96,6 +96,9 @@ def exercise(view, output, mode, rounds):
     if mode == '--display':
         yield from display_switches(view, frame, send, ready, output)
         return
+    if mode == '--new-tabs':
+        yield from new_tabs(frame, send, ready, output)
+        return
     opened = []
     for name, (url, _) in PAGES.items():
         if opened:
@@ -266,6 +269,10 @@ CLICK_PAGE = '<body%20bgcolor=teal%20onclick="this.style.background=\'lime\'">'
 def navigate(send, url):
     send(CTRL, ord('l'))
     yield .6
+    yield from type_address(send, url)
+
+
+def type_address(send, url):
     for ch in url:
         if ch in ':<>"%()?':
             send(0xffe1, ord(ch))
@@ -713,12 +720,58 @@ def click_page(view):
 
 
 def new_tab_surface(image):
-    # Look for the focused address bar and whitespace above the logo.
+    # Look for the focused address bar and the new page's white background.
     # Leave a gap for the pointer after the user clicks the game board.
     return (image.size == (800, 600)
             and image.crop((355, 253, 530, 254)).getextrema() == ((11, 11), (87, 87), (208, 208))
             and image.crop((270, 360, 410, 395)).getextrema() == ((255, 255),) * 3
             and image.crop((465, 360, 575, 395)).getextrema() == ((255, 255),) * 3)
+
+
+def new_tabs(frame, send, ready, output):
+    """Time the new tab separately from paint after Enter. No address refocus."""
+    def solid(rgb):
+        return all(frame().getpixel((x, y)) == rgb
+                   for x in (240, 360, 540, 610) for y in (325, 406, 497))
+
+    def until(check, name):
+        start = time.monotonic()
+        while not check():
+            if time.monotonic() - start > 55:
+                raise TimeoutError(name)
+            yield .05
+        return time.monotonic()
+
+    original = (0, 128, 128)
+    yield from navigate_html(send, '<body%20bgcolor=teal>')
+    yield from ready(lambda image: solid(original), 60, 'original')
+    with (output / 'new-tabs.tsv').open('x', encoding='ascii') as log:
+        for i in range(8):
+            if not solid(original):
+                raise RuntimeError('Lost the original tab')
+            start = time.monotonic()
+            send(CTRL, ord('t'))
+            opened = yield from until(lambda: new_tab_surface(frame()), 'New tab')
+            frame().save(output / ('new-%d.png' % i))
+            if i in (0, 7):
+                # Let the local page settle. The next navigation must still
+                # work without Ctrl+L, even after WebUI initialization.
+                yield 32
+                frame().save(output / ('settled-%d.png' % i))
+            color, rgb = ('lime', (0, 255, 0)) if i % 2 else ('blue', (0, 0, 255))
+            yield from type_address(send, 'data:text/html,<body%20bgcolor=' + color + '>')
+            submit = time.monotonic()
+            painted = yield from until(lambda: solid(rgb), 'New document')
+            frame().save(output / ('body-%d.png' % i))
+            close = time.monotonic()
+            send(CTRL, ord('w'))
+            returned = yield from until(lambda: solid(original), 'Previous document')
+            print(i, opened - start, painted - submit, returned - close,
+                  sep='\t', file=log, flush=True)
+            frame().save(output / ('back-%d.png' % i))
+            yield .8
+    send(CTRL, ord('w'))
+    yield 45
 
 
 def reload_tabs(view, frame, send, ready, output):
@@ -1084,6 +1137,8 @@ def run(output, mode):
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
     elif mode == '--display':
         print('80 rendered switches, six input bursts and cleanup passed')
+    elif mode == '--new-tabs':
+        print('Eight new tabs, focused address input, painted pages and cleanup passed')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
     elif mode == '--pixels':
@@ -1116,8 +1171,8 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
-            '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily'):
+            '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily', '--new-tabs'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
-                         '--pixels | --public-tabs | --recover | --display | --reading | --daily]')
+                         '--pixels | --public-tabs | --recover | --display | --reading | --daily | --new-tabs]')
     run(Path(sys.argv[1]).resolve(), mode)

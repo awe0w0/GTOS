@@ -1,0 +1,19 @@
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -195,9 +195,16 @@
+       }
+     }
+ #else
++#if BUILDFLAG(IS_GTOS)
++    // Use Chromium's local most-visited page. On the jitless GTOS renderer
++    // the full NTP's modules contend with the user's first navigation.
++    // The omnibox and provider-supplied URLs keep their usual behavior.
++    const GURL local_url(chrome::kChromeUINewTabPageThirdPartyURL);
++#else
+     const GURL local_url(default_is_google
+                              ? chrome::ChromeUINewTabPageURLAsGURL()
+                              : GURL(chrome::kChromeUINewTabPageThirdPartyURL));
++#endif
+     if (default_is_google) {
+       return NewTabURLDetails(local_url, NEW_TAB_URL_VALID);
+     }

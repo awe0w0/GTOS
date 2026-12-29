@@ -278,6 +278,8 @@ BROWSER_PORTABILITY_INPUTS = {
         '0a0d7ea32a48a36dbd9baef2811de52c62e613ad17d75e5b29fcbe787b11c2bd',
     'chrome/browser/new_tab_page/new_tab_page_util.cc':
         'dbc6a7b1d7d350bd5fc8bf7220ecb7a86558ddd0e1f0515bf25501779b9048d6',
+    'chrome/browser/search/search.cc':
+        'b66916968bf8dfcdb3d096698c6d7eff73ced221a0ed2155376ee792b9e59f54',
     'device/fido/public/features.h':
         '1aaf280b14a3021cd81287a85a280a6c0fd90e60d11d5293d7d3e3dc2dc32c92',
     'device/fido/public/features.cc':
