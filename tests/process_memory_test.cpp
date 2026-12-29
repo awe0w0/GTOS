@@ -349,13 +349,18 @@ namespace {
         CHECK(events.Select(1, &ids[1], 1, &other) == GTOS_EVENT_ERR_PENDING);
         CHECK(first == 0x80000001u && second == 0x80000000u && other == 2);
         NativeEventWaitIndex<NativeBrowserThreadSlots> waiting;
+        constexpr uint32_t last = NativeBrowserThreadSlots - 1;
+        constexpr uint32_t lastBit = 1U << (last % 32);
         waiting.Add(31, first);
         waiting.Add(32, second);
         waiting.Add(383, other);
+        waiting.Add(384, first);
+        waiting.Add(last, other);
         // A colliding object is only a hint. Select still checks each handle.
         CHECK(events.Set(1, ids[32]) == 0 && bucket == 0);
         CHECK(waiting.Candidates(bucket)[0] == 0x80000000u);
         CHECK(!waiting.Candidates(bucket)[1] && !waiting.Candidates(bucket)[11]);
+        CHECK(waiting.Candidates(bucket)[12] == 1 && !waiting.Candidates(bucket)[last / 32]);
         CHECK(events.Select(1, values, 3) == GTOS_EVENT_ERR_PENDING);
         CHECK(events.Set(1, ids[31]) == 0 && bucket == 31);
         CHECK(waiting.Candidates(bucket)[0] == 0x80000000u && waiting.Candidates(bucket)[1] == 1);
@@ -363,6 +368,8 @@ namespace {
         CHECK(events.Select(1, values, 3) == 1);
         waiting.Remove(31, first);
         CHECK(!waiting.Candidates(0)[0] && !waiting.Candidates(31)[0]);
+        CHECK(waiting.Candidates(0)[12] == 1 && waiting.Candidates(31)[12] == 1);
+        waiting.Remove(384, first);
         CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_PENDING);
         CHECK(events.Close(1, ids[31]) == 0 && bucket == 31);
         CHECK(events.Select(2, &alias, 1) == GTOS_EVENT_ERR_PENDING);
@@ -376,10 +383,13 @@ namespace {
         CHECK(bucket == NativeEventEndpoint::AllObjects);
         CHECK(!waiting.Candidates(bucket)[0] && waiting.Candidates(bucket)[1] == 1 &&
               waiting.Candidates(bucket)[11] == 0x80000000u);
+        CHECK(waiting.Candidates(bucket)[last / 32] == lastBit &&
+              waiting.Candidates(1)[last / 32] == lastBit && !waiting.Candidates(bucket)[12]);
         waiting.Remove(32, other);
         waiting.Remove(383, other);
+        waiting.Remove(last, other);
         for (uint32_t row = 0; row <= NativeEventEndpoint::AllObjects; ++row)
-            for (uint32_t i = 0; i < 12; ++i) CHECK(!waiting.Candidates(row)[i]);
+            for (uint32_t i = 0; i <= last / 32; ++i) CHECK(!waiting.Candidates(row)[i]);
     }
     void browserEventCapacity() {
         using gtos::process::NativeEvents;

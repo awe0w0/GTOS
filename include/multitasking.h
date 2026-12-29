@@ -83,7 +83,7 @@ namespace gtos {
         friend struct NativeCpuClockFixture;
         private:
             // Leave room for desktop and kernel tasks alongside the browser.
-            static const int MaxTaskCount = 448;
+            static const int MaxTaskCount = 704;
             Task* tasks[MaxTaskCount];
             uint32_t readySlots[(MaxTaskCount + 31) / 32];
             int numTasks;

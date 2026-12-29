@@ -251,9 +251,19 @@ extern "C" void NativeProcessSmoke(void* multiboot, uint32_t magic) {
                 AdmitApplication(runtime, markers[2], false) == 0,
             "last browser slot is usable and one past capacity is refused");
     const auto full = runtime.Statistics();
-    Require(capacity > 256 && full.peakSlots == capacity && full.slotLimitHits == 1 &&
+    Require(capacity > 384 && full.peakSlots == capacity && full.slotLimitHits == 1 &&
             !full.processThreadLimitHits && !full.schedulerRefusals,
             "browser slot exhaustion is distinct from scheduler and per-process refusal");
+    const uint32_t high = occupants[384];
+    Require(runtime.RequestExit(high, 0) && runtime.Reap() == 1 &&
+            runtime.OccupiedSlots() == capacity - 1, "release one high slot in a full browser");
+    occupants[384] = AdmitApplication(runtime, 384);
+    NativeRuntime::SlotObservation reused;
+    Require(occupants[384] != high && !runtime.RequestExit(high, 0) &&
+            runtime.ObserveSlot(occupants[384], reused) && reused.index == 384 &&
+            runtime.OccupiedSlots() == capacity, "reuse the first slot above the old limit");
+    printf((char*)"APPLICATION BROWSER SLOTS TESTED ");
+    printfHex32(capacity); printf((char*)"\n");
     for (uint32_t i = 0; i < capacity - 2; ++i)
         Require(runtime.RequestExit(occupants[i], 0), "request removal of the low-slot process");
     Require(runtime.Reap() == capacity - 2 && runtime.OccupiedSlots() == 2,

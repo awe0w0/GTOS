@@ -29,6 +29,19 @@ class TabTraversal(unittest.TestCase):
                                   (session / 'connections.log').read_bytes().splitlines())
         cls.pages = {name: recorded('steady-' + name) for name in SITES}
 
+    def test_extra_tabs(self):
+        if not extra:
+            self.skipTest('Twelve-tab session')
+        for label, color in (('red', (255, 0, 0)), ('lime', (0, 255, 0)),
+                             ('blue', (0, 0, 255)), ('teal', (0, 128, 128))):
+            self.assertTrue(live['new_tab_surface'](recorded('blank-' + label)))
+            for name in ('full-' + label, 'full-last' if label == 'teal' else 'back-' + label):
+                body = recorded(name).crop((228, 302, 642, 515))
+                self.assertEqual(body.getextrema(), tuple((c, c) for c in color), name)
+        for name, site in (('full-news', 'news'), ('back-movie', 'movie')):
+            addr = live['address_prefix'](self.pages[site])
+            self.assertTrue(live['dozen_document'](recorded(name), site, addr))
+
     def test_sequence(self):
         actions = [('next', name) for name in SITES]
         actions += [('prev', name) for name in reversed(SITES[:-1])] + [('prev', SITES[-1])]
@@ -66,7 +79,10 @@ class TabTraversal(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    extra = sys.argv[-1] == '--sixteen'
+    if extra:
+        sys.argv.pop()
     if len(sys.argv) != 2:
-        raise SystemExit('Usage: gtos_web_dozen_replay.py DOZEN_OUTPUT')
+        raise SystemExit('Usage: gtos_web_dozen_replay.py DOZEN_OUTPUT [--sixteen]')
     output = Path(sys.argv.pop()).resolve()
     unittest.main(verbosity=2)

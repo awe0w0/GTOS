@@ -117,7 +117,7 @@ def exercise(view, output, mode, rounds):
         yield 8
         frame().save(output / ('steady-' + name + '.png'))
         opened.append(name)
-        if mode == '--dozen':
+        if mode in ('--dozen', '--sixteen'):
             addresses[name] = address_prefix(frame())
             continue
         if not rounds:
@@ -135,8 +135,9 @@ def exercise(view, output, mode, rounds):
             frame().save(output / 'end.png')
             return
 
-    if mode == '--dozen':
-        yield from public_browsing(view, dozen_tabs(frame, send, ready, output, addresses))
+    if mode in ('--dozen', '--sixteen'):
+        steps = dozen_tabs(frame, send, ready, output, addresses, mode == '--sixteen')
+        yield from public_browsing(view, steps)
         send(CTRL, ord('w'))
         yield 45
         frame().save(output / 'end.png')
@@ -461,7 +462,39 @@ def dozen_document(image, name, address=None):
     return daily_body(image, name)
 
 
-def dozen_tabs(frame, send, ready, output, addresses):
+def extra_documents(send, ready, addresses):
+    # Keep all twelve sites alive. Exercise more renderers without relying
+    # on the load times or the layouts of four more third-party sites.
+    colors = ('red', 'lime', 'blue', 'teal')
+    rgb = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 128, 128))
+
+    def page(i):
+        return lambda im: all(im.getpixel((x, y)) == rgb[i]
+                              for x in (240, 360, 540, 610) for y in (325, 406, 497))
+
+    for i, color in enumerate(colors):
+        send(CTRL, ord('t'))
+        yield from ready(new_tab_surface, 65, 'blank-' + color)
+        yield 1
+        yield from navigate_html(send, '<body%20bgcolor=' + color + '>')
+        yield from ready(page(i), 65, 'full-' + color)
+        yield 2
+    send(CTRL, ord('1'))
+    yield from ready(lambda im: dozen_document(im, 'news', addresses['news']), 55, 'full-news')
+    yield 1
+    send(CTRL, ord('9'))
+    yield from ready(page(3), 55, 'full-last')
+    for i in (2, 1, 0):
+        yield 1
+        send(CTRL, ord('w'))
+        yield from ready(page(i), 55, 'back-' + colors[i])
+    yield 1
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: dozen_document(im, 'movie', addresses['movie']), 55, 'back-movie')
+    yield 1
+
+
+def dozen_tabs(frame, send, ready, output, addresses, extra=False):
     """Switch beyond the range of Ctrl+1 through Ctrl+8, then unwind the tabs."""
     for name, url in EXTRA_PAGES.items():
         send(CTRL, ord('t'))
@@ -478,6 +511,8 @@ def dozen_tabs(frame, send, ready, output, addresses):
     tabs = list(addresses)
     if len(set(addresses.values())) != 12:
         raise RuntimeError('Expected twelve distinct addresses')
+    if extra:
+        yield from extra_documents(send, ready, addresses)
 
     def select(operation, keys, name):
         if dozen_document(frame(), name, addresses[name]):
@@ -1243,7 +1278,7 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily', '--dozen'):
+    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily', '--dozen', '--sixteen'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
         check_connections(debug, relay)
@@ -1271,6 +1306,8 @@ def run(output, mode):
         print('Returned to news and cleaned up. Inspect each site screenshot for loading errors.')
     elif mode == '--dozen':
         print('Twelve sites, 26 tab switches, closing back to news and cleanup passed')
+    elif mode == '--sixteen':
+        print('Twelve sites plus four documents, switching, closing and cleanup passed')
     elif mode == '--mixed':
         events = (output / 'reload.tsv').read_text(encoding='ascii').splitlines()
         if [int(line.split()[0]) for line in events] != list(range(50, rounds + 1, 50)):
@@ -1290,9 +1327,9 @@ if __name__ == '__main__':
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
             '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily', '--new-tabs',
-            '--ten-tabs', '--dozen'):
+            '--ten-tabs', '--dozen', '--sixteen'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
                          '--pixels | --public-tabs | --recover | --display | --reading | --daily | --new-tabs | '
-                         '--ten-tabs | --dozen]')
+                         '--ten-tabs | --dozen | --sixteen]')
     run(Path(sys.argv[1]).resolve(), mode)
