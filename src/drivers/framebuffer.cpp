@@ -163,7 +163,7 @@ void Framebuffer::Clear(uint32_t c) {
 }
 
 void Framebuffer::BlitRgba(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* source,
-                           uint32_t sourceWidth, uint32_t sourceHeight) {
+                           uint32_t sourceWidth, uint32_t sourceHeight, const uint32_t* backdrop) {
     if (!ready || !source || w <= 0 || h <= 0 || w > 1920 || h > 1080 ||
         !sourceWidth || !sourceHeight ||
         sourceWidth > 1920 || sourceHeight > 1080)
@@ -173,6 +173,7 @@ void Framebuffer::BlitRgba(int32_t x, int32_t y, int32_t w, int32_t h, const uin
     const int32_t endX = right < clipR ? (int32_t)right : clipR;
     const int32_t endY = bottom < clipB ? (int32_t)bottom : clipB;
     if (left >= endX || top >= endY) return;
+    const uint32_t solid = backdrop ? *backdrop : 0;
     // The horizontal sampling positions are the same for every row.
     // The width limits above bound both the number and size of the offsets.
     uint16_t horizontalOffsets[1920];
@@ -195,7 +196,8 @@ void Framebuffer::BlitRgba(int32_t x, int32_t y, int32_t w, int32_t h, const uin
                 output[column] = __builtin_bswap32(pixel) >> 8;
                 continue;
             }
-            const uint32_t background = output[column], inverseAlpha = 255 - (pixel >> 24);
+            const uint32_t background = backdrop ? solid : output[column];
+            const uint32_t inverseAlpha = 255 - (pixel >> 24);
             uint32_t color = 0;
             for (uint32_t channel = 0; channel < 3; ++channel) {
                 const uint32_t shift = 16 - channel * 8;

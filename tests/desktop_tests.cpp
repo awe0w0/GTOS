@@ -131,6 +131,21 @@ static void CheckRgbaScaling(drivers::Framebuffer& f) {
                 matches &= f.ReadPixel(x, y) == expected && video[16 + y * 72 + x] == expected;
             }
         Check(matches, test.message);
+        // Draw a different client over the same panel. Only pixels inside
+        // both the clip and the destination may replace the previous frame.
+        const uint32_t previous = 0xb93a67;
+        f.ResetClip();
+        f.Clear(previous);
+        f.SetClip(3, 4, 57, 39);
+        f.BlitRgba(test.x, test.y, test.w, test.h, source, sourceWidth, sourceHeight, &background);
+        for (int32_t y = 0; y < 48; ++y)
+            for (int32_t x = 0; x < 64; ++x) {
+                const bool inside = x >= 3 && x < 60 && y >= 4 && y < 43 &&
+                    x >= test.x && x < (int64_t)test.x + test.w &&
+                    y >= test.y && y < (int64_t)test.y + test.h;
+                matches &= f.ReadPixel(x, y) == (inside ? video[16 + y * 72 + x] : previous);
+            }
+        Check(matches, "solid backdrop matches clipped clear and blend without stale client pixels");
     }
     f.ResetClip();
 }
@@ -156,6 +171,12 @@ static void CheckUnalignedRgba(drivers::Framebuffer& f) {
         Check(f.ReadPixel(x, y) == expected && video[16 + y * 72 + x] == expected,
               "unaligned RGBA conversion and premultiplied alpha");
     }
+    f.Clear(0x8ec20f);
+    f.BlitRgba(5, 7, 16, 16, source, 16, 16, &background);
+    for (uint32_t y = 7; y < 23; ++y)
+        for (uint32_t x = 5; x < 21; ++x)
+            Check(f.ReadPixel(x, y) == video[16 + y * 72 + x],
+                  "solid backdrop preserves every alpha level on unaligned input");
 }
 static void FramebufferTests() {
     drivers::Framebuffer f;

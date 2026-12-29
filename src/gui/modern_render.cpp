@@ -253,9 +253,11 @@ bool ModernDesktop::DrawLargeFrame() {
     const int32_t bottom = edge(largeDamage.bottom, view.height, content.h);
     if (left == right || top == bottom) return true;
     fb.SetClip(content.x + left, content.y + top, right - left, bottom - top);
-    // Premultiplied alpha blends against the panel, never the previous frame.
-    fb.Rect(content.x, content.y, content.w, content.h, Colors().panel);
-    fb.BlitRgba(content.x, content.y, content.w, content.h, largeWindowFrame, view.width, view.height);
+    // Blend translucent pixels against the panel in the same pass. An opaque
+    // browser frame needs no preliminary fill of the damaged rectangle.
+    const uint32_t panel = Colors().panel;
+    fb.BlitRgba(content.x, content.y, content.w, content.h, largeWindowFrame,
+                view.width, view.height, &panel);
     if (!window.maximized) DrawResizeGrip(window.bounds);
     DrawPointer();
     fb.ResetClip();
