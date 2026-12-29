@@ -175,6 +175,82 @@ class ViewerTest(unittest.TestCase):
         self.assertEqual(number, 1)
         self.assertEqual(screen.getpixel((0, 0)), (255, 0, 0))
 
+    def test_receiver_retries_same_rectangle_and_snapshot(self):
+        from PIL import Image
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        red = struct.pack('>BxHHHHHi', 0, 1, 0, 0, 3, 2, 0) + b'\0\0\xff\0' * 6
+        blue = struct.pack('>BxHHHHHi', 0, 1, 2, 1, 1, 1, 0) + b'\xff\0\0\0'
+        data = io.BytesIO(greeting + red + blue)
+        self.scope['bridge'].stdout = data
+        decode, copy = Image.frombytes, Image.Image.copy
+        failures = []
+
+        def decode_twice(*args):
+            if args[1] == (1, 1) and not failures:
+                failures.append('decode')
+                raise MemoryError
+            return decode(*args)
+
+        def copy_twice(frame):
+            if failures == ['decode']:
+                failures.append('copy')
+                raise MemoryError
+            return copy(frame)
+
+        def blocked(seconds):
+            self.assertGreaterEqual(seconds, .05)
+            self.assertEqual(data.tell(), len(greeting + red + blue))
+            number, previous = self.scope['latest']
+            self.assertEqual(number, 1)
+            self.assertEqual(previous.getpixel((2, 1)), (255, 0, 0))
+            self.assertIn('内存', self.scope['window_title']())
+
+        # EOF is a real failure, even after recoverable memory pressure.
+        with mock.patch.object(Image, 'frombytes', side_effect=decode_twice), \
+                mock.patch.object(Image.Image, 'copy', copy_twice), \
+                mock.patch('time.sleep', side_effect=blocked) as wait:
+            self.scope['updates']()
+        self.assertEqual(failures, ['decode', 'copy'])
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(self.scope['seq'], 2)
+        self.assertEqual(sum(p[0] == 3 for p in self.packets), 3)
+        self.assertIn('connection closed', self.scope['failure'])
+        self.assertNotIn('内存', self.scope['window_title']())
+        _, screen = self.scope['latest']
+        self.assertEqual(screen.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(screen.getpixel((2, 1)), (0, 0, 255))
+
+    def test_receiver_stops_retrying_on_shutdown(self):
+        from PIL import Image
+        greeting = b'RFB 003.008\n\x01\x01' + bytes(4) + struct.pack('>HH20x', 3, 2)
+        self.scope['bridge'].stdout = io.BytesIO(greeting)
+
+        def shutdown(seconds):
+            if self.scope['closing']:
+                raise AssertionError('Retried after shutdown')
+            self.scope['closing'] = True
+
+        with mock.patch.object(Image, 'new', side_effect=MemoryError), \
+                mock.patch('time.sleep', side_effect=shutdown) as wait:
+            self.scope['updates']()
+        self.assertEqual(wait.call_count, 1)
+        self.assertIsNone(self.scope['failure'])
+        self.assertIsNone(self.scope['latest'])
+        self.assertFalse(self.scope['receiver_wait'])
+
+    def test_diagnostic_write_failure_does_not_stop_paint(self):
+        from PIL import Image, ImageTk
+        self.stop_timers()
+        self.scope['latest'] = 1, Image.new('RGB', (160, 120), 'red')
+        with mock.patch.object(self.win, 'after') as schedule, \
+                mock.patch.object(Path, 'write_text', side_effect=OSError('busy')):
+            self.scope['draw']()
+            schedule.assert_called_once_with(16, self.scope['draw'])
+            self.scope['latest'] = 2, Image.new('RGB', (160, 120), 'blue')
+            schedule.call_args.args[1]()
+        self.assertEqual(self.scope['displayed'][0], 2)
+        self.assertEqual(ImageTk.getimage(self.scope['photo']).getpixel((0, 0))[:3], (0, 0, 255))
+
     def test_refresh_and_resize(self):
         from PIL import Image, ImageTk
         canvas = self.scope['canvas']

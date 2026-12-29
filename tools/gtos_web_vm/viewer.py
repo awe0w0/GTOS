@@ -58,6 +58,7 @@ displayed = None
 photo = None
 pixel_block = None
 memory_wait = False
+receiver_wait = False
 previous_size = None
 buttons = 0
 sent_pointer = None
@@ -109,7 +110,7 @@ def change_public_mode():
 def window_title():
     minutes = warning_minutes(time.monotonic() - started)
     prefix = '公网 HTTPS · ' if public_mode.get() else ''
-    if memory_wait:
+    if memory_wait or receiver_wait:
         prefix += '内存不足，正在重试画面刷新 · '
     if host_dns_hint:
         prefix += '检测到 DNS 映射，请查看「网页 → 联网说明」 · '
@@ -256,6 +257,28 @@ send = writer.send
 def packed(pattern, *values):
     send(struct.pack(pattern, *values))
 
+
+def receive_image(operation, *args):
+    """Retry only in-memory work. Never consume the same RFB payload twice."""
+    global receiver_wait
+    try:
+        while True:
+            try:
+                return operation(*args)
+            except MemoryError:
+                if closing or failure:
+                    raise OSError('Display closing')
+                receiver_wait = True
+            # Drop the exception and its references before the next attempt.
+            time.sleep(.25)
+    finally:
+        receiver_wait = False
+
+
+def paste_rectangle(frame, x, y, w, h, pixels):
+    frame.paste(Image.frombytes('RGB', (w, h), pixels, 'raw', 'BGRX'), (x, y))
+
+
 def updates():
     global latest, failure, seq
     try:
@@ -273,7 +296,7 @@ def updates():
         receive(struct.unpack_from('>I', init, 20)[0])
         packed('>B3xBBBBHHHBBB3x', 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         packed('>BxHii', 2, 2, 0, -223)
-        frame = Image.new('RGB', (width, height))
+        frame = receive_image(Image.new, 'RGB', (width, height))
         # Keep exactly one outstanding request. Bells and clipboard messages
         # can arrive between updates and do not answer that request.
         packed('>BBHHHH', 3, 0, 0, 0, width, height)
@@ -293,14 +316,13 @@ def updates():
                 x, y, w, h, mode = struct.unpack('>HHHHi', receive(12))
                 if mode == -223:
                     width, height = w, h
-                    frame = Image.new('RGB', (w, h))
+                    frame = receive_image(Image.new, 'RGB', (w, h))
                     incremental = 0
                     changed = False
                 elif mode == 0:
                     if not w or not h:
                         continue
-                    pixels = receive(w * h * 4)
-                    frame.paste(Image.frombytes('RGB', (w, h), pixels, 'raw', 'BGRX'), (x, y))
+                    receive_image(paste_rectangle, frame, x, y, w, h, receive(w * h * 4))
                     changed = True
                     incremental = 1
                 else:
@@ -308,8 +330,9 @@ def updates():
             # A resize describes the next buffer, not a new black frame.
             # Empty updates must not trigger a full copy and window resize.
             if changed:
+                snapshot = receive_image(frame.copy)
                 seq += 1
-                latest = (seq, frame.copy())
+                latest = (seq, snapshot)
             packed('>BBHHHH', 3, incremental, 0, 0, width, height)
     except Exception as error:
         if closing and isinstance(error, (EOFError, OSError)):
@@ -365,6 +388,9 @@ def draw():
         canvas.create_text(canvas.winfo_width()//2, canvas.winfo_height()//2,
                            text=text, fill='white', width=max(200,canvas.winfo_width()-80), tags='screen')
         return
+    if receiver_wait and not memory_wait:
+        memory_wait = True
+        win.title(window_title())
     if latest is None or failure:
         if failure:
             text = '画面连接失败 · ' + failure
@@ -392,11 +418,15 @@ def draw():
             if screen.size != previous_size:
                 previous_size = screen.size
                 width, height = screen.size
-                (directory / 'viewer.json').write_text(json.dumps({
-                    'visible': True, 'width': width, 'height': height,
-                    'host_window': int(win.winfo_id()),
-                    'frames': number}, indent=2), encoding='utf-8')
-        if memory_wait:
+                try:
+                    (directory / 'viewer.json').write_text(json.dumps({
+                        'visible': True, 'width': width, 'height': height,
+                        'host_window': int(win.winfo_id()),
+                        'frames': number}, indent=2), encoding='utf-8')
+                except (OSError, MemoryError):
+                    # Diagnostics are optional. Keep scheduling the next draw.
+                    pass
+        if memory_wait and not receiver_wait:
             memory_wait = False
             win.title(window_title())
     # Poll once per display interval, still drawing only the latest frame.
