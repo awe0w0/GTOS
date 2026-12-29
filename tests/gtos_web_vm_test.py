@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -76,6 +77,78 @@ class ResourceDiskTest(unittest.TestCase):
                     with self.assertRaises(OSError):
                         self.prepare()
             self.assertFalse(self.dest.exists())
+
+
+class DisplayWriterTest(unittest.TestCase):
+    def setUp(self):
+        self.errors = []
+        self.stream = mock.Mock()
+        self.writer = session.DisplayWriter(self.stream, self.errors.append)
+
+    def tearDown(self):
+        self.writer.stop()
+        if self.writer.ident is not None:
+            self.writer.join(3)
+            self.assertFalse(self.writer.is_alive())
+
+    def test_stalled_pipe_does_not_hold_the_queue_and_short_writes_resume(self):
+        received = bytearray()
+        entered, resume, complete = threading.Event(), threading.Event(), threading.Event()
+        def short(fd, data):
+            entered.set()
+            if not resume.wait(3):
+                raise OSError('producer blocked')
+            received.extend(data[:3])
+            if len(received) >= 13:
+                complete.set()
+            return len(data[:3])
+        with mock.patch.object(session.os, 'write', short):
+            self.writer.start()
+            self.writer.send(b'press')
+            try:
+                self.assertTrue(entered.wait(3))
+                self.writer.send(b'move')
+                self.writer.send(b'lift')
+            finally:
+                resume.set()
+            self.assertTrue(complete.wait(3))
+        self.assertEqual(received, b'pressmovelift')
+        self.assertEqual(self.errors, [])
+
+    def test_queue_full_reports_once_and_never_resumes_a_partial_stream(self):
+        self.writer.send(bytes(self.writer.BUFFER_LIMIT))
+        with self.assertRaisesRegex(OSError, '队列已满'):
+            self.writer.send(b'x')
+        self.assertEqual(len(self.errors), 1)
+        self.assertFalse(self.writer.pending)
+        with self.assertRaisesRegex(OSError, 'closed'):
+            self.writer.send(b'later')
+        self.assertEqual(len(self.errors), 1)
+
+    def test_broken_pipe_stops_writer(self):
+        with mock.patch.object(session.os, 'write', side_effect=BrokenPipeError('lost')):
+            self.writer.start()
+            self.writer.send(b'input')
+            self.writer.join(3)
+        self.assertEqual(self.errors, ['lost'])
+        with self.assertRaises(OSError):
+            self.writer.send(b'input')
+
+    def test_zero_progress_is_a_failure(self):
+        with mock.patch.object(session.os, 'write', return_value=0) as write:
+            self.writer.start()
+            self.writer.send(b'input')
+            self.writer.join(3)
+            write.assert_called_once()
+        self.assertEqual(self.errors, ['Display pipe closed'])
+
+    def test_stop_wakes_idle_writer(self):
+        self.writer.start()
+        self.writer.stop()
+        self.writer.stop()
+        self.writer.join(3)
+        self.assertFalse(self.writer.is_alive())
+        self.assertFalse(self.errors)
 
 
 class HoverMotionTest(unittest.TestCase):

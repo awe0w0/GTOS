@@ -9,7 +9,7 @@ from PIL import Image, ImageTk
 import time
 from tkinter import messagebox, simpledialog
 from extra_sites import allow_for_session, needs_host_dns, public_name, recent_refusals, set_public_mode
-from web_session import HEARTBEAT_SECONDS, HoverMotion, WheelPaging, warning_minutes
+from web_session import DisplayWriter, HEARTBEAT_SECONDS, HoverMotion, WheelPaging, warning_minutes
 
 started = time.monotonic()
 display_socket = stage + '/vm/screen.sock'
@@ -50,7 +50,6 @@ bridge = subprocess.Popen(
     stderr=(directory / 'viewer-bridge.log').open('wb'),
     creationflags=subprocess.CREATE_NO_WINDOW)
 
-lock = threading.Lock()
 latest = None
 failure = None
 seq = 0
@@ -242,10 +241,13 @@ def receive(size):
         raise EOFError('GTOS display connection closed')
     return data
 
-def send(data):
-    with lock:
-        bridge.stdin.write(data)
-        bridge.stdin.flush()
+def write_failed(message):
+    global failure
+    if not closing and not failure:
+        failure = message
+
+writer = DisplayWriter(bridge.stdin, write_failed)
+send = writer.send
 
 def packed(pattern, *values):
     send(struct.pack(pattern, *values))
@@ -308,8 +310,10 @@ def updates():
     except Exception as error:
         if closing and isinstance(error, (EOFError, OSError)):
             return
-        failure = str(error)
+        write_failed(str(error))
         (directory / 'viewer-error.log').write_text(traceback.format_exc(), encoding='utf-8')
+    finally:
+        writer.stop()
 
 def draw():
     global photo, displayed, transform, previous_size
@@ -523,6 +527,7 @@ def close():
                 pass
             win.after(200, wait_for_exit)
             return
+        writer.stop()
         if bridge.poll() is None:
             bridge.terminate()
         if status != 0:
@@ -541,6 +546,7 @@ win.bind('<KeyRelease>', lambda event: key(event, False))
 win.bind('<FocusOut>', release)
 canvas.focus_set()
 win.protocol('WM_DELETE_WINDOW', close)
+writer.start()
 threading.Thread(target=updates, daemon=True).start()
 win.after(0, draw)
 win.after(3000, ping)

@@ -71,12 +71,51 @@ class ViewerTest(unittest.TestCase):
         self.addCleanup(self.win.destroy)
         self.addCleanup(self.stop_timers)
         self.scope['transform'] = 0, 0, 800, 600, 800, 600
+        self.send = self.scope['send']
         self.packets = []
         self.scope['send'] = self.packets.append
 
     def stop_timers(self):
         for timer in self.win.tk.call('after', 'info'):
             self.win.after_cancel(timer)
+
+    def test_input_keeps_running_while_display_write_stalls(self):
+        self.scope['send'] = self.send
+        self.scope['latest'] = True
+        writer = self.scope['writer']
+        entered, resume, complete = threading.Event(), threading.Event(), threading.Event()
+        received = bytearray()
+        event = SimpleNamespace(keysym_num=97)
+        pair = struct.pack('>BB2xI', 4, 1, 97) + struct.pack('>BB2xI', 4, 0, 97)
+        expected = pair * 1400
+        def stall(fd, data):
+            entered.set()
+            if not resume.wait(3):
+                raise OSError('UI blocked')
+            received.extend(data)
+            if len(received) >= len(expected):
+                complete.set()
+            return len(data)
+        with mock.patch.object(os, 'write', stall):
+            writer.start()
+            try:
+                self.scope['key'](event, True)
+                self.assertTrue(entered.wait(3))
+                self.scope['key'](event, False)
+                for _ in range(1399):
+                    self.scope['key'](event, True)
+                    self.scope['release'](None)
+                self.scope['ping']()
+                self.assertTrue((self.root / 'viewer-alive').is_file())
+                self.assertFalse(received)
+                resume.set()
+                self.assertTrue(complete.wait(3))
+            finally:
+                resume.set()
+                writer.stop()
+                writer.join(3)
+        self.assertEqual(received, expected)
+        self.assertIsNone(self.scope['failure'])
 
     def test_clock_error_after_vm_exit(self):
         vm = self.scope['vm']

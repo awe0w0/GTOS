@@ -93,6 +93,9 @@ def exercise(view, output, mode, rounds):
     if mode == '--previews':
         yield from tab_previews(view, send, ready)
         return
+    if mode == '--display':
+        yield from display_switches(view, frame, send, ready, output)
+        return
     opened = []
     for name, (url, _) in PAGES.items():
         if opened:
@@ -147,6 +150,103 @@ def exercise(view, output, mode, rounds):
     send(CTRL, ord('w'))
     yield 45
     frame().save(output / 'end.png')
+
+
+def display_switches(view, frame, send, ready, output):
+    def page(image):
+        for i, color in enumerate(((0, 128, 128), (255, 0, 0))):
+            if all(image.getpixel((x, y)) == color
+                   for x in (239, 420, 625) for y in (315, 404, 502)):
+                return i
+        return None
+
+    # The RFB receiver and Tk run on separate threads. Match
+    # the first target-colour frame actually drawn, even if Tk skipped one.
+    now = time.perf_counter
+    receive, transmit, draw = view['receive'], view['send'], view['draw']
+    wires, frames, shown = {}, {}, []
+
+    def incoming(size):
+        data = receive(size)
+        if size == 1 and data == b'\0':
+            wires[view['seq'] + 1] = now()
+        return data
+
+    def outgoing(packet):
+        if packet[0] == 3:
+            number, image = view['latest']
+            if number not in frames:
+                frames[number] = now(), page(image)
+        transmit(packet)
+
+    def painted():
+        old = view['displayed']
+        draw()
+        signature = view['displayed']
+        if signature and signature != old:
+            shown.append((now(), signature[0]))
+
+    view.update(receive=incoming, send=outgoing, draw=painted)
+    try:
+        # Install the hooks before setup. The reader may already be blocked
+        # inside the previous receive(1) when the hooks are installed.
+        for i, background in enumerate(('teal', 'red')):
+            if i:
+                send(CTRL, ord('t'))
+                yield from ready(new_tab_surface, 50, 'second')
+                yield 1
+            yield from navigate_html(send, '<body%20bgcolor=' + background + '>')
+            yield from ready(lambda im: page(im) == i, 60, background)
+            yield 2
+        if not shown or shown[-1][1] not in wires:
+            raise RuntimeError('Display timestamps missing after warm-up')
+        with (output / 'display.tsv').open('x', encoding='ascii') as log:
+            print('index pause_ms key_ms wire_ms frame_ms tk_ms sequence', file=log)
+            for i in range(80):
+                target = i % 2
+                if page(frame()) != 1 - target:
+                    raise RuntimeError('Unexpected source tab')
+                pause = (20, 250, 500, 1000, 1000, 500, 250, 20)[i // 10]
+                yield pause / 1000
+                shown.clear()
+                start = now()
+                send(CTRL, ord('1') + target)
+                sent = now()
+                while True:
+                    choice = next(((t, n) for t, n in shown if n in frames and
+                                   frames[n][1] == target and wires.get(n, 0) >= start), None)
+                    if choice:
+                        break
+                    if now() - start > 20:
+                        raise TimeoutError(('Switch', i, page(frame()), shown[-4:],
+                                            list(wires.items())[-4:], list(frames.items())[-4:]))
+                    yield .01
+                painted_at, number = choice
+                times = [sent, wires[number], frames[number][0], painted_at]
+                print(i, pause, *('%.3f' % ((t - start) * 1000) for t in times),
+                      number, file=log, flush=True)
+                if i % 10 == 9:
+                    print('Rendered', i + 1, flush=True)
+
+        # The compositor may coalesce intermediate tabs. Check that the last
+        # tab stays selected for a full second after each burst.
+        for i in range(6):
+            target = i % 2
+            for j in range(5):
+                send(CTRL, ord('1') + (target ^ (j % 2)))
+                yield .04
+            yield 2
+            yield from ready(lambda im: page(im) == target, 20, 'burst-%d' % i)
+            for _ in range(20):
+                yield .05
+                if page(frame()) != target:
+                    raise RuntimeError('Unstable selection after burst %d' % i)
+    finally:
+        view.update(receive=receive, send=transmit, draw=draw)
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: page(im) == 0, 40, 'returned')
+    send(CTRL, ord('w'))
+    yield 45
 
 
 def pointer_at(view, px, py):
@@ -772,6 +872,8 @@ def run(output, mode):
         check_connections(debug, relay)
     if mode == '--media':
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
+    elif mode == '--display':
+        print('80 rendered switches, six input bursts and cleanup passed')
     elif mode == '--reload':
         print('Repeated open, click, reload, close and cleanup passed')
     elif mode == '--pixels':
@@ -800,8 +902,8 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) == 3 else None
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
-            '--pixels', '--public-tabs', '--recover'):
+            '--pixels', '--public-tabs', '--recover', '--display'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
-                         '--pixels | --public-tabs | --recover]')
+                         '--pixels | --public-tabs | --recover | --display]')
     run(Path(sys.argv[1]).resolve(), mode)

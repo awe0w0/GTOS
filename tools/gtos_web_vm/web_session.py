@@ -2,8 +2,10 @@
 import errno
 import hashlib
 import math
+import os
 import shutil
 import struct
+import threading
 import time
 
 
@@ -42,6 +44,62 @@ def prepare_disk(source, destination, expected):
         if isinstance(error, OSError) and error.errno == errno.ENOSPC:
             return False
         raise
+
+
+class DisplayWriter(threading.Thread):
+    """One ordered RFB byte stream, without blocking Tk on the WSL pipe."""
+
+    BUFFER_LIMIT = 65536
+
+    def __init__(self, stream, on_error):
+        super().__init__(daemon=True)
+        self.stream = stream
+        self.on_error = on_error
+        self.ready = threading.Condition()
+        self.pending = bytearray()
+        self.stopped = False
+
+    def send(self, packet):
+        with self.ready:
+            if self.stopped:
+                raise OSError('Display writer closed')
+            if len(self.pending) + len(packet) <= self.BUFFER_LIMIT:
+                self.pending.extend(packet)
+                self.ready.notify()
+                return
+            # Never discard just one key release or part of an RFB message.
+            self.stopped = True
+            self.pending.clear()
+            self.ready.notify()
+        message = '画面连接持续阻塞，输入队列已满'
+        self.on_error(message)
+        raise OSError(message)
+
+    def stop(self):
+        with self.ready:
+            self.stopped = True
+            self.pending.clear()
+            self.ready.notify()
+
+    def run(self):
+        try:
+            fd = self.stream.fileno()
+            while True:
+                with self.ready:
+                    self.ready.wait_for(lambda: self.stopped or self.pending)
+                    if self.stopped:
+                        return
+                    block, self.pending = self.pending, bytearray()
+                # No queue lock or Python buffered stream lock during a stall.
+                data = memoryview(block)
+                while data:
+                    n = os.write(fd, data)
+                    if n <= 0:
+                        raise OSError('Display pipe closed')
+                    data = data[n:]
+        except (OSError, ValueError) as error:
+            self.stop()
+            self.on_error(str(error))
 
 
 class HoverMotion:
