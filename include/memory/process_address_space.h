@@ -156,7 +156,7 @@ namespace gtos { namespace memory {
         bool CheckLeafCount(uint32_t expected, const LeafAudit& audit) const;
         bool PrepareLayoutAddressIndex(uint32_t slots, LeafAudit* audit) const;
         bool LinearImageTable(uint32_t first, uint32_t table) const;
-        uint32_t AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const;
+        uint32_t AuditPresentSpan(uint32_t first, uint32_t end, uint32_t* layoutAddresses) const;
         template<bool IndexedPae>
         bool AuditPageRecords(uint16_t* sharedCounts, LeafAudit* audit,
                               bool& hasUnreservedDynamicPages) const;

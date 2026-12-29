@@ -69,6 +69,11 @@ namespace gtos { namespace memory {
             space.regions[slot].handle = handle;
             return previous;
         }
+        static void SwapPageRegionSlots(ProcessAddressSpace& space, uint32_t a, uint32_t b) {
+            const uint16_t slot = space.pages[a].regionSlot;
+            space.pages[a].regionSlot = space.pages[b].regionSlot;
+            space.pages[b].regionSlot = slot;
+        }
     };
 } }
 using namespace gtos::memory;
@@ -1674,6 +1679,52 @@ namespace {
             CHECK(first.Release(handle) && first.Destroy() && used() == prior);
         }
     }
+    void contentPresentSpans() {
+        const uint32_t prior = used(), image = 5, count = 514, bytes = count * 4096;
+        CHECK(first.PrepareContent(paeKernel, frames, ProcessAddressSpace::MaximumCapacityPages + 1,
+                                   ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewRange(UserBase, image * 4096, true) && first.Seal());
+        uint32_t base = 0, handle = 0, other = 0, neighbor = 0;
+        CHECK(first.Reserve(bytes, 4096, ProcessAddressSpace::DynamicBase, base, handle));
+        CHECK(base == ProcessAddressSpace::DynamicBase);
+        CHECK(first.Reserve(4096, 4096, base + bytes, other, neighbor) && other == base + bytes);
+        CHECK(first.SetPermissions(handle, 0, bytes, ProcessMemoryReadWrite));
+        CHECK(first.SetPermissions(neighbor, 0, 4096, ProcessMemoryReadWrite));
+        CHECK(first.Seal() && ProcessMemoryTest::DenseAddressIndex(first));
+        // One full table and a partial table ending next to another owner.
+        // Neither a damaged tail nor a stale owner can permit a mutation.
+        const uint32_t resident = used();
+        const uint32_t probes[] = {0, 244, 511, 512, 513, count};
+        for (uint32_t i : probes) {
+            const uint32_t address = base + i * 4096;
+            CHECK(ProcessMemoryTest::IndexedFrame(first, address));
+            const uint64_t original = ProcessMemoryTest::ChangeLeaf(first, address, 0);
+            const uint64_t faults[] = {0, original ^ 2, original ^ 4096, original ^ (1ULL << 32)};
+            for (uint64_t value : faults) {
+                ProcessMemoryTest::ChangeLeaf(first, address, value);
+                CHECK(!first.Decommit(handle, 4096, 4096));
+                CHECK(first.GetLastError() == ProcessMemoryBadMapping && used() == resident);
+            }
+            ProcessMemoryTest::ChangeLeaf(first, address, original | 0x60);
+            CHECK(first.Seal() && first.ValidateUserRange(base + 4096, 1, true));
+        }
+        ProcessMemoryTest::SwapPageRegionSlots(first, image + 333, image + count);
+        CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::SwapPageRegionSlots(first, image + 333, image + count);
+        CHECK(!ProcessMemoryTest::ChangeLeaf(first, other + 4096, 1ULL << 32));
+        CHECK(!first.Seal() && first.GetLastError() == ProcessMemoryBadMapping);
+        ProcessMemoryTest::ChangeLeaf(first, other + 4096, 0);
+        CHECK(first.SetPermissions(handle, 511 * 4096, 8192, ProcessMemoryRead));
+        CHECK(first.SetPermissions(handle, 20 * 4096, 4096, ProcessMemoryNone));
+        ProcessMemoryTest::ExchangeRecords(first, image + 1, image + 512);
+        CHECK(first.Seal() && ProcessMemoryTest::IndexedFrame(first, base + 4096));
+        CHECK(!first.ValidateUserRange(base + 20 * 4096, 1, false));
+        CHECK(first.ValidateUserRange(base + 511 * 4096, 8192, false));
+        CHECK(!first.ValidateUserRange(base + 511 * 4096, 8192, true));
+        CHECK(first.ValidateUserRange(other, 1, true));
+        CHECK(first.Release(handle) && first.Release(neighbor));
+        CHECK(first.Destroy() && used() == prior);
+    }
     void contentCommitIndex() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
@@ -2075,6 +2126,7 @@ namespace {
         contentImageTables();
         contentImagePrefix();
         contentAppendTables();
+        contentPresentSpans();
         contentCommitIndex();
         contentDiscardIndex();
         contentDecommitIndex();

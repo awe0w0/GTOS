@@ -878,10 +878,9 @@ bool ProcessAddressSpace::AuditFrames() const {
     return true;
 }
 
-uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* layoutAddresses) const {
+uint32_t ProcessAddressSpace::AuditPresentSpan(uint32_t first, uint32_t end,
+                                               uint32_t* layoutAddresses) const {
     const Page& initial = pages[first];
-    if (!UserPage(initial.address) || initial.regionSlot || (initial.borrowedImage && !imageSource))
-        return 0;
     const uint32_t tableIndex = (initial.address - UserBase) >> 21;
     const uint32_t table = tables[tableIndex], offset = layoutAddresses[tableIndex];
     const uint32_t leaf = (initial.address >> 12) & 511;
@@ -889,29 +888,28 @@ uint32_t ProcessAddressSpace::AuditReadOnlyImageSpan(uint32_t first, uint32_t* l
 
     uint32_t count = pageCount - first;
     if (count > 512 - leaf) count = 512 - leaf;
-    const uint32_t lowFrames = (uint32_t)(AddressLimit >> 12) - initial.frameNumber;
-    if (count > lowFrames) count = lowFrames;
-    const uint32_t staticPages = (DynamicBase - initial.address) >> 12;
-    if (count > staticPages) count = staticPages;
+    const uint32_t remaining = (end - initial.address) >> 12;
+    if (count > remaining) count = remaining;
     uint32_t* const addressSlots = layoutAddresses + offset + leaf;
     const uint32_t* const entries = reinterpret_cast<const uint32_t*>(table) + 2 * leaf;
-    const uint32_t flags = (uint32_t)PageEntry(0, false);
+    const uint32_t flags = (uint32_t)PageEntry(0, initial.writable);
     const uint32_t hardwareBits = (uint32_t)(Accessed | Dirty);
-    const bool borrowed = initial.borrowedImage;
 
-    // Check the live PAE entries and each virtual slot. The independent
-    // physical pass checks frame ownership, including repeated aliases.
+    // The caller validated the initial owner and bounds. A change of owner,
+    // permissions or record order must go back through those checks. Physical
+    // frames need not be contiguous, even within one reservation.
     uint32_t checked = 0;
     for (; checked < count; ++checked) {
         const Page& page = pages[first + checked];
-        const uint32_t number = initial.frameNumber + checked;
         const uint32_t recordDifference = (page.address ^ (initial.address + checked * 4096)) |
-            (page.frameNumber ^ number) | page.region | page.regionSlot;
-        const bool flagDifference = !page.present | page.writable | (page.borrowedImage != borrowed);
+            (page.region ^ initial.region) | (page.regionSlot ^ initial.regionSlot);
+        const bool flagDifference = !page.present | (page.writable != initial.writable) |
+                                    (page.borrowedImage != initial.borrowedImage);
         if (recordDifference | flagDifference) break;
-        const uint32_t expectedLeaf = (number << 12) | flags;
+        const uint32_t expectedLeaf = (page.frameNumber << 12) | flags;
         const uint32_t leafDifference = (entries[2 * checked] & ~hardwareBits) ^ expectedLeaf;
-        if (leafDifference | entries[2 * checked + 1] | addressSlots[checked]) return 0;
+        const uint32_t highDifference = entries[2 * checked + 1] ^ (page.frameNumber >> 20);
+        if (leafDifference | highDifference | addressSlots[checked]) return 0;
         addressSlots[checked] = first + checked + 1;
     }
     return checked;
@@ -928,23 +926,9 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
     const uint32_t leafMask = (1U << (directoryShift - 12)) - 1;
     for (uint32_t i = IndexedPae ? linearImagePages : 0; i < pageCount; ++i) {
         const Page& page = records[i];
-        if (IndexedPae && page.address < DynamicBase && !page.region && !page.writable &&
-            page.present && !HighFrame(page.frameNumber)) {
-            const uint32_t count = AuditReadOnlyImageSpan(i, layoutAddresses);
-            if (!count) return Fail(ProcessMemoryBadMapping);
-            // A span stops at the end of its PAE table. Only a full span
-            // proves all 512 live PTEs, including both halves of each PTE.
-            if (audit && count == 512) {
-                const uint32_t table = (page.address - UserBase) >> 21;
-                audit->pending[table / 32] &= ~(1U << (table % 32));
-            } else {
-                presentPages += count;
-            }
-            i += count - 1;
-            continue;
-        }
         if (page.borrowedImage && (!imageSource || page.region || page.writable))
             return Fail(ProcessMemoryBadMapping);
+        uint32_t spanEnd = 0;
         if (page.region) {
             const int index = PageRegion(page);
             if (index < 0 || page.address < regions[index].base
@@ -955,9 +939,12 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
                 if (!page.present || FrameAddress(page.frameNumber) != region.sharedFrames + (page.address - region.base))
                     return Fail(ProcessMemoryBadMapping);
                 ++sharedCounts[index];
+            } else {
+                spanEnd = region.base + region.bytes;
             }
         } else {
             if (!page.present || page.regionSlot) return Fail(ProcessMemoryBadMapping);
+            if (page.address < DynamicBase) spanEnd = DynamicBase;
             // Every validated reservation lies in the dynamic address range.
             if (page.address >= DynamicBase && page.address < dynamicLimit) {
                 hasUnreservedDynamicPages = true;
@@ -969,6 +956,20 @@ bool ProcessAddressSpace::AuditPageRecords(uint16_t* sharedCounts, LeafAudit* au
         }
         if ((!page.present && page.writable) || !UserPage(page.address))
             return Fail(ProcessMemoryBadMapping);
+        if (IndexedPae && page.present && spanEnd) {
+            const uint32_t count = AuditPresentSpan(i, spanEnd, layoutAddresses);
+            if (!count) return Fail(ProcessMemoryBadMapping);
+            // The span ends within one table. Only a complete table can
+            // be excluded from the remaining nonzero-leaf count.
+            if (audit && count == 512) {
+                const uint32_t table = (page.address - UserBase) >> 21;
+                audit->pending[table / 32] &= ~(1U << (table % 32));
+            } else {
+                presentPages += count;
+            }
+            i += count - 1;
+            continue;
+        }
         // A validated page in the user arena indexes only owned user tables.
         const uint32_t tableIndex = (page.address - UserBase) >> directoryShift;
         const uint32_t table = tables[tableIndex];
