@@ -303,8 +303,14 @@ def watch_viewer(control, proc, log):
             *lines, pending = (pending + fresh).split(b'\n')
             check_browser_status(line.rstrip(b'\r') for line in lines)
             pending = pending[:256]
-        if (control / 'close').exists():
-            return 'closed'
+        # Control files live on the Windows share. A failed stat is neither
+        # a close request nor a heartbeat. Keep polling without extending
+        # the deadline until the viewer actually updates its marker.
+        try:
+            if (control / 'close').exists():
+                return 'closed'
+        except OSError:
+            pass
         if proc.poll() is not None:
             raise RuntimeError('QEMU stopped unexpectedly')
         now = time.monotonic()
@@ -312,7 +318,7 @@ def watch_viewer(control, proc, log):
             return 'expired'
         try:
             stamp = beat.stat().st_mtime_ns
-        except FileNotFoundError:
+        except OSError:
             stamp = None
         if stamp is not None and stamp != last:
             last = stamp

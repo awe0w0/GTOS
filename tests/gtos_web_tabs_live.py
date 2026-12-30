@@ -122,6 +122,7 @@ def exercise(view, output, mode, rounds):
             continue
         if not rounds:
             scenario = {'--windows': transient_windows, '--media': game_and_video, '--pixels': large_images,
+                        '--repaint': recover_viewer,
                         '--public-tabs': public_tabs, '--recover': recover_tab,
                         '--history': restore_history, '--reload': reload_tabs,
                         '--reading': read_articles, '--daily': daily_pages}[mode]
@@ -935,6 +936,50 @@ def new_tabs(frame, send, ready, output):
     yield 45
 
 
+def recover_viewer(view, frame, send, ready, output):
+    """Lose a real Tk display image during a switch and a DOM change."""
+    win, canvas = view['win'], view['canvas']
+    send(CTRL, ord('t'))
+    yield from ready(new_tab_surface, 50, 'blank')
+    yield 1
+    yield from navigate_html(send, CLICK_PAGE)
+
+    def displayed(image, colour):
+        # Confirm the actual photo attached to the canvas as well as the
+        # unscaled RFB frame. Disabled or dropped paints must fail here.
+        if image.getpixel((458, 397)) != colour or view['rebuild_photo']:
+            return False
+        photo = str(view['photo'])
+        if canvas.itemcget('screen', 'image') != photo:
+            return False
+        left, top, _, _, _, _ = view['transform']
+        pt = pointer_at(view, 458, 397)
+        return win.tk.call(photo, 'get', pt.x - left, pt.y - top) == colour
+
+    teal, lime = (0, 128, 128), (0, 255, 0)
+    yield from ready(lambda im: displayed(im, teal), 55, 'teal')
+    for i in range(3):
+        old = view['photo']
+        win.tk.call('image', 'delete', str(old))
+        if i == 0:
+            yield from click_page(view)
+            target = lambda im: displayed(im, lime)
+        elif i == 1:
+            send(CTRL, ord('1'))
+            target = lambda im: visible(im) == 'news'
+        else:
+            send(CTRL, ord('9'))
+            target = lambda im: displayed(im, lime)
+        yield from ready(lambda im: view['photo'] is not old and target(im), 50, 'recovered-%d' % i)
+        if len(canvas.find_withtag('screen')) != 1 or view['rebuild_photo']:
+            raise RuntimeError('Stale display after replacement')
+        yield .5
+    send(CTRL, ord('r'))
+    yield from ready(lambda im: displayed(im, teal), 50, 'reloaded')
+    send(CTRL, ord('w'))
+    yield from ready(lambda im: visible(im) == 'news', 50, 'returned')
+
+
 def reload_tabs(view, frame, send, ready, output):
     with (output / 'reload.tsv').open('x', encoding='ascii') as timings:
         for i in range(12):
@@ -1290,12 +1335,14 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs', '--recover', '--reading', '--daily', '--dozen', '--sixteen'):
+    if mode in ('--mixed', '--public-tabs', '--recover', '--repaint', '--reading', '--daily', '--dozen', '--sixteen'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
         check_connections(debug, relay)
     if mode == '--media':
         print('Game input and cleanup passed. Check the video with gtos_web_media_replay.py')
+    elif mode == '--repaint':
+        print('Three Tk image replacements, click, tab switching, reload and cleanup passed')
     elif mode == '--display':
         print('80 rendered switches, six input bursts and cleanup passed')
     elif mode == '--new-tabs':
@@ -1339,9 +1386,9 @@ if __name__ == '__main__':
     if len(sys.argv) not in (2, 3) or mode not in (
             None, '--windows', '--previews', '--soak', '--mixed', '--media', '--reload', '--history',
             '--pixels', '--public-tabs', '--recover', '--display', '--reading', '--daily', '--new-tabs',
-            '--ten-tabs', '--dozen', '--sixteen'):
+            '--ten-tabs', '--dozen', '--sixteen', '--repaint'):
         raise SystemExit('Usage from the unpacked package: gtos_web_tabs_live.py FRESH_OUTPUT '
                          '[--windows | --previews | --soak | --mixed | --media | --reload | --history | '
                          '--pixels | --public-tabs | --recover | --display | --reading | --daily | --new-tabs | '
-                         '--ten-tabs | --dozen | --sixteen]')
+                         '--ten-tabs | --dozen | --sixteen | --repaint]')
     run(Path(sys.argv[1]).resolve(), mode)

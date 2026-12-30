@@ -435,6 +435,40 @@ class SessionTest(unittest.TestCase):
             self.assertGreaterEqual(self.now, until + session.VIEWER_TIMEOUT)
             self.assertLess(self.now, until + session.VIEWER_TIMEOUT + session.HEARTBEAT_SECONDS)
 
+    def test_control_reads_retry_independently(self):
+        stat = Path.stat
+        missed = []
+
+        def intermittent(path, *args, **kwargs):
+            if ((path.name == 'viewer-alive' and self.now in (24, 36, 120)) or
+                    (path.name == 'close' and self.now == 144)):
+                missed.append(self.now)
+                raise OSError(errno.EIO, 'Temporary shared folder failure')
+            return stat(path, *args, **kwargs)
+
+        def active(now, root):
+            if now == 144:
+                (root / 'close').touch()
+            return True
+
+        with mock.patch.object(Path, 'stat', intermittent):
+            self.assertEqual(self.watch(active), 'closed')
+        self.assertEqual(missed, [24, 36, 120, 144])
+        self.assertEqual(self.now, 156)
+
+    def test_unreadable_heartbeat_cannot_extend_viewer_deadline(self):
+        stat = Path.stat
+
+        def lost(path, *args, **kwargs):
+            if path.name == 'viewer-alive' and self.now > 12:
+                raise PermissionError(errno.EACCES, 'No heartbeat access')
+            return stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, 'stat', lost):
+            with self.assertRaisesRegex(RuntimeError, 'heartbeat'):
+                self.watch(lambda now, root: True)
+        self.assertEqual(self.now, 108)
+
     def test_guest_exit_is_not_a_timeout(self):
         for code in (0, 1):
             with self.assertRaisesRegex(RuntimeError, 'unexpectedly'):
