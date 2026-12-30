@@ -1663,6 +1663,56 @@ namespace {
         CHECK(ProcessMemoryTest::IndexedFrame(first, UserBase));
         CHECK(first.Release(handle) && first.Destroy() && used() == prior);
     }
+    uint64_t* paeDirectory(uint32_t root, uint32_t address) {
+        return (uint64_t*)(uint32_t)(((uint64_t*)root)[address >> 30] & ~4095ULL);
+    }
+    void contentRemoteDirectories() {
+        const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
+        CHECK(first.PrepareContent(paeKernel, frames, capacity, ProcessAddressSpace::DynamicLimit));
+        CHECK(first.MapNewPage(UserBase, false) && first.MapNewPage(UserBase + 4096, true));
+        CHECK(first.Seal() && first.ValidateUserRange(UserBase, 1, false));
+        const uint32_t root = first.DirectoryAddress(), shared = paeKernel.getStatistics().directoryAddress;
+        ProcessAddressSpace::RemoteExecution execution;
+        const auto resume = [&]() {
+            CHECK(first.RetainRemoteExecution(execution, UserBase, UserBase + 8192));
+            CHECK(first.ReleaseRemoteExecution(execution));
+            CHECK(ProcessMemoryTest::FullLayout(first));
+        };
+        resume();
+        // A cached address space must still reject a changed directory far
+        // from both the instruction and the stack on the next dispatch.
+        const uint32_t slots[] = {4, 5, 6, 7, 508, 509, 510, 511};
+        for (uint32_t page = 0; page < 4; ++page) {
+            uint64_t* local = paeDirectory(root, page << 30);
+            uint64_t* common = paeDirectory(shared, page << 30);
+            for (uint32_t i : slots) {
+                const uint64_t saved = local[i];
+                local[i] ^= 1ULL << 32;
+                CHECK(!first.RetainRemoteExecution(execution, UserBase, UserBase + 8192)
+                      && first.GetLastError() == ProcessMemoryBadMapping);
+                local[i] = saved;
+                resume();
+                if (page == 1 || page == 2) {
+                    CHECK(!local[i] && !common[i]);
+                    common[i] = 1ULL << 32;
+                    CHECK(!first.CopyFromUser(output, UserBase, 1)
+                          && first.GetLastError() == ProcessMemoryBadTemplate);
+                    common[i] = 0;
+                    resume();
+                }
+                local[i] ^= 0x20;
+                if (!common[i]) {
+                    CHECK(!first.ValidateUserRange(UserBase, 1, false)
+                          && first.GetLastError() == ProcessMemoryBadMapping);
+                } else {
+                    CHECK(first.ValidateUserRange(UserBase, 1, false));
+                }
+                local[i] = saved;
+                resume();
+            }
+        }
+        CHECK(first.Destroy() && used() == prior);
+    }
     void contentAppendTables() {
         const uint32_t prior = used(), capacity = ProcessAddressSpace::MaximumCapacityPages + 1;
         const uint32_t boundary = ProcessAddressSpace::DynamicBase + 512 * 4096;
@@ -1973,9 +2023,6 @@ namespace {
         contentRegionOrder(kernel);
         contentAddressIndex(kernel, false);
     }
-    uint64_t* paeDirectory(uint32_t root, uint32_t address) {
-        return (uint64_t*)(uint32_t)(((uint64_t*)root)[address >> 30] & ~4095ULL);
-    }
     void metadataOwnership(KernelPaging& paging, bool pae) {
         const uint32_t before = used();
         CHECK(first.PrepareContent(paging, frames, 8193, ProcessAddressSpace::DynamicLimit));
@@ -2089,6 +2136,13 @@ namespace {
         for (uint32_t table : aliases) {
             for (uint32_t offset : offsets) {
                 pte[offset] = table | 3;
+                // Exercise the one-page IPC path as well as a window
+                // upload spanning multiple mappings.
+                uint8_t* const single = (uint8_t*)(seam + offset / stride * 4096);
+                CHECK(!first.CopyFromUser(single, UserBase, 32));
+                CHECK(first.GetLastError() == ProcessMemoryBadAlias && all(single, 32, 0x39));
+                CHECK(!first.CopyToUser(UserBase, single, 32));
+                CHECK(first.GetLastError() == ProcessMemoryBadAlias);
                 CHECK(!first.CopyFromUser(pixels, UserBase + 17, bytes));
                 CHECK(first.GetLastError() == ProcessMemoryBadAlias && all(pixels, bytes, 0x39));
                 CHECK(!first.CopyToUser(UserBase + 17, pixels, bytes));
@@ -2147,6 +2201,7 @@ namespace {
         contentFrameIndexRuns();
         contentImageTables();
         contentImagePrefix();
+        contentRemoteDirectories();
         contentAppendTables();
         contentPresentSpans();
         contentCommitIndex();
