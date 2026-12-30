@@ -644,6 +644,49 @@ class ViewerTest(unittest.TestCase):
         self.scope['scroll'](event)
         self.assertEqual([p[:2] for p in self.packets[-2:]], [b'\x05\x08', b'\x05\x00'])
 
+    def test_releasing_shift_first_does_not_block_wheel_or_zoom(self):
+        self.scope['latest'] = True
+        # Windows Tk reports the same virtual key but a new character on key-up.
+        for code, sym, down in [(16, 0xffe1, True), (65, ord('A'), True),
+                                (16, 0xffe1, False), (65, ord('a'), False)]:
+            self.scope['key'](SimpleNamespace(keycode=code, keysym_num=sym), down)
+        self.scope['scroll'](SimpleNamespace(delta=-120, state=0))
+        self.scope['zoom']('0')
+        self.assertEqual(list(struct.iter_unpack('>BB2xI', b''.join(self.packets))), [
+            (4, 1, 0xffe1), (4, 1, ord('A')), (4, 0, 0xffe1), (4, 0, ord('A')),
+            (4, 1, 0xff56), (4, 0, 0xff56),
+            (4, 1, 0xffe3), (4, 1, ord('0')), (4, 0, ord('0')), (4, 0, 0xffe3)])
+
+    def test_changed_digit_on_repeat_release_and_focus_loss(self):
+        self.scope['latest'] = True
+        def digit(sym, down):
+            self.scope['key'](SimpleNamespace(keycode=49, keysym_num=sym), down)
+        digit(ord('!'), True)
+        digit(ord('1'), True)
+        digit(ord('1'), False)
+        digit(ord('1'), True)
+        digit('??', False)
+        digit(ord('!'), True)
+        self.scope['release'](None)
+        digit(ord('1'), False)  # late key-up after focus loss
+        digit(ord('1'), True)
+        digit(ord('!'), False)
+        self.assertEqual(list(struct.iter_unpack('>BB2xI', b''.join(self.packets))), [
+            (4, 1, 33), (4, 1, 33), (4, 0, 33), (4, 1, 49), (4, 0, 49),
+            (4, 1, 33), (4, 0, 33), (4, 1, 49), (4, 0, 49)])
+
+    def test_both_controls_with_same_virtual_key_have_separate_releases(self):
+        self.scope['latest'] = True
+        left, right = [SimpleNamespace(keycode=17, keysym_num=n) for n in (0xffe3, 0xffe4)]
+        self.scope['key'](left, True)
+        self.scope['key'](right, True)
+        self.scope['key'](left, False)
+        self.scope['zoom']('=')
+        self.scope['release'](None)
+        self.assertEqual(list(struct.iter_unpack('>BB2xI', b''.join(self.packets))), [
+            (4, 1, 0xffe3), (4, 1, 0xffe4), (4, 0, 0xffe3),
+            (4, 1, ord('=')), (4, 0, ord('=')), (4, 0, 0xffe4)])
+
     def test_zoom_does_not_release_held_control_or_leak_scroll(self):
         self.scope['latest'] = True
         def wheel(delta, state=4):

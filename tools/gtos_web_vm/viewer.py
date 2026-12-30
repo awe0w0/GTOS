@@ -63,7 +63,7 @@ rebuild_photo = False
 previous_size = None
 buttons = 0
 sent_pointer = None
-keys = set()
+held_keys = {}
 win = tk.Tk()
 title = 'GTOS · Chromium 网页测试 · 8 核 · 8 GiB · 临时会话'
 if globals().get('via_proxy'):
@@ -207,6 +207,7 @@ controls = {0xffe3, 0xffe4}
 
 def zoom(shortcut):
     """Ask Chromium to reflow the focused site, preserving any held Ctrl."""
+    keys = set(held_keys.values())
     if closing or failure or not latest or buttons or keys - controls:
         return
     hover.flush()
@@ -508,7 +509,7 @@ def refresh_tab(number, remaining):
     global refresh_timer, sent_pointer
     refresh_timer = None
     if (closing or failure or not transform or seq != number or buttons or
-            hover.pending is not None or keys - controls):
+            hover.pending is not None or set(held_keys.values()) - controls):
         return
     # QEMU backs off display polling on a quiet screen. Reassert the current
     # relative pointer position without changing any buttons or requesting
@@ -557,6 +558,7 @@ def scroll(event):
     hover.flush()
     if not transform or failure or closing:
         return 'break'
+    keys = set(held_keys.values())
     if event.state & 4 or keys & controls:
         wheel.partial = 0
         busy = bool(buttons or keys - controls or event.state & (0x0001 | 0x0008 | 0x20000))
@@ -587,22 +589,32 @@ def scroll(event):
 def key(event, pressed):
     global refresh_timer
     hover.flush()
+    if closing or failure or not latest:
+        return 'break'
     try:
         symbol = int(event.keysym_num)
     except (ValueError, TypeError):
-        return 'break'
-    if closing or failure or not symbol or not latest:
-        return 'break'
+        symbol = 0
+    # Tk can report A down, Shift up, a up. Pair repeats and releases by
+    # virtual key, keeping the keysym sent to QEMU on the first press.
+    # Windows shares a keycode between both sides of Shift, Ctrl and Alt.
+    code = getattr(event, 'keycode', None)
+    if not isinstance(code, int) or code in (0, 16, 17, 18):
+        code = -symbol
     if pressed:
+        if not symbol:
+            return 'break'
         cancel_refresh()
-        keys.add(symbol)
+        symbol = held_keys.setdefault(code, symbol)
     else:
-        keys.discard(symbol)
+        symbol = held_keys.pop(code, None)
+        if symbol is None:
+            return 'break'
     if symbol in controls:
         wheel.partial = zoom_wheel.partial = 0
     try:
         packed('>BB2xI', 4, int(pressed), symbol)
-        if (pressed and not buttons and keys & controls and
+        if (pressed and not buttons and not controls.isdisjoint(held_keys.values()) and
                 (ord('1') <= symbol <= ord('9') or symbol in (0xff09, 0xfe20))):
             refresh_timer = win.after(95, refresh_tab, seq, 4)
     except OSError:
@@ -614,12 +626,12 @@ def release(_event):
     cancel_refresh()
     hover.flush(discard=True)
     wheel.partial = zoom_wheel.partial = 0
-    for symbol in tuple(keys):
+    for symbol in tuple(held_keys.values()):
         try:
             packed('>BB2xI', 4, 0, symbol)
         except OSError:
             break
-    keys.clear()
+    held_keys.clear()
     if buttons:
         buttons = 0
         if sent_pointer:

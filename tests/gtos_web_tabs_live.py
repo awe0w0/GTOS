@@ -697,6 +697,13 @@ def read_articles(view, frame, send, ready, output):
     top = articles(frame())
     with (output / 'reading.tsv').open('x', encoding='ascii') as log:
         for i in range(6):
+            if i % 2:
+                # Replay the Windows Tk sequence for Shift+A, releasing
+                # Shift first. A stale key suppresses the next wheel turn.
+                for code, sym, down in [(16, 0xffe1, True), (65, ord('A'), True),
+                                        (16, 0xffe1, False), (65, ord('a'), False)]:
+                    view['key'](SimpleNamespace(keycode=code, keysym_num=sym), down)
+                yield .6
             wheel(-120)
             yield from ready(lambda im: thumb(im) >= 319 and articles(im) != top, 20, 'down-%d' % i)
             yield 1
@@ -816,28 +823,53 @@ def recover_tab(view, frame, send, ready, output):
 
 
 def restore_history(view, frame, send, ready, output):
+    # Require both the URL and the body when moving through history.
+    # A new title on top of the previous document is not a completed move.
+    addresses = {'news': address_prefix(frame())}
+
     def page(name, label):
-        yield from ready(lambda im: visible(im) == name, 100, label)
+        def matches(im):
+            return dozen_document(im, name, addresses.get(name))
+        yield from ready(matches, 100, label)
         yield 3
-        if visible(frame()) != name:
+        image = frame()
+        if not matches(image):
             raise RuntimeError('Page lost after ' + label)
+        if name not in addresses:
+            prefix = address_prefix(image)
+            if prefix in addresses.values():
+                raise RuntimeError('Duplicate address on ' + name)
+            addresses[name] = prefix
+        image.save(output / (label + '-settled.png'))
 
     send(CTRL, ord('t'))
     yield from ready(new_tab_surface, 40, 'history-tab')
-    for name in ('blog', 'go'):
+    pages = ('blog', 'go', 'wiki', 'w3')
+    for name in pages:
         yield from navigate(send, PAGES[name][0])
         yield from page(name, 'visit-' + name)
 
-    # Exercise history both before and after restoring a closed tab. Going
-    # back must show the preceding document in that tab, not the news tab.
+    # First restore the last entry, then close in the middle of the list.
+    # Both the back and forward histories must survive the second restore.
     for index in range(2):
         if index:
             send(CTRL, 0xffe1, ord('T'))
-            yield from page('go', 'restored')
-        send(0xffe9, 0xff51)
-        yield from page('blog', 'back-%d' % index)
-        send(0xffe9, 0xff53)
-        yield from page('go', 'forward-%d' % index)
+            yield from page(pages[-1], 'restored')
+        for name in reversed(pages[:-1]):
+            send(0xffe9, 0xff51)
+            yield from page(name, 'back-%d-%s' % (index, name))
+        for name in pages[1:]:
+            send(0xffe9, 0xff53)
+            yield from page(name, 'forward-%d-%s' % (index, name))
+            if index and name == 'go':
+                send(CTRL, ord('w'))
+                yield from page('news', 'closed-middle')
+                send(CTRL, 0xffe1, ord('T'))
+                yield from page(name, 'restored-middle')
+                send(0xffe9, 0xff51)
+                yield from page('blog', 'back-middle')
+                send(0xffe9, 0xff53)
+                yield from page('go', 'forward-middle')
         send(CTRL, ord('w'))
         yield from page('news', 'closed-history-%d' % index)
 
@@ -1335,7 +1367,8 @@ def run(output, mode):
         raise failures[0]
     directory, = sessions
     check_session(directory, output, rounds)
-    if mode in ('--mixed', '--public-tabs', '--recover', '--repaint', '--reading', '--daily', '--dozen', '--sixteen'):
+    if mode in ('--mixed', '--public-tabs', '--recover', '--history', '--repaint',
+                '--reading', '--daily', '--dozen', '--sixteen'):
         debug = (directory / 'debugcon.log').read_bytes().splitlines()
         relay = (directory / 'connections.log').read_bytes().splitlines()
         check_connections(debug, relay)
